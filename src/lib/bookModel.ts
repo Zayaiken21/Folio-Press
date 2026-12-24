@@ -10,7 +10,7 @@ import {
 } from './kdpSpecs';
 import firstCutoutGodUrl from '../assets/images/first_cutout_god_1798136434715.jpg';
 
-export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing';
+export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
 
 export type ActivityTemplateId =
   | 'scissor_waves'
@@ -20,7 +20,7 @@ export type ActivityTemplateId =
   | 'certificate'
   | 'tracing_abc';
 
-export type ImageFitMode = 'contain' | 'cover_frame' | 'cover_bleed';
+export type ImageFitMode = 'contain' | 'cover_frame' | 'blend_trim' | 'cover_bleed';
 
 export interface BookPageItem {
   id: string;
@@ -43,6 +43,8 @@ export interface BookPageItem {
   imageOffsetY: number; // -50 to 50 (% of frame height)
   imageRotation: number; // 0, 90, 180, 270
   showHeaderText: boolean;
+  // When true, never draw a cutout perforation line on this page (used for front/opening pages)
+  isFrontPage?: boolean;
   // Optional printed text on the reverse (BACK) side when single-sided cutout mode is active
   backHeading?: string;
   backText?: string;
@@ -101,10 +103,11 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         kind: 'artwork',
         title: 'Creation — Dove & Garden',
         caption: '',
-        category: 'Cutout Artwork',
+        category: 'Front Opening Page',
         imageUrl: firstCutoutGodUrl,
-        isTearOut: true,
-        scaleMode: 'contain',
+        isTearOut: false,
+        isFrontPage: true,
+        scaleMode: 'blend_trim',
         showHeaderText: false,
         backHeading: FIRST_CUTOUT_BACK_HEADING,
         backText: FIRST_CUTOUT_BACK_TEXT,
@@ -248,13 +251,13 @@ export function loadDeviceLibrary(): BookDraft[] {
         d.pages.length === 1 &&
         d.pages[0].kind === 'artwork' &&
         !d.pages[0].imageUrl;
-      const isStarterFirstCutoutWithoutBackText =
+      const isStarterFirstCutoutNeedsUpgrade =
         mergedConfig.formatType === 'kids_cutout' &&
         Array.isArray(d.pages) &&
         d.pages.length >= 1 &&
         d.pages[0].kind === 'artwork' &&
         d.pages[0].title === 'Creation — Dove & Garden' &&
-        !d.pages[0].backText;
+        (!d.pages[0].backText || d.pages[0].isFrontPage !== true || d.pages[0].isTearOut === true);
 
       let pages = d.pages;
       if (isUntouchedEmptyCutoutStarter) {
@@ -263,23 +266,28 @@ export function loadDeviceLibrary(): BookDraft[] {
             ...d.pages[0],
             title: 'Creation — Dove & Garden',
             caption: '',
-            category: 'Cutout Artwork',
+            category: 'Front Opening Page',
             imageUrl: firstCutoutGodUrl,
-            isTearOut: true,
-            scaleMode: 'contain' as const,
+            isTearOut: false,
+            isFrontPage: true,
+            scaleMode: 'blend_trim' as const,
             showHeaderText: false,
             backHeading: FIRST_CUTOUT_BACK_HEADING,
             backText: FIRST_CUTOUT_BACK_TEXT,
           },
         ];
         if (!mergedConfig.author) mergedConfig.author = 'Isaiah Aiken';
-      } else if (isStarterFirstCutoutWithoutBackText) {
+      } else if (isStarterFirstCutoutNeedsUpgrade) {
         pages = d.pages.map((p, i) =>
           i === 0
             ? {
                 ...p,
-                backHeading: FIRST_CUTOUT_BACK_HEADING,
-                backText: FIRST_CUTOUT_BACK_TEXT,
+                category: 'Front Opening Page',
+                isTearOut: false,
+                isFrontPage: true,
+                scaleMode: 'blend_trim' as const,
+                backHeading: p.backHeading || FIRST_CUTOUT_BACK_HEADING,
+                backText: p.backText || FIRST_CUTOUT_BACK_TEXT,
               }
             : p
         );
@@ -540,14 +548,17 @@ export function buildRenderedSequence(
   const result: RenderedSpreadPage[] = [];
 
   for (const item of pages) {
-    if (singleSidedTearOut && item.isTearOut) {
+    const hasBackText = Boolean(item.backText && item.backText.trim());
+    const needsReverseLeaf = (singleSidedTearOut && item.isTearOut) || hasBackText;
+
+    if (needsReverseLeaf) {
       if ((result.length + 1) % 2 === 0) {
         result.push({
           item: makeDefaultPage({
             id: `auto-pad-before-${item.id}`,
             kind: 'backing',
             title: 'Blank Reverse Page',
-            caption: 'Auto-inserted so the cutout sheet sits on a front-facing page.',
+            caption: 'Auto-inserted so the front page sits on a right-hand recto leaf.',
             category: 'Auto Backing',
             isTearOut: false,
             showHeaderText: false,
@@ -564,7 +575,6 @@ export function buildRenderedSequence(
         side: readingDirection === 'ltr' ? 'recto' : 'verso',
       });
 
-      const hasBackText = Boolean(item.backText && item.backText.trim());
       result.push({
         item: makeDefaultPage({
           id: `auto-backing-${item.id}`,
@@ -594,4 +604,87 @@ export function buildRenderedSequence(
   }
 
   return result;
+}
+
+/**
+ * Builds a complete, Amazon KDP submission-ready manuscript sequence that:
+ * 1) Preserves every user page in exact order (Page 1 Front with NO cut line, Page 2 Dedication, etc.)
+ * 2) Pads up to KDP's required minimum even page count with clean printable drawing/activity pages
+ *    paired with blank reverse marker-bleed backs (or clean lined/blank pages for story/regular books)
+ * 3) Keeps the final leaf completely blank to leave room for Amazon KDP's printed barcode.
+ */
+export function buildCompleteManuscriptSequence(
+  pages: BookPageItem[],
+  config: BookConfig,
+  minPages: number
+): RenderedSpreadPage[] {
+  const base = buildRenderedSequence(pages, config.singleSidedTearOut, config.readingDirection);
+  const targetEvenMin = minPages % 2 === 0 ? minPages : minPages + 1;
+  const targetTotal = Math.max(
+    targetEvenMin,
+    base.length % 2 === 0 ? base.length : base.length + 1
+  );
+
+  const out: RenderedSpreadPage[] = [...base];
+  const isCutout = config.formatType === 'kids_cutout';
+
+  const makeSide = (pageNum: number): 'recto' | 'verso' => {
+    const isOdd = pageNum % 2 === 1;
+    return config.readingDirection === 'ltr' ? (isOdd ? 'recto' : 'verso') : isOdd ? 'verso' : 'recto';
+  };
+
+  let practiceIdx = 1;
+  while (out.length < targetTotal) {
+    const nextNum = out.length + 1;
+    const isFinalLeaf = nextNum === targetTotal;
+    const isFront = nextNum % 2 === 1;
+
+    if (isFinalLeaf) {
+      out.push({
+        item: makeDefaultPage({
+          id: `ms-barcode-blank-${nextNum}`,
+          kind: 'backing',
+          title: 'Final Leaf (Reserved for KDP Barcode)',
+          category: 'Auto Backing',
+          isTearOut: false,
+          showHeaderText: false,
+        }),
+        pageNumber: nextNum,
+        side: makeSide(nextNum),
+        isAutoInsertedBacking: true,
+      });
+    } else if (isCutout && isFront) {
+      out.push({
+        item: makeDefaultPage({
+          id: `ms-practice-${nextNum}`,
+          kind: 'practice',
+          title: `Draw & Color Page ${practiceIdx++}`,
+          caption: 'Draw your own creation below, color it in, and cut along the side line.',
+          category: 'Drawing & Coloring Sheet',
+          isTearOut: true,
+          scaleMode: 'contain',
+          showHeaderText: false,
+        }),
+        pageNumber: nextNum,
+        side: makeSide(nextNum),
+        isAutoInsertedBacking: true,
+      });
+    } else {
+      out.push({
+        item: makeDefaultPage({
+          id: `ms-blank-${nextNum}`,
+          kind: 'backing',
+          title: 'Blank Reverse Page',
+          category: 'Auto Backing',
+          isTearOut: false,
+          showHeaderText: false,
+        }),
+        pageNumber: nextNum,
+        side: makeSide(nextNum),
+        isAutoInsertedBacking: true,
+      });
+    }
+  }
+
+  return out;
 }

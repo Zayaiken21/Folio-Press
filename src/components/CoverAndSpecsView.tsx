@@ -1,3 +1,4 @@
+import { Download } from 'lucide-react';
 import {
   GUTTER_TABLE,
   computeKdpMetrics,
@@ -15,6 +16,11 @@ interface CoverAndSpecsViewProps {
   config: BookConfig;
   metrics: KdpMetrics;
   renderedPageCount: number;
+  frontImageUrl?: string;
+  backHeading?: string;
+  backText?: string;
+  isExporting?: boolean;
+  onDownloadCoverPdf?: () => void;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
 }
 
@@ -22,6 +28,11 @@ export function CoverAndSpecsView({
   config,
   metrics,
   renderedPageCount,
+  frontImageUrl,
+  backHeading,
+  backText,
+  isExporting = false,
+  onDownloadCoverPdf,
   onUpdateConfig,
 }: CoverAndSpecsViewProps) {
   const isCutoutMode = config.formatType === 'kids_cutout';
@@ -139,19 +150,32 @@ export function CoverAndSpecsView({
 
       {/* Live Cover Wrap Blueprint */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h2 className="text-base font-semibold text-slate-900 flex items-center">
             Full Cover Wrap Dimensions
             <InfoTip
               title="Exact Cover Canvas Size"
-              description="Make your cover artwork exactly this total width and height in inches so KDP accepts it without stretching or cutting off titles."
+              description="Amazon KDP requires your cover as one separate wraparound PDF (Back · Spine · Front). Keep titles and artwork softly blended inside the dashed safe area—never touching the cut/bleed edges."
             />
           </h2>
-          <p className="font-mono text-xs text-slate-700 tabular-nums">
-            {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)} in
-            {' · '}
-            Spine: {metrics.spineWidth.toFixed(3)} in
-          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="font-mono text-xs text-slate-700 tabular-nums">
+              {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)} in
+              {' · '}
+              Spine: {metrics.spineWidth.toFixed(3)} in
+            </p>
+            {onDownloadCoverPdf && (
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={onDownloadCoverPdf}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-md whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                Download Cover Wrap PDF
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-md p-6 md:p-8 overflow-x-auto">
@@ -172,19 +196,30 @@ export function CoverAndSpecsView({
             >
               <div
                 style={{ width: `${(panelPct / (100 - wrapPct * 2)) * 100}%` }}
-                className="min-w-0 bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-2 md:p-3 text-center overflow-hidden"
+                className="min-w-0 relative bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-3 md:p-4 text-center overflow-hidden"
               >
-                <span className="text-[11px] md:text-xs font-semibold text-slate-800 truncate max-w-full">
-                  Back Cover
-                </span>
-                <span className="font-mono text-[9px] md:text-[10px] text-slate-500 tabular-nums mt-1">
-                  {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
-                </span>
-                {overhangPct > 0 && (
-                  <span className="font-mono text-[8px] md:text-[9px] text-slate-400 mt-1">
-                    +0.125&quot; overhang
+                <div className="w-full h-full border border-slate-200 rounded-xs flex flex-col items-center justify-center px-2 py-3 relative">
+                  <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 mb-1">
+                    Back Cover
                   </span>
-                )}
+                  {backHeading && (
+                    <p className="font-serif font-bold text-[10px] md:text-xs uppercase tracking-widest text-slate-900">
+                      {backHeading}
+                    </p>
+                  )}
+                  {backText && (
+                    <p className="font-serif text-[8px] md:text-[9.5px] text-slate-600 leading-snug mt-1 line-clamp-5 max-w-[90%]">
+                      {backText.replace(/\n+/g, ' ')}
+                    </p>
+                  )}
+                  <span className="font-mono text-[8px] text-slate-400 tabular-nums mt-auto pt-2">
+                    {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
+                  </span>
+                  {/* KDP ISBN Barcode keep-out indicator */}
+                  <div className="absolute bottom-1 right-1 px-1 py-0.5 bg-slate-100 border border-dashed border-slate-300 text-[6px] font-mono text-slate-500">
+                    ISBN
+                  </div>
+                </div>
               </div>
 
               {hingePct > 0 && (
@@ -212,17 +247,33 @@ export function CoverAndSpecsView({
 
               <div
                 style={{ width: `${(panelPct / (100 - wrapPct * 2)) * 100}%` }}
-                className="min-w-0 bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-2 md:p-3 text-center overflow-hidden"
+                className="min-w-0 relative bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-3 md:p-4 text-center overflow-hidden"
               >
-                <span className="text-[11px] md:text-xs font-semibold text-slate-800 truncate max-w-full">
-                  Front Cover
-                </span>
-                <span className="font-mono text-[9px] md:text-[10px] text-slate-500 tabular-nums mt-1">
-                  {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
-                </span>
-                <span className="text-[9px] md:text-[10px] text-slate-400 mt-1 truncate max-w-full">
-                  {config.title}
-                </span>
+                <div className="w-full h-full border border-slate-200 rounded-xs flex flex-col items-center justify-between px-2 py-2.5 overflow-hidden">
+                  <div className="w-full">
+                    <span className="text-[9px] font-mono font-bold uppercase tracking-wider text-blue-700">
+                      Front Cover
+                    </span>
+                    <p className="font-serif font-bold text-[11px] md:text-sm text-slate-900 leading-tight truncate mt-0.5">
+                      {config.title || 'My Book'}
+                    </p>
+                  </div>
+                  {frontImageUrl ? (
+                    <img
+                      src={frontImageUrl}
+                      alt={config.title}
+                      referrerPolicy="no-referrer"
+                      className="w-[82%] max-h-[62%] object-contain my-1"
+                    />
+                  ) : (
+                    <span className="font-mono text-[9px] text-slate-400">
+                      {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
+                    </span>
+                  )}
+                  <span className="font-serif text-[9px] md:text-[10.5px] text-slate-700 truncate max-w-full">
+                    {config.author || 'Author'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -259,6 +310,41 @@ export function CoverAndSpecsView({
               </span>
             )}
           </div>
+        </div>
+      </section>
+
+      {/* Exact Amazon KDP Print Sequence Map */}
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            Exact Amazon KDP Print Order
+          </h2>
+          <p className="text-xs text-slate-600 mt-0.5">
+            Amazon KDP prints your book using <strong>two separate PDF uploads</strong>: the outside Cover Wrap PDF and the inside Manuscript PDF.
+          </p>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-center">
+          {[
+            { tag: 'COVER PDF', title: 'Front & Back Cover', note: 'Uploaded separately (+ spine). Blended inside safe margin.' },
+            { tag: 'BLANK', title: 'Inside Front Cover', note: 'Always unprinted white cardboard/paper.' },
+            { tag: 'PDF p. 1 · FRONT', title: 'Opening Front Page', note: 'Right-hand page. No cut line — clean full blended art.' },
+            { tag: 'PDF p. 2 · BACK', title: 'Dedication Note', note: 'Left-hand page directly behind Page 1.' },
+            { tag: 'PDF p. 3+ · FRONT', title: 'Activity / Cutouts', note: 'Right-hand pages with flip-edge perforation line.' },
+            { tag: 'PDF p. 4+ · BACK', title: 'Marker Protection', note: 'Pure blank white backs so markers never bleed.' },
+            { tag: 'LAST LEAF', title: 'KDP Barcode Area', note: 'Kept blank so Amazon’s manufacturing barcode sits cleanly.' },
+          ].map((step) => (
+            <div key={step.tag} className="bg-white border border-slate-200 rounded-md p-3 flex flex-col items-center">
+              <span className="font-mono text-[9px] font-bold tracking-wider text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
+                {step.tag}
+              </span>
+              <p className="text-[11px] font-semibold text-slate-900 mt-2 leading-tight">
+                {step.title}
+              </p>
+              <p className="text-[10px] text-slate-500 mt-1 leading-snug">
+                {step.note}
+              </p>
+            </div>
+          ))}
         </div>
       </section>
 

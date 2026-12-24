@@ -23,6 +23,7 @@ import {
   type ComplianceCheck,
 } from './lib/kdpSpecs';
 import {
+  buildCompleteManuscriptSequence,
   buildRenderedSequence,
   createNewDraft,
   downloadDraftAsJson,
@@ -32,7 +33,7 @@ import {
   type BookDraft,
   type BookPageItem,
 } from './lib/bookModel';
-import { exportKdpPdf } from './lib/pdfExport';
+import { exportKdpCoverWrapPdf, exportKdpPdf } from './lib/pdfExport';
 
 const MOBILE_TABS: Array<{ id: StudioView; label: string }> = [
   { id: 'studio', label: 'Proof Studio' },
@@ -507,6 +508,65 @@ export default function App() {
     }
   };
 
+  const exportCompleteManuscriptPdf = async (draft: BookDraft) => {
+    if (isExporting) return;
+    const minP = getMinPages(draft.config.binding, draft.config.paperType);
+    const fullSeq = buildCompleteManuscriptSequence(draft.pages, draft.config, minP);
+    const m = computeKdpMetrics(draft.config, fullSeq.length);
+    setIsExporting(true);
+    setExportProgress('Preparing manuscript...');
+    try {
+      await exportKdpPdf(draft.config, m, fullSeq, {
+        includeGuides: false,
+        filenameSuffix: `kdp-manuscript-${fullSeq.length}pp`,
+        onProgress: (cur, total) => setExportProgress(`${cur}/${total} pp`),
+      });
+      setNotice({
+        kind: 'success',
+        text: `Downloaded Complete KDP Manuscript PDF (${fullSeq.length} pages, ready to upload!).`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Manuscript export failed.',
+      });
+    } finally {
+      setIsExporting(false);
+      setExportProgress(null);
+    }
+  };
+
+  const exportCoverWrapPdf = async (draft: BookDraft) => {
+    if (isExporting) return;
+    const minP = getMinPages(draft.config.binding, draft.config.paperType);
+    const fullSeq = buildCompleteManuscriptSequence(draft.pages, draft.config, minP);
+    const m = computeKdpMetrics(draft.config, fullSeq.length);
+    const firstArt = draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
+    const backOwner = draft.pages.find((p) => p.backText?.trim());
+    setIsExporting(true);
+    setExportProgress('Building cover...');
+    try {
+      await exportKdpCoverWrapPdf(draft.config, m, {
+        frontImageUrl: firstArt,
+        backHeading: backOwner?.backHeading || 'About This Book',
+        backText: backOwner?.backText || draft.config.subtitle,
+        pageCountOverride: fullSeq.length,
+      });
+      setNotice({
+        kind: 'success',
+        text: `Downloaded KDP Cover Wrap PDF (${m.coverWrapWidth.toFixed(2)}×${m.coverWrapHeight.toFixed(2)}").`,
+      });
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Cover export failed.',
+      });
+    } finally {
+      setIsExporting(false);
+      setExportProgress(null);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f5f7] text-slate-900">
       <input
@@ -643,6 +703,11 @@ export default function App() {
                 config={config}
                 metrics={metrics}
                 renderedPageCount={sequence.length}
+                frontImageUrl={pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl}
+                backHeading={pages.find((p) => p.backText?.trim())?.backHeading}
+                backText={pages.find((p) => p.backText?.trim())?.backText}
+                isExporting={isExporting}
+                onDownloadCoverPdf={() => exportCoverWrapPdf(activeDraft)}
                 onUpdateConfig={handleUpdateConfig}
               />
             </div>
@@ -658,6 +723,8 @@ export default function App() {
                 isExporting={isExporting}
                 onUpdateConfig={handleUpdateConfig}
                 onApplyFix={handleApplyFix}
+                onExportCompleteManuscript={() => exportCompleteManuscriptPdf(activeDraft)}
+                onExportCoverWrap={() => exportCoverWrapPdf(activeDraft)}
                 onExportClean={() => exportDraftPdf(activeDraft, false)}
                 onExportWithGuides={() => exportDraftPdf(activeDraft, true)}
                 onDownloadJson={() => downloadDraftAsJson(activeDraft)}

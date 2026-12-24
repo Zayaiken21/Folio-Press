@@ -67,7 +67,9 @@ export function PageSheet({
   const [imgError, setImgError] = useState(false);
 
   const isCutoutMode = config.formatType === 'kids_cutout';
-  const showCutoutFrame = isCutoutMode && page.item.isTearOut;
+  const isFrontOpeningPage =
+    page.pageNumber === 1 || page.item.kind === 'title' || Boolean(page.item.isFrontPage);
+  const showCutoutFrame = isCutoutMode && page.item.isTearOut && !isFrontOpeningPage;
   const cutLineMode = config.cutLineMode ?? 'single_edge';
   const cutLineSide = config.cutLineSide ?? 'flip_edge';
   const cutLineStyle = config.cutLineStyle ?? 'perforated';
@@ -133,6 +135,9 @@ export function PageSheet({
   const artPadRightPx = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.22 * scale : 0.08 * scale) : 0;
 
   const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
+  const isBlendTrim = page.item.scaleMode === 'blend_trim';
+  const blendOuterPx = Math.max(metrics.bleedAmount, 0.25) * scale;
+  const blendInsidePx = Math.max(metrics.effectiveInsideMargin, 0.25) * scale;
   const imgFitClass =
     page.item.scaleMode === 'contain' ? 'object-contain' : 'object-cover';
 
@@ -338,12 +343,19 @@ export function PageSheet({
       )}
 
       {/* Artwork / Empty Blueprint Slot / Activity Sheet */}
-      {(page.item.kind === 'artwork' || page.item.kind === 'svg_activity') && (
+      {(page.item.kind === 'artwork' || page.item.kind === 'svg_activity' || page.item.kind === 'practice') && (
         <>
           <div
             style={
               isFullBleed
                 ? { inset: 0 }
+                : isBlendTrim
+                ? {
+                    top: blendOuterPx,
+                    bottom: blendOuterPx,
+                    left: isRecto ? blendInsidePx : blendOuterPx,
+                    right: isRecto ? blendOuterPx : blendInsidePx,
+                  }
                 : {
                     top: topPx + (showCutoutFrame ? headerReservePx : 0),
                     bottom: bottomPx + (showCutoutFrame ? footerReservePx : 0),
@@ -353,7 +365,26 @@ export function PageSheet({
             }
             className="absolute flex items-center justify-center overflow-hidden bg-white"
           >
-            {page.item.kind === 'artwork' && page.item.imageUrl && !imgError ? (
+            {page.item.kind === 'practice' ? (
+              <div className="w-full h-full border border-dashed border-slate-300 rounded-xs flex flex-col items-center justify-center p-4 text-center">
+                {!compact && (
+                  <>
+                    <p
+                      style={{ fontSize: Math.max(8, Math.min(13, 0.16 * scale)) }}
+                      className="font-serif font-semibold text-slate-700"
+                    >
+                      {page.item.title}
+                    </p>
+                    <p
+                      style={{ fontSize: Math.max(6, Math.min(10, 0.11 * scale)) }}
+                      className="text-slate-400 mt-1 max-w-[210px]"
+                    >
+                      Open drawing &amp; coloring space
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : page.item.kind === 'artwork' && page.item.imageUrl && !imgError ? (
               <img
                 src={page.item.imageUrl}
                 alt={page.item.title}

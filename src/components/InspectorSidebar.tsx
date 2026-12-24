@@ -909,6 +909,7 @@ export function InspectorSidebar({
                         className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md"
                       >
                         <option value="contain">Fit inside safe area (no crop)</option>
+                        <option value="blend_trim">Blended full margin (no bleed)</option>
                         <option value="cover_frame">Fill safe area</option>
                         <option value="cover_bleed">
                           Full bleed edge-to-edge {!config.hasBleed ? '(enable Bleed)' : ''}
@@ -1021,20 +1022,43 @@ export function InspectorSidebar({
 
             <div className="space-y-3">
               {isCutoutFormat && (
-                <label className="flex items-center justify-between text-xs">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
-                    <Scissors className="w-3.5 h-3.5 text-slate-500" />
-                    Cutout dashed frame
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={activePage.isTearOut}
-                    onChange={(e) =>
-                      onUpdatePage(activePage.id, { isTearOut: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-blue-700 rounded"
-                  />
-                </label>
+                <div className="space-y-2">
+                  <label className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+                      Front Page (no cut line)
+                      <InfoTip
+                        title="Clean Opening / Front Page"
+                        description="Hides all cutout perforation lines so any opening or title page prints cleanly like a published Amazon KDP book."
+                      />
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activePage.isFrontPage)}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, {
+                          isFrontPage: e.target.checked,
+                          ...(e.target.checked ? { isTearOut: false } : {}),
+                        })
+                      }
+                      className="w-4 h-4 accent-blue-700 rounded"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+                      <Scissors className="w-3.5 h-3.5 text-slate-500" />
+                      Cutout dashed frame
+                    </span>
+                    <input
+                      type="checkbox"
+                      disabled={Boolean(activePage.isFrontPage)}
+                      checked={!activePage.isFrontPage && activePage.isTearOut}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { isTearOut: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-blue-700 rounded disabled:opacity-40"
+                    />
+                  </label>
+                </div>
               )}
 
               <div>
@@ -1081,7 +1105,7 @@ export function InspectorSidebar({
                   />
                 </div>
               )}
-              {isCutoutFormat && activePage.isTearOut && config.singleSidedTearOut && (
+              {isCutoutFormat && config.singleSidedTearOut && (activePage.isTearOut || activePage.isFrontPage || Boolean(activePage.backText)) && (
                 <div className="pt-2 border-t border-slate-100 space-y-2">
                   <div className="flex items-center">
                     <span className="text-xs font-semibold text-slate-900">Back Side Words</span>

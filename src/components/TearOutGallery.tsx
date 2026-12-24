@@ -336,6 +336,7 @@ export function TearOutGallery({
                         className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded text-slate-700"
                       >
                         <option value="contain">Fit Safe</option>
+                        <option value="blend_trim">Blended Full Margin</option>
                         <option value="cover_frame">{isCutoutMode ? 'Fill Cutout' : 'Fill Safe Area'}</option>
                         <option value="cover_bleed">
                           {config.hasBleed ? 'Full Bleed' : 'Full Bleed (turn on Bleed)'}
@@ -347,15 +348,28 @@ export function TearOutGallery({
                   {isCutoutMode && page.kind === 'artwork' && (
                     <button
                       type="button"
-                      onClick={() => onUpdatePage(page.id, { isTearOut: !page.isTearOut })}
+                      onClick={() =>
+                        onUpdatePage(
+                          page.id,
+                          page.isFrontPage || index === 0
+                            ? { isFrontPage: !page.isFrontPage, isTearOut: Boolean(page.isFrontPage) }
+                            : { isTearOut: !page.isTearOut }
+                        )
+                      }
                       className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border whitespace-nowrap ${
-                        page.isTearOut
+                        page.isFrontPage || index === 0
+                          ? 'border-blue-200 bg-blue-50 text-blue-800'
+                          : page.isTearOut
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      <Scissors className="w-3 h-3" aria-hidden="true" />
-                      {page.isTearOut ? 'Cutout' : 'Standard'}
+                      {!(page.isFrontPage || index === 0) && <Scissors className="w-3 h-3" aria-hidden="true" />}
+                      {page.isFrontPage || index === 0
+                        ? 'Front (no cut)'
+                        : page.isTearOut
+                        ? 'Cutout'
+                        : 'Standard'}
                     </button>
                   )}
 

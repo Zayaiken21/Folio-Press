@@ -7,6 +7,7 @@ import {
 
 export interface PdfExportOptions {
   includeGuides: boolean;
+  filenameSuffix?: string;
   onProgress?: (current: number, total: number) => void;
 }
 
@@ -228,7 +229,9 @@ export async function exportKdpPdf(
     const bleed = metrics.bleedAmount;
 
     const isCutoutMode = config.formatType === 'kids_cutout';
-    const showCutoutFrame = isCutoutMode && page.item.isTearOut;
+    const isFrontOpeningPage =
+      page.pageNumber === 1 || page.item.kind === 'title' || Boolean(page.item.isFrontPage);
+    const showCutoutFrame = isCutoutMode && page.item.isTearOut && !isFrontOpeningPage;
 
     const leftMargin = isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin;
     const rightMargin = isRecto ? metrics.outsideMargin : metrics.effectiveInsideMargin;
@@ -392,17 +395,49 @@ export async function exportKdpPdf(
       const footerReserve = renderCutoutCaption ? 0.38 : 0.06;
 
       const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
-      const boxX = isFullBleed ? 0 : frameX + (showCutoutFrame ? edgePaddingLeft : 0);
-      const boxY = isFullBleed ? 0 : frameY + (showCutoutFrame ? headerReserve : 0);
+      const isBlendTrim = page.item.scaleMode === 'blend_trim';
+      const blendOuterIn = Math.max(bleed, 0.25);
+      const blendInsideIn = Math.max(metrics.effectiveInsideMargin, 0.25);
+      const boxX = isFullBleed
+        ? 0
+        : isBlendTrim
+        ? isRecto
+          ? blendInsideIn
+          : blendOuterIn
+        : frameX + (showCutoutFrame ? edgePaddingLeft : 0);
+      const boxY = isFullBleed
+        ? 0
+        : isBlendTrim
+        ? blendOuterIn
+        : frameY + (showCutoutFrame ? headerReserve : 0);
       const boxW = isFullBleed
         ? metrics.pdfWidth
+        : isBlendTrim
+        ? Math.max(0.5, metrics.pdfWidth - blendInsideIn - blendOuterIn)
         : Math.max(0.5, frameW - (showCutoutFrame ? edgePaddingLeft + edgePaddingRight : 0));
       const boxH = isFullBleed
         ? metrics.pdfHeight
+        : isBlendTrim
+        ? Math.max(0.5, metrics.pdfHeight - blendOuterIn * 2)
         : Math.max(0.5, frameH - (showCutoutFrame ? headerReserve + footerReserve : 0));
 
-      // 1. Place artwork inside clean clip rect
-      if (page.item.kind === 'artwork' && page.item.imageUrl) {
+      // 1. Place artwork or practice sheet inside clean clip rect
+      if (page.item.kind === 'practice') {
+        pdf.setDrawColor(203, 213, 225);
+        pdf.setLineWidth(0.01);
+        pdf.setLineDashPattern([0.08, 0.06], 0);
+        pdf.roundedRect(boxX, boxY, boxW, boxH, 0.1, 0.1, 'S');
+        pdf.setLineDashPattern([], 0);
+        pdf.setFont('times', 'italic');
+        pdf.setFontSize(11);
+        pdf.setTextColor(148, 163, 184);
+        pdf.text(
+          'Draw & color your own creation here',
+          boxX + boxW / 2,
+          boxY + boxH - 0.32,
+          { align: 'center' }
+        );
+      } else if (page.item.kind === 'artwork' && page.item.imageUrl) {
         try {
           const loaded = await loadImageTransformed(page.item.imageUrl, page.item.imageRotation || 0);
           const imgRatio = loaded.width / loaded.height;
@@ -643,6 +678,199 @@ export async function exportKdpPdf(
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '')
     .slice(0, 40);
-  const suffix = includeGuides ? 'proof-guides' : 'kdp-interior';
+  const suffix = options.filenameSuffix ?? (includeGuides ? 'proof-guides' : 'kdp-interior');
   pdf.save(`${safeSlug || 'kdp-book'}-${config.binding}-${metrics.trimWidth}x${metrics.trimHeight}-${suffix}.pdf`);
+}
+
+/**
+ * Generates the separate Amazon KDP wraparound Cover PDF (Back Cover + Spine + Front Cover)
+ * blended smoothly inside safe margins with zero crop marks and reserved ISBN barcode space.
+ */
+export async function exportKdpCoverWrapPdf(
+  config: BookConfig,
+  metrics: KdpMetrics,
+  options: {
+    frontImageUrl?: string;
+    backHeading?: string;
+    backText?: string;
+    pageCountOverride?: number;
+  } = {}
+): Promise<void> {
+  const wrapW = metrics.coverWrapWidth;
+  const wrapH = metrics.coverWrapHeight;
+  const bleedWrap = metrics.coverBleedOrWrap;
+  const hinge = metrics.hingeWidth;
+  const overhang = metrics.boardOverhang;
+  const spineW = metrics.spineWidth;
+  const panelW = metrics.trimWidth + overhang;
+
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'in',
+    format: [wrapW, wrapH],
+    compress: true,
+  });
+
+  pdf.setProperties({
+    title: `${config.title || 'KDP Book'} — Cover Wrap`,
+    author: config.author || 'Isaiah Aiken',
+    subject: `Amazon KDP ${config.binding} Cover Wrap (${wrapW.toFixed(3)}x${wrapH.toFixed(3)} in)`,
+    creator: 'FolioPress KDP Studio',
+  });
+
+  // Clean warm alabaster background blended edge-to-edge so wrap trim never shows harsh white slivers
+  pdf.setFillColor(255, 255, 255);
+  pdf.rect(0, 0, wrapW, wrapH, 'F');
+
+  const backX = bleedWrap;
+  const spineX = bleedWrap + panelW + hinge;
+  const frontX = spineX + spineW + hinge;
+  const contentY = bleedWrap;
+  const contentH = wrapH - bleedWrap * 2;
+  const blendInset = 0.375;
+
+  // --- Soft Blended Subtle Frame on Front & Back (inside trim, never touching bleed edge) ---
+  pdf.setDrawColor(203, 213, 225);
+  pdf.setLineWidth(0.014);
+  pdf.roundedRect(
+    backX + blendInset,
+    contentY + blendInset,
+    panelW - blendInset * 2,
+    contentH - blendInset * 2,
+    0.08,
+    0.08,
+    'S'
+  );
+  pdf.roundedRect(
+    frontX + blendInset,
+    contentY + blendInset,
+    panelW - blendInset * 2,
+    contentH - blendInset * 2,
+    0.08,
+    0.08,
+    'S'
+  );
+
+  // --- BACK COVER (left panel) ---
+  const backCx = backX + panelW / 2;
+  const backBody = (options.backText || config.subtitle || '').trim();
+  if (backBody) {
+    const maxW = Math.min(4.8, panelW - blendInset * 2 - 1.0);
+    pdf.setDrawColor(148, 163, 184);
+    pdf.setLineWidth(0.01);
+    let cy = contentY + contentH * 0.32;
+    pdf.line(backCx - 0.6, cy, backCx + 0.6, cy);
+    cy += 0.42;
+
+    if (options.backHeading?.trim()) {
+      pdf.setFont('times', 'bold');
+      pdf.setFontSize(13.5);
+      pdf.setTextColor(15, 23, 42);
+      pdf.text(options.backHeading.trim().toUpperCase().split('').join(' '), backCx, cy, {
+        align: 'center',
+      });
+      cy += 0.48;
+    }
+
+    pdf.setFont('times', 'normal');
+    pdf.setFontSize(11.5);
+    pdf.setTextColor(51, 65, 85);
+    const paras = backBody.split(/\n{2,}/);
+    for (let i = 0; i < paras.length; i++) {
+      const lines = pdf.splitTextToSize(paras[i].replace(/\n/g, ' '), maxW) as string[];
+      const isSig = i === paras.length - 1 && paras[i].trim().startsWith('—');
+      pdf.setFont('times', isSig ? 'italic' : 'normal');
+      for (const l of lines) {
+        pdf.text(l, backCx, cy, { align: 'center' });
+        cy += 0.23;
+      }
+      cy += 0.18;
+    }
+    pdf.setDrawColor(148, 163, 184);
+    pdf.line(backCx - 0.6, cy + 0.05, backCx + 0.6, cy + 0.05);
+  }
+  // Bottom-right 2.0" × 1.2" stays cleanly empty white space for KDP's ISBN barcode
+
+  // --- SPINE (center strip — text only if eligible: 80+ pp per official KDP spec) ---
+  const effectivePages = options.pageCountOverride ?? metrics.pageCount;
+  if (effectivePages >= 80 && spineW >= 0.22) {
+    pdf.setFont('times', 'bold');
+    pdf.setFontSize(Math.min(11, Math.max(6.5, spineW * 26)));
+    pdf.setTextColor(30, 41, 59);
+    const spineLabel = config.author
+      ? `${config.title || 'My Book'}  —  ${config.author}`
+      : config.title || 'My Book';
+    const textW = pdf.getTextWidth(spineLabel);
+    pdf.text(spineLabel, spineX + spineW / 2, wrapH / 2 - textW / 2, {
+      baseline: 'middle',
+      angle: 270,
+    });
+  }
+
+  // --- FRONT COVER (right panel) ---
+  const frontCx = frontX + panelW / 2;
+  const frontTitle = config.title || 'My Book';
+  pdf.setFont('times', 'bold');
+  pdf.setFontSize(Math.min(30, Math.max(18, panelW * 3.1)));
+  pdf.setTextColor(15, 23, 42);
+  const titleLines = pdf.splitTextToSize(frontTitle, panelW - blendInset * 2 - 0.8) as string[];
+  let frontY = contentY + blendInset + 0.82;
+  for (const line of titleLines) {
+    pdf.text(line, frontCx, frontY, { align: 'center' });
+    frontY += 0.42;
+  }
+
+  if (config.subtitle?.trim()) {
+    pdf.setFont('times', 'italic');
+    pdf.setFontSize(12);
+    pdf.setTextColor(71, 85, 105);
+    const subLines = pdf.splitTextToSize(config.subtitle.trim(), panelW - blendInset * 2 - 1.0) as string[];
+    frontY += 0.08;
+    for (const sl of subLines) {
+      pdf.text(sl, frontCx, frontY, { align: 'center' });
+      frontY += 0.22;
+    }
+  }
+
+  const artTopY = frontY + 0.25;
+  const authorReserveY = contentY + contentH - blendInset - 0.62;
+  const artBoxH = Math.max(1.5, authorReserveY - artTopY - 0.22);
+  const artBoxW = panelW - blendInset * 2 - 0.6;
+  const artBoxX = frontX + (panelW - artBoxW) / 2;
+
+  if (options.frontImageUrl) {
+    try {
+      const loaded = await loadImageTransformed(options.frontImageUrl, 0);
+      const ratio = loaded.width / loaded.height;
+      const boxRatio = artBoxW / artBoxH;
+      let drawW = artBoxW;
+      let drawH = artBoxH;
+      if (ratio > boxRatio) {
+        drawW = artBoxW;
+        drawH = artBoxW / ratio;
+      } else {
+        drawH = artBoxH;
+        drawW = artBoxH * ratio;
+      }
+      const dx = artBoxX + (artBoxW - drawW) / 2;
+      const dy = artTopY + (artBoxH - drawH) / 2;
+      pdf.addImage(loaded.dataUrl, 'JPEG', dx, dy, drawW, drawH, undefined, 'FAST');
+    } catch {
+      // Leave clean space if image fails to load
+    }
+  }
+
+  if (config.author?.trim()) {
+    pdf.setFont('times', 'normal');
+    pdf.setFontSize(13.5);
+    pdf.setTextColor(30, 41, 59);
+    pdf.text(config.author.trim(), frontCx, authorReserveY + 0.12, { align: 'center' });
+  }
+
+  const safeSlug = (config.title || 'kdp-book')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '')
+    .slice(0, 40);
+  pdf.save(`${safeSlug || 'kdp-book'}-${config.binding}-${metrics.trimWidth}x${metrics.trimHeight}-kdp-cover-wrap.pdf`);
 }
