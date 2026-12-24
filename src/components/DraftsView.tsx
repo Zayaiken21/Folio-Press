@@ -1,7 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import {
   Check,
-  Copy,
   Download,
   FileJson,
   FolderOpen,
@@ -21,7 +20,6 @@ interface DraftsViewProps {
   onOpenDraft: (id: string) => void;
   onNewStory: () => void;
   onRenameDraft: (id: string, title: string) => void;
-  onDuplicateDraft: (id: string) => void;
   onDeleteDraft: (id: string) => void;
   onDeleteAllDrafts: () => void;
   onImportJsonDraft: (draft: BookDraft) => void;
@@ -35,7 +33,6 @@ export function DraftsView({
   onOpenDraft,
   onNewStory,
   onRenameDraft,
-  onDuplicateDraft,
   onDeleteDraft,
   onDeleteAllDrafts,
   onImportJsonDraft,
@@ -105,7 +102,7 @@ export function DraftsView({
             />
           </h1>
           <p className="text-sm text-slate-600 mt-1.5">
-            Saved locally on this device only. Open, rename, duplicate, download as PDF or JSON, or delete any draft.
+            Saved locally on this device only. Open, rename, download as PDF or JSON, or delete any draft.
           </p>
         </div>
 
@@ -310,16 +307,6 @@ export function DraftsView({
                   >
                     <FileJson className="w-3.5 h-3.5" aria-hidden="true" />
                     JSON
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-label="Duplicate draft"
-                    onClick={() => onDuplicateDraft(draft.id)}
-                    className="p-1.5 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
-                    title="Duplicate draft"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
                   </button>
 
                   {confirmDeleteId === draft.id ? (

@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -40,6 +40,9 @@ export function ProofCanvas({
   const [viewMode, setViewMode] = useState<'spread' | 'single'>('single');
   const [zoom, setZoom] = useState<number>(1);
   const [isDragging, setIsDragging] = useState(false);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 520 });
+  const viewportRef = useRef<HTMLDivElement>(null);
+
   const [guides, setGuides] = useState<GuideVisibility>({
     bleed: true,
     trim: true,
@@ -48,6 +51,25 @@ export function ProofCanvas({
     tearOut: true,
     dimensions: true,
   });
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const update = () => {
+      setViewportSize({
+        w: Math.max(300, el.clientWidth),
+        h: Math.max(320, el.clientHeight),
+      });
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const isCutoutMode = config.formatType === 'kids_cutout';
   const safeIndex = Math.min(Math.max(selectedPageIndex, 0), Math.max(sequence.length - 1, 0));
@@ -78,11 +100,12 @@ export function ProofCanvas({
     onSelectPageIndex(Math.min(Math.max(next, 0), sequence.length - 1));
   };
 
-  // Scale canvas proportionally to the REAL aspect ratio of the current trim size
+  // Dynamically fit EVERY trim size (portrait, square, landscape, A4, custom) inside the visible viewport
   const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
-  const maxBoxW = viewMode === 'spread' ? 370 : 480;
-  const maxBoxH = 560;
-  const naturalW = Math.min(maxBoxW, maxBoxH * sheetAspect);
+  const availW = Math.max(240, viewportSize.w - 64);
+  const availH = Math.max(220, viewportSize.h - 140);
+  const perSheetMaxW = viewMode === 'spread' ? (availW - 8) / 2 : availW;
+  const naturalW = Math.max(120, Math.min(perSheetMaxW, availH * sheetAspect, viewMode === 'spread' ? 420 : 540));
   const sheetWidthPx = Math.round(naturalW * zoom);
 
   const toggleGuide = (key: keyof GuideVisibility) => {
@@ -101,6 +124,22 @@ export function ProofCanvas({
     if (files.length) onDropImageFiles(files);
   };
 
+  const describeSide = (page: RenderedSpreadPage) => {
+    const isFrontFlipSide =
+      config.readingDirection === 'ltr' ? page.side === 'recto' : page.side === 'verso';
+    if (page.item.kind === 'backing') {
+      return `p. ${page.pageNumber} · Back Side (blank reverse)`;
+    }
+    if (isCutoutMode && page.item.isTearOut && isFrontFlipSide) {
+      return config.readingDirection === 'ltr'
+        ? `p. ${page.pageNumber} · Flip Side (Right · Cutout)`
+        : `p. ${page.pageNumber} · Flip Side (Left · Cutout)`;
+    }
+    return page.side === 'recto'
+      ? `p. ${page.pageNumber} · Right Page (spine left)`
+      : `p. ${page.pageNumber} · Left Page (spine right)`;
+  };
+
   return (
     <div
       className="flex-1 min-w-0 flex flex-col lg:h-[calc(100vh-3.5rem)]"
@@ -109,7 +148,7 @@ export function ProofCanvas({
       onDrop={handleDrop}
     >
       {/* Toolbar */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
             <button
@@ -204,17 +243,19 @@ export function ProofCanvas({
             >
               Safe Area
             </button>
-            <button
-              type="button"
-              onClick={() => toggleGuide('bleed')}
-              className={`px-2 py-1 rounded border whitespace-nowrap ${
-                guides.bleed
-                  ? 'border-red-300 bg-red-50 text-red-800'
-                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Bleed
-            </button>
+            {config.hasBleed && (
+              <button
+                type="button"
+                onClick={() => toggleGuide('bleed')}
+                className={`px-2 py-1 rounded border whitespace-nowrap ${
+                  guides.bleed
+                    ? 'border-red-300 bg-red-50 text-red-800'
+                    : 'border-slate-200 text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Bleed
+              </button>
+            )}
           </div>
 
           <div className="h-4 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
@@ -228,13 +269,18 @@ export function ProofCanvas({
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="font-mono text-[11px] text-slate-600 tabular-nums w-11 text-center">
+            <button
+              type="button"
+              onClick={() => setZoom(1)}
+              title="Reset zoom to fit frame"
+              className="font-mono text-[11px] text-slate-600 hover:text-blue-700 tabular-nums w-11 text-center"
+            >
               {Math.round(zoom * 100)}%
-            </span>
+            </button>
             <button
               type="button"
               aria-label="Zoom in"
-              onClick={() => setZoom((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
               className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
             >
               <ZoomIn className="w-3.5 h-3.5" />
@@ -243,169 +289,169 @@ export function ProofCanvas({
         </div>
       </div>
 
-      {/* Main Drafting Viewport */}
+      {/* Main Drafting Viewport — uses m-auto inside flex scroll container so nothing clips out of frame */}
       <div
-        className={`relative flex-1 drafting-canvas overflow-auto flex flex-col items-center justify-center p-6 md:p-10 min-h-[500px] transition-colors ${
+        ref={viewportRef}
+        className={`relative flex-1 min-h-0 drafting-canvas overflow-auto flex flex-col p-5 md:p-6 transition-colors ${
           isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''
         }`}
       >
-        {/* Dynamic Banner Adapts Properly to Format */}
-        <div className="mb-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 bg-white/95 border border-slate-200 rounded-md px-4 py-2 text-xs shadow-xs">
-          <span className="inline-flex items-center text-slate-700">
-            <span className="font-medium mr-1.5">
-              {isCutoutMode ? 'Cutout Area:' : 'Live Safe Area:'}
-            </span>
-            <span className="font-mono font-semibold text-blue-700 tabular-nums">
-              {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
-              {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
-            </span>
-            <InfoTip
-              title={isCutoutMode ? 'Cutout Area' : 'Live Safe Area'}
-              description={
-                isCutoutMode
-                  ? 'Exact size of the dashed cutout frame after subtracting KDP’s gutter, extra cutout clearance, and outer margins.'
-                  : 'Exact printable zone inside Amazon KDP’s required inside gutter and outer/top/bottom margins.'
-              }
-            />
-          </span>
-          <span className="text-slate-300" aria-hidden="true">|</span>
-          <span className="font-mono text-slate-600 tabular-nums">
-            PDF Page: {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
-          </span>
-          <span className="text-slate-300" aria-hidden="true">|</span>
-          <span className="font-mono text-slate-600 tabular-nums">
-            {isCutoutMode
-              ? `From Spine: ${metrics.tearOutGutterEdge.toFixed(3)}"`
-              : `Gutter: ${metrics.effectiveInsideMargin.toFixed(3)}"`}
-          </span>
-          <span className="text-slate-300" aria-hidden="true">|</span>
-          <span className="font-mono text-slate-600 tabular-nums">
-            Outer / Top / Bottom: {metrics.outsideMargin.toFixed(3)}&quot;
-          </span>
-        </div>
-
-        {sequence.length === 0 ? (
-          <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center shadow-xs">
-            <Upload className="w-8 h-8 text-blue-700 mx-auto mb-3" aria-hidden="true" />
-            <h2 className="font-display text-lg font-bold text-slate-900">
-              Fresh {config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'} Canvas Ready
-            </h2>
-            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-              Drop images here or click below to import. Every page auto-formats to{' '}
-              <span className="font-mono font-semibold text-slate-900">
-                {metrics.trimWidth}×{metrics.trimHeight}&quot;
+        <div className="m-auto flex flex-col items-center shrink-0">
+          {/* Dynamic KDP Metrics Strip */}
+          <div className="mb-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 bg-white/95 border border-slate-200 rounded-md px-4 py-2 text-xs shadow-xs">
+            <span className="inline-flex items-center text-slate-700">
+              <span className="font-medium mr-1.5">
+                {isCutoutMode ? 'Cutout Area:' : 'Live Safe Area:'}
               </span>
-              {config.hasBleed ? ' with +0.125" bleed.' : ' (no bleed).'}
-            </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={onTriggerBulkUpload}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                Import Images
-              </button>
-              <button
-                type="button"
-                onClick={onAddEmptyCutoutPage}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Add Empty Page
-              </button>
-            </div>
-          </div>
-        ) : viewMode === 'spread' ? (
-          <div className="inline-flex items-start">
-            {spreadPair.left ? (
-              <div className="flex flex-col items-center">
-                <PageSheet
-                  page={spreadPair.left}
-                  config={config}
-                  metrics={metrics}
-                  guides={guides}
-                  widthPx={sheetWidthPx}
-                  onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
-                  onClick={() =>
-                    onSelectPageIndex(
-                      Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber))
-                    )
-                  }
-                />
-                <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
-                  p. {spreadPair.left.pageNumber} · Left Page
-                </span>
-              </div>
-            ) : (
-              <div
-                style={{
-                  width: sheetWidthPx,
-                  height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                }}
-                className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
-              >
-                Inside front cover
-              </div>
-            )}
-
-            <div aria-hidden="true" className="w-[2px] self-stretch bg-slate-400/60" />
-
-            {spreadPair.right ? (
-              <div className="flex flex-col items-center">
-                <PageSheet
-                  page={spreadPair.right}
-                  config={config}
-                  metrics={metrics}
-                  guides={guides}
-                  widthPx={sheetWidthPx}
-                  onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
-                  onClick={() =>
-                    onSelectPageIndex(
-                      Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber))
-                    )
-                  }
-                />
-                <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
-                  p. {spreadPair.right.pageNumber} · Right Page
-                </span>
-              </div>
-            ) : (
-              <div
-                style={{
-                  width: sheetWidthPx,
-                  height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                }}
-                className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
-              >
-                Inside back cover
-              </div>
-            )}
-          </div>
-        ) : (
-          currentPage && (
-            <div className="flex flex-col items-center">
-              <PageSheet
-                page={currentPage}
-                config={config}
-                metrics={metrics}
-                guides={guides}
-                widthPx={sheetWidthPx}
-                onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
+              <span className="font-mono font-semibold text-blue-700 tabular-nums">
+                {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
+                {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
+              </span>
+              <InfoTip
+                title={isCutoutMode ? 'Cutout Area' : 'Live Safe Area'}
+                description={
+                  isCutoutMode
+                    ? 'Exact size of the dashed cutout frame on the front (flip) side after subtracting KDP’s gutter, extra cutout clearance, and outer margins.'
+                    : 'Exact printable zone inside Amazon KDP’s required inside gutter and outer/top/bottom margins.'
+                }
               />
-              <span className="mt-2.5 font-mono text-[11px] text-slate-500 tabular-nums">
-                p. {currentPage.pageNumber} ·{' '}
-                {currentPage.side === 'recto'
-                  ? 'Right Page (spine on left)'
-                  : 'Left Page (spine on right)'}
-              </span>
+            </span>
+            <span className="text-slate-300" aria-hidden="true">|</span>
+            <span className="font-mono text-slate-600 tabular-nums">
+              PDF Page: {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
+            </span>
+            <span className="text-slate-300" aria-hidden="true">|</span>
+            <span className="font-mono text-slate-600 tabular-nums">
+              {isCutoutMode
+                ? `From Spine: ${metrics.tearOutGutterEdge.toFixed(3)}"`
+                : `Gutter: ${metrics.effectiveInsideMargin.toFixed(3)}"`}
+            </span>
+            <span className="text-slate-300" aria-hidden="true">|</span>
+            <span className="font-mono text-slate-600 tabular-nums">
+              Outer / Top / Bottom: {metrics.outsideMargin.toFixed(3)}&quot;
+            </span>
+          </div>
+
+          {sequence.length === 0 ? (
+            <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center shadow-xs">
+              <Upload className="w-8 h-8 text-blue-700 mx-auto mb-3" aria-hidden="true" />
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Fresh {config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'} Canvas Ready
+              </h2>
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                Drop images here or click below to import. Every page auto-formats to{' '}
+                <span className="font-mono font-semibold text-slate-900">
+                  {metrics.trimWidth}×{metrics.trimHeight}&quot;
+                </span>
+                {config.hasBleed ? ' with +0.125" bleed.' : ' (no bleed).'}
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={onTriggerBulkUpload}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import Images
+                </button>
+                <button
+                  type="button"
+                  onClick={onAddEmptyCutoutPage}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Add Empty Page
+                </button>
+              </div>
             </div>
-          )
-        )}
+          ) : viewMode === 'spread' ? (
+            <div className="inline-flex items-start">
+              {spreadPair.left ? (
+                <div className="flex flex-col items-center">
+                  <PageSheet
+                    page={spreadPair.left}
+                    config={config}
+                    metrics={metrics}
+                    guides={guides}
+                    widthPx={sheetWidthPx}
+                    onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
+                    onClick={() =>
+                      onSelectPageIndex(
+                        Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber))
+                      )
+                    }
+                  />
+                  <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                    {describeSide(spreadPair.left)}
+                  </span>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    width: sheetWidthPx,
+                    height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
+                  }}
+                  className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+                >
+                  Inside front cover
+                </div>
+              )}
+
+              <div aria-hidden="true" className="w-[2px] self-stretch bg-slate-400/60" />
+
+              {spreadPair.right ? (
+                <div className="flex flex-col items-center">
+                  <PageSheet
+                    page={spreadPair.right}
+                    config={config}
+                    metrics={metrics}
+                    guides={guides}
+                    widthPx={sheetWidthPx}
+                    onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
+                    onClick={() =>
+                      onSelectPageIndex(
+                        Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber))
+                      )
+                    }
+                  />
+                  <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                    {describeSide(spreadPair.right)}
+                  </span>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    width: sheetWidthPx,
+                    height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
+                  }}
+                  className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+                >
+                  Inside back cover
+                </div>
+              )}
+            </div>
+          ) : (
+            currentPage && (
+              <div className="flex flex-col items-center">
+                <PageSheet
+                  page={currentPage}
+                  config={config}
+                  metrics={metrics}
+                  guides={guides}
+                  widthPx={sheetWidthPx}
+                  onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
+                />
+                <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                  {describeSide(currentPage)}
+                </span>
+              </div>
+            )
+          )}
+        </div>
       </div>
 
       {/* Bottom Thumbnail Strip */}
-      <div className="bg-white border-t border-slate-200 px-5 py-3 flex items-center gap-3 overflow-x-auto">
+      <div className="bg-white border-t border-slate-200 px-5 py-3 flex items-center gap-3 overflow-x-auto shrink-0">
         {sequence.map((page, idx) => {
           const isSelected = idx === safeIndex;
           return (

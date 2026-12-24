@@ -124,7 +124,7 @@ export const BOOK_FORMAT_PRESETS: Record<
   kids_cutout: {
     label: 'Kids Cutout Book',
     shortLabel: 'Cutout',
-    summary: 'Every sheet is formatted for coloring, cutting, or tearing out with extra spine clearance and exact cutout dimensions.',
+    summary: 'One cutout per physical sheet — placed only on the front (flip) side with a blank reverse back so cutting never ruins the next page.',
     defaults: {
       formatType: 'kids_cutout',
       binding: 'paperback',
@@ -135,7 +135,7 @@ export const BOOK_FORMAT_PRESETS: Record<
       showCutLine: true,
       showTearOutCaption: true,
       showPageNumbers: false,
-      singleSidedTearOut: false,
+      singleSidedTearOut: true,
       customOutsideMargin: 0.375,
       customTopMargin: 0.375,
       customBottomMargin: 0.375,
@@ -523,7 +523,7 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   showTearOutCaption: true,
   showPageNumbers: false,
   showCutoutDimensionsOnProof: true,
-  singleSidedTearOut: false,
+  singleSidedTearOut: true,
   customOutsideMargin: 0.375,
   customTopMargin: 0.375,
   customBottomMargin: 0.375,

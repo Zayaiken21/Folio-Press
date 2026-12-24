@@ -23,14 +23,12 @@ import {
   type ComplianceCheck,
 } from './lib/kdpSpecs';
 import {
-  SVG_ACTIVITY_LIBRARY,
   buildRenderedSequence,
   createNewDraft,
   downloadDraftAsJson,
   loadDeviceLibrary,
   makeDefaultPage,
   saveDeviceLibrary,
-  type ActivityTemplateId,
   type BookDraft,
   type BookPageItem,
 } from './lib/bookModel';
@@ -345,22 +343,6 @@ export default function App() {
     setSelectedPageIndex(0);
   };
 
-  const handleAddActivityPage = (templateId: ActivityTemplateId) => {
-    const tpl = SVG_ACTIVITY_LIBRARY.find((t) => t.id === templateId);
-    if (!tpl) return;
-    const newItem = makeDefaultPage({
-      kind: 'svg_activity',
-      title: tpl.title,
-      caption: tpl.caption,
-      category: tpl.category,
-      svgTemplateId: tpl.id,
-      isTearOut: config.formatType === 'kids_cutout',
-      showHeaderText: config.formatType === 'kids_cutout',
-    });
-    updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newItem] }));
-    setNotice({ kind: 'success', text: `Added "${tpl.title}".` });
-  };
-
   const handleMovePage = (id: string, dir: -1 | 1) => {
     updateActiveDraft((d) => {
       const idx = d.pages.findIndex((p) => p.id === id);
@@ -369,22 +351,6 @@ export default function App() {
       const copy = [...d.pages];
       const [item] = copy.splice(idx, 1);
       copy.splice(target, 0, item);
-      return { ...d, pages: copy };
-    });
-  };
-
-  const handleDuplicatePage = (id: string) => {
-    updateActiveDraft((d) => {
-      const idx = d.pages.findIndex((p) => p.id === id);
-      if (idx < 0) return d;
-      const src = d.pages[idx];
-      const clone: BookPageItem = {
-        ...src,
-        id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        title: `${src.title} (Copy)`,
-      };
-      const copy = [...d.pages];
-      copy.splice(idx + 1, 0, clone);
       return { ...d, pages: copy };
     });
   };
@@ -436,21 +402,6 @@ export default function App() {
     setSelectedPageIndex(0);
     setActiveView('studio');
     setNotice({ kind: 'success', text: `Created "${fresh.config.title}".` });
-  };
-
-  const handleDuplicateDraft = (id: string) => {
-    const src = drafts.find((d) => d.id === id);
-    if (!src) return;
-    const now = Date.now();
-    const clone: BookDraft = {
-      ...src,
-      id: `draft-${now}-${Math.random().toString(36).slice(2, 6)}`,
-      createdAt: now,
-      updatedAt: now,
-      config: { ...src.config, title: `${src.config.title} (Copy)` },
-    };
-    setDrafts((prev) => [clone, ...prev]);
-    setNotice({ kind: 'success', text: `Duplicated "${src.config.title}".` });
   };
 
   const handleRenameDraft = (id: string, title: string) => {
@@ -665,11 +616,9 @@ export default function App() {
                 onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
                 onAddStoryTextPage={handleAddStoryTextPage}
                 onAddTitlePage={handleAddTitlePage}
-                onAddActivityPage={handleAddActivityPage}
                 onUpdatePage={handleUpdatePage}
                 onClearPageImage={handleClearPageImage}
                 onMovePage={handleMovePage}
-                onDuplicatePage={handleDuplicatePage}
                 onDeletePage={handleDeletePage}
                 onClearAllPages={handleClearAllPages}
                 onFillToMinimum={handleFillToMinimum}
@@ -724,7 +673,6 @@ export default function App() {
             }}
             onNewStory={() => setIsNewStoryOpen(true)}
             onRenameDraft={handleRenameDraft}
-            onDuplicateDraft={handleDuplicateDraft}
             onDeleteDraft={handleDeleteDraft}
             onDeleteAllDrafts={handleDeleteAllDrafts}
             onImportJsonDraft={handleImportJsonDraft}

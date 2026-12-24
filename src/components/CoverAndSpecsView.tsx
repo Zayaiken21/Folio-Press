@@ -154,87 +154,77 @@ export function CoverAndSpecsView({
           </p>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-md p-6 md:p-8">
+        <div className="bg-white border border-slate-200 rounded-md p-6 md:p-8 overflow-x-auto">
           <div
             style={{
               aspectRatio: `${metrics.coverWrapWidth} / ${metrics.coverWrapHeight}`,
             }}
-            className="w-full max-w-4xl mx-auto relative bleed-hatch border border-red-400 flex"
+            className="w-full max-w-4xl mx-auto relative bleed-hatch border border-red-400 overflow-hidden"
           >
-            <div style={{ width: `${wrapPct}%` }} className="shrink-0" />
-
             <div
               style={{
-                width: `${panelPct}%`,
-                marginTop: `${heightWrapPct}%`,
-                marginBottom: `${heightWrapPct}%`,
+                top: `${heightWrapPct}%`,
+                bottom: `${heightWrapPct}%`,
+                left: `${wrapPct}%`,
+                right: `${wrapPct}%`,
               }}
-              className="bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-3 text-center"
+              className="absolute flex"
             >
-              <span className="text-xs font-semibold text-slate-800">Back Cover</span>
-              <span className="font-mono text-[10px] text-slate-500 tabular-nums mt-1">
-                {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
-              </span>
-              {overhangPct > 0 && (
-                <span className="font-mono text-[9px] text-slate-400 mt-1">
-                  +0.125&quot; overhang
+              <div
+                style={{ width: `${(panelPct / (100 - wrapPct * 2)) * 100}%` }}
+                className="min-w-0 bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-2 md:p-3 text-center overflow-hidden"
+              >
+                <span className="text-[11px] md:text-xs font-semibold text-slate-800 truncate max-w-full">
+                  Back Cover
                 </span>
+                <span className="font-mono text-[9px] md:text-[10px] text-slate-500 tabular-nums mt-1">
+                  {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
+                </span>
+                {overhangPct > 0 && (
+                  <span className="font-mono text-[8px] md:text-[9px] text-slate-400 mt-1">
+                    +0.125&quot; overhang
+                  </span>
+                )}
+              </div>
+
+              {hingePct > 0 && (
+                <div
+                  style={{ width: `${(hingePct / (100 - wrapPct * 2)) * 100}%` }}
+                  className="bg-amber-50 border-y border-dashed border-amber-500 shrink-0"
+                />
               )}
-            </div>
 
-            {hingePct > 0 && (
               <div
-                style={{
-                  width: `${hingePct}%`,
-                  marginTop: `${heightWrapPct}%`,
-                  marginBottom: `${heightWrapPct}%`,
-                }}
-                className="bg-amber-50 border-y border-dashed border-amber-500"
-              />
-            )}
+                style={{ width: `${(spinePct / (100 - wrapPct * 2)) * 100}%` }}
+                className="min-w-[4px] bg-blue-50 border-y border-x border-blue-700/60 flex items-center justify-center overflow-hidden shrink-0"
+              >
+                <span className="-rotate-90 font-mono text-[9px] font-semibold text-blue-800 whitespace-nowrap tabular-nums">
+                  {metrics.spineWidth >= 0.45 ? `${metrics.spineWidth.toFixed(3)}"` : ''}
+                </span>
+              </div>
 
-            <div
-              style={{
-                width: `${Math.max(spinePct, 2)}%`,
-                marginTop: `${heightWrapPct}%`,
-                marginBottom: `${heightWrapPct}%`,
-              }}
-              className="bg-blue-50 border-y border-x border-blue-700/60 flex items-center justify-center overflow-hidden"
-            >
-              <span className="-rotate-90 font-mono text-[9px] font-semibold text-blue-800 whitespace-nowrap tabular-nums">
-                {metrics.spineWidth >= 0.35 ? `${metrics.spineWidth.toFixed(3)}"` : ''}
-              </span>
-            </div>
+              {hingePct > 0 && (
+                <div
+                  style={{ width: `${(hingePct / (100 - wrapPct * 2)) * 100}%` }}
+                  className="bg-amber-50 border-y border-dashed border-amber-500 shrink-0"
+                />
+              )}
 
-            {hingePct > 0 && (
               <div
-                style={{
-                  width: `${hingePct}%`,
-                  marginTop: `${heightWrapPct}%`,
-                  marginBottom: `${heightWrapPct}%`,
-                }}
-                className="bg-amber-50 border-y border-dashed border-amber-500"
-              />
-            )}
-
-            <div
-              style={{
-                width: `${panelPct}%`,
-                marginTop: `${heightWrapPct}%`,
-                marginBottom: `${heightWrapPct}%`,
-              }}
-              className="bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-3 text-center"
-            >
-              <span className="text-xs font-semibold text-slate-800">Front Cover</span>
-              <span className="font-mono text-[10px] text-slate-500 tabular-nums mt-1">
-                {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
-              </span>
-              <span className="text-[10px] text-slate-400 mt-1 truncate max-w-full">
-                {config.title}
-              </span>
+                style={{ width: `${(panelPct / (100 - wrapPct * 2)) * 100}%` }}
+                className="min-w-0 bg-white border border-dashed border-sky-600 flex flex-col items-center justify-center p-2 md:p-3 text-center overflow-hidden"
+              >
+                <span className="text-[11px] md:text-xs font-semibold text-slate-800 truncate max-w-full">
+                  Front Cover
+                </span>
+                <span className="font-mono text-[9px] md:text-[10px] text-slate-500 tabular-nums mt-1">
+                  {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
+                </span>
+                <span className="text-[9px] md:text-[10px] text-slate-400 mt-1 truncate max-w-full">
+                  {config.title}
+                </span>
+              </div>
             </div>
-
-            <div style={{ width: `${wrapPct}%` }} className="shrink-0" />
           </div>
 
           <div className="mt-5 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-[11px] text-slate-600">

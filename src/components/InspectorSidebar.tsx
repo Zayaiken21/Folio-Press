@@ -592,10 +592,10 @@ export function InspectorSidebar({
               {isCutoutFormat && (
                 <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
                   <span className="flex items-center">
-                    <span className="font-medium text-slate-900">Blank reverse sheets</span>
+                    <span className="font-medium text-slate-900">Flip side only (blank backs)</span>
                     <InfoTip
-                      title="Blank Reverse Pages"
-                      description="Leave OFF to put content on every page. Turn ON if kids use markers and you want blank back pages (increases total PDF page count)."
+                      title="One-Sided Cutout Pages"
+                      description="Keeps every cutout strictly on the front/flip side facing you (right page for LTR, left page for RTL) with a blank reverse side so cutting or tearing never ruins the next page."
                     />
                   </span>
                   <input

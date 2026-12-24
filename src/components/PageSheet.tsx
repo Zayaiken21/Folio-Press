@@ -90,7 +90,8 @@ export function PageSheet({
   const showHeader = !compact && showCutoutFrame && config.showTearOutCaption && page.item.showHeaderText;
   const showFooter =
     !compact && Boolean(page.item.caption) && (showCutoutFrame ? config.showTearOutCaption : config.formatType === 'kids_story');
-  const headerReservePx = showHeader ? Math.max(18, 0.36 * scale) : 0.08 * scale;
+  const dimHeaderOffsetPx = !compact && showCutoutFrame && guides.dimensions ? Math.max(18, 0.34 * scale) : 0;
+  const headerReservePx = showHeader ? dimHeaderOffsetPx + Math.max(16, 0.32 * scale) : dimHeaderOffsetPx + 0.08 * scale;
   const footerReservePx = showFooter ? Math.max(16, 0.32 * scale) : 0.08 * scale;
 
   const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
@@ -225,7 +226,16 @@ export function PageSheet({
             right: safeRightPx,
           }}
           className="absolute flex flex-col items-center justify-center text-center px-4"
-        />
+        >
+          {!compact && isCutoutMode && (
+            <span
+              style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
+              className="text-slate-400 font-medium"
+            >
+              Blank Reverse Side
+            </span>
+          )}
+        </div>
       )}
 
       {/* Artwork / Empty Blueprint Slot / Activity Sheet */}
@@ -315,10 +325,10 @@ export function PageSheet({
           {showHeader && (
             <div
               style={{
-                top: topPx + 0.06 * scale,
+                top: topPx + dimHeaderOffsetPx + 0.04 * scale,
                 left: tearLeftPx + 0.12 * scale,
                 right: tearRightPx + 0.12 * scale,
-                fontSize: Math.max(7, 0.13 * scale),
+                fontSize: Math.max(7, 0.125 * scale),
               }}
               className="absolute flex items-center justify-between gap-2 text-slate-700 pointer-events-none"
             >
@@ -372,8 +382,8 @@ export function PageSheet({
             >
               {!compact && guides.dimensions && (
                 <span
-                  style={{ fontSize: Math.max(8, Math.min(10, 0.125 * scale)) }}
-                  className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold text-slate-800 whitespace-nowrap border border-slate-200 rounded-xs tabular-nums"
+                  style={{ fontSize: Math.max(7.5, Math.min(10, 0.12 * scale)) }}
+                  className="absolute top-1 left-1/2 -translate-x-1/2 bg-white/95 px-1.5 py-0.5 font-mono font-semibold text-slate-800 whitespace-nowrap border border-slate-200 rounded-xs tabular-nums"
                 >
                   Cutout {frameWIn.toFixed(2)}&quot; × {frameHIn.toFixed(2)}&quot;
                 </span>
@@ -457,8 +467,8 @@ export function PageSheet({
         >
           {!compact && !showCutoutFrame && guides.dimensions && (
             <span
-              style={{ fontSize: Math.max(8, Math.min(10, 0.125 * scale)) }}
-              className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold text-sky-800 whitespace-nowrap border border-sky-200 rounded-xs tabular-nums"
+              style={{ fontSize: Math.max(7.5, Math.min(10, 0.12 * scale)) }}
+              className="absolute top-1 left-1/2 -translate-x-1/2 bg-white/95 px-1.5 py-0.5 font-mono font-semibold text-sky-800 whitespace-nowrap border border-sky-200 rounded-xs tabular-nums"
             >
               Safe {metrics.safeWidth.toFixed(2)}&quot; × {metrics.safeHeight.toFixed(2)}&quot;
             </span>
