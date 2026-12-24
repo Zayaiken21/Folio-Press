@@ -23,7 +23,6 @@ import {
   type ComplianceCheck,
 } from './lib/kdpSpecs';
 import {
-  DEFAULT_COLOR_COVER_URL,
   buildCompleteManuscriptSequence,
   buildRenderedSequence,
   createNewDraft,
@@ -558,7 +557,6 @@ export default function App() {
     const m = computeKdpMetrics(draft.config, fullSeq.length);
     const coverArtUrl =
       draft.config.coverImageUrl ||
-      (draft.config.formatType === 'kids_cutout' ? DEFAULT_COLOR_COVER_URL : undefined) ||
       draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
     const backOwner = draft.pages.find((p) => p.backText?.trim());
     setIsExporting(true);
@@ -639,10 +637,10 @@ export default function App() {
         <main className="flex-1 flex items-center justify-center p-8">
           <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center space-y-4">
             <h1 className="font-display text-xl font-bold text-slate-900">
-              No active book draft
+              Start your own KDP book
             </h1>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Your previous draft was deleted. Start a fresh book with your own title, format, and KDP specs, or open an exported JSON backup.
+              Your drafts stay private to this browser. Create a fresh book with your own title, author name, and official Amazon KDP format—or import a saved JSON backup from another device.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
               <button
@@ -650,14 +648,14 @@ export default function App() {
                 onClick={() => setIsNewStoryOpen(true)}
                 className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
               >
-                New Story
+                New Book
               </button>
               <button
                 type="button"
                 onClick={() => setActiveView('drafts')}
                 className="px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
               >
-                Open Drafts
+                Import Draft JSON
               </button>
             </div>
           </div>
@@ -730,7 +728,6 @@ export default function App() {
                 renderedPageCount={sequence.length}
                 frontImageUrl={
                   config.coverImageUrl ||
-                  (config.formatType === 'kids_cutout' ? DEFAULT_COLOR_COVER_URL : undefined) ||
                   pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl
                 }
                 backHeading={pages.find((p) => p.backText?.trim())?.backHeading}

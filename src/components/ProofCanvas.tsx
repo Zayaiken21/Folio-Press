@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type TouchEvent } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -40,8 +40,11 @@ export function ProofCanvas({
   const [viewMode, setViewMode] = useState<'spread' | 'single'>('single');
   const [zoom, setZoom] = useState<number>(1);
   const [isDragging, setIsDragging] = useState(false);
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 520 });
   const viewportRef = useRef<HTMLDivElement>(null);
+  const touchStartRef = useRef<{ x: number; y: number; t: number; locked: 'x' | 'y' | null } | null>(null);
 
   const [guides, setGuides] = useState<GuideVisibility>({
     bleed: true,
@@ -98,6 +101,75 @@ export function ProofCanvas({
     }
     const next = dir === 1 ? (safeIndex === 0 ? 1 : safeIndex + 2) : safeIndex <= 2 ? 0 : safeIndex - 2;
     onSelectPageIndex(Math.min(Math.max(next, 0), sequence.length - 1));
+  };
+
+  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1 || sequence.length <= 1 || zoom > 1.05) {
+      touchStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY, t: Date.now(), locked: null };
+    setIsSwiping(false);
+  };
+
+  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    if (!start || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+
+    if (start.locked === null) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      start.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+    if (start.locked !== 'x') return;
+
+    setIsSwiping(true);
+    // Gentle resistance when pulling past the first or last page
+    const atStart = safeIndex === 0 && (config.readingDirection === 'ltr' ? dx > 0 : dx < 0);
+    const atEnd =
+      safeIndex >= sequence.length - 1 && (config.readingDirection === 'ltr' ? dx < 0 : dx > 0);
+    const damped = atStart || atEnd ? dx * 0.25 : Math.max(-140, Math.min(140, dx * 0.72));
+    setSwipeOffsetX(damped);
+  };
+
+  const handleTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || start.locked !== 'x') {
+      setIsSwiping(false);
+      setSwipeOffsetX(0);
+      return;
+    }
+    const endX = e.changedTouches[0]?.clientX ?? start.x;
+    const dx = endX - start.x;
+    const dt = Math.max(1, Date.now() - start.t);
+    const velocity = Math.abs(dx) / dt;
+    const isSwipe = Math.abs(dx) >= 48 || (Math.abs(dx) >= 24 && velocity >= 0.35);
+
+    if (isSwipe) {
+      const swipedLeft = dx < 0;
+      const dir: -1 | 1 =
+        config.readingDirection === 'ltr'
+          ? swipedLeft
+            ? 1
+            : -1
+          : swipedLeft
+          ? -1
+          : 1;
+      handleStep(dir);
+    }
+
+    setIsSwiping(false);
+    setSwipeOffsetX(0);
+  };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+    setIsSwiping(false);
+    setSwipeOffsetX(0);
   };
 
   // Dynamically fit EVERY trim size (portrait, square, landscape, A4, custom) inside the visible viewport
@@ -300,7 +372,16 @@ export function ProofCanvas({
           isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''
         }`}
       >
-        <div className="m-auto flex flex-col items-center shrink-0">
+        <div
+          className={`m-auto flex flex-col items-center shrink-0 touch-pan-y ${
+            isSwiping ? '' : 'transition-transform duration-200 ease-out'
+          }`}
+          style={{ transform: swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined }}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onTouchCancel={handleTouchCancel}
+        >
           {/* Dynamic KDP Metrics Strip */}
           <div className="mb-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 bg-white/95 border border-slate-200 rounded-md px-4 py-2 text-xs shadow-xs">
             <span className="inline-flex items-center text-slate-700">
@@ -503,6 +584,11 @@ export function ProofCanvas({
                 <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
                   {describeSide(currentPage)}
                 </span>
+                {sequence.length > 1 && (
+                  <span className="sm:hidden mt-1 text-[10px] text-slate-400">
+                    Swipe left or right to flip pages
+                  </span>
+                )}
               </div>
             )
           )}

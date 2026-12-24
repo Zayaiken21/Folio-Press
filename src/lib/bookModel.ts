@@ -8,10 +8,6 @@ import {
   type BookConfig,
   type BookFormatType,
 } from './kdpSpecs';
-import firstCutoutGodUrl from '../assets/images/first_cutout_god_1798136434715.jpg';
-import coverCreationColorUrl from '../assets/images/cover_creation_color_1798137711201.jpg';
-
-export const DEFAULT_COLOR_COVER_URL = coverCreationColorUrl;
 
 export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
 
@@ -52,15 +48,6 @@ export interface BookPageItem {
   backHeading?: string;
   backText?: string;
 }
-
-export const FIRST_CUTOUT_BACK_HEADING = 'Dedication';
-export const FIRST_CUTOUT_BACK_TEXT = `To Jesus,
-
-My name is Isaiah Aiken, and I created this book as my very first book to honor God and to give children more coloring and art.
-
-My hope is that these pages bring joy to your home and help families grow closer to God together.
-
-— Isaiah Aiken`;
 
 export interface RenderedSpreadPage {
   item: BookPageItem;
@@ -104,16 +91,13 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
       makeDefaultPage({
         id: `page-cutout-1-${Date.now()}`,
         kind: 'artwork',
-        title: 'Creation — Dove & Garden',
+        title: 'Opening Front Page',
         caption: '',
         category: 'Front Opening Page',
-        imageUrl: firstCutoutGodUrl,
         isTearOut: false,
         isFrontPage: true,
         scaleMode: 'blend_trim',
         showHeaderText: false,
-        backHeading: FIRST_CUTOUT_BACK_HEADING,
-        backText: FIRST_CUTOUT_BACK_TEXT,
       }),
     ];
   }
@@ -229,79 +213,19 @@ export function loadDeviceLibrary(): BookDraft[] {
   try {
     const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
     if (raw === null) {
-      return [
-        createNewDraft({
-          title: 'My Kids Cutout Book',
-          author: 'Isaiah Aiken',
-          formatType: 'kids_cutout',
-          binding: 'paperback',
-          includeStarterPage: true,
-        }),
-      ];
+      return [];
     }
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return (parsed as BookDraft[]).map((d) => {
-      const mergedConfig: BookConfig = {
+    return (parsed as BookDraft[]).map((d) => ({
+      ...d,
+      config: {
         ...DEFAULT_BOOK_CONFIG,
         ...d.config,
-      };
-      const isUntouchedEmptyCutoutStarter =
-        mergedConfig.formatType === 'kids_cutout' &&
-        Array.isArray(d.pages) &&
-        d.pages.length === 1 &&
-        d.pages[0].kind === 'artwork' &&
-        !d.pages[0].imageUrl;
-      const isStarterFirstCutoutNeedsUpgrade =
-        mergedConfig.formatType === 'kids_cutout' &&
-        Array.isArray(d.pages) &&
-        d.pages.length >= 1 &&
-        d.pages[0].kind === 'artwork' &&
-        d.pages[0].title === 'Creation — Dove & Garden' &&
-        (!d.pages[0].backText || d.pages[0].isFrontPage !== true || d.pages[0].isTearOut === true);
-
-      let pages = d.pages;
-      if (isUntouchedEmptyCutoutStarter) {
-        pages = [
-          {
-            ...d.pages[0],
-            title: 'Creation — Dove & Garden',
-            caption: '',
-            category: 'Front Opening Page',
-            imageUrl: firstCutoutGodUrl,
-            isTearOut: false,
-            isFrontPage: true,
-            scaleMode: 'blend_trim' as const,
-            showHeaderText: false,
-            backHeading: FIRST_CUTOUT_BACK_HEADING,
-            backText: FIRST_CUTOUT_BACK_TEXT,
-          },
-        ];
-        if (!mergedConfig.author) mergedConfig.author = 'Isaiah Aiken';
-      } else if (isStarterFirstCutoutNeedsUpgrade) {
-        pages = d.pages.map((p, i) =>
-          i === 0
-            ? {
-                ...p,
-                category: 'Front Opening Page',
-                isTearOut: false,
-                isFrontPage: true,
-                scaleMode: 'blend_trim' as const,
-                backHeading: p.backHeading || FIRST_CUTOUT_BACK_HEADING,
-                backText: p.backText || FIRST_CUTOUT_BACK_TEXT,
-              }
-            : p
-        );
-        if (!mergedConfig.author) mergedConfig.author = 'Isaiah Aiken';
-      }
-      return {
-        ...d,
-        config: mergedConfig,
-        pages,
-      };
-    });
+      },
+    }));
   } catch {
     return [];
   }

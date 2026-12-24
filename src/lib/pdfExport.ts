@@ -713,7 +713,7 @@ export async function exportKdpCoverWrapPdf(
 
   pdf.setProperties({
     title: `${config.title || 'KDP Book'} — Cover Wrap`,
-    author: config.author || 'Isaiah Aiken',
+    author: config.author || 'FolioPress Author',
     subject: `Amazon KDP ${config.binding} Cover Wrap (${wrapW.toFixed(3)}x${wrapH.toFixed(3)} in)`,
     creator: 'FolioPress KDP Studio',
   });
