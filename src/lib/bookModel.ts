@@ -392,7 +392,6 @@ export function computePageBoxIn(
   const showCutoutFrame = shouldShowCutoutLine(page, config);
 
   const cutLineMode = config.cutLineMode ?? 'single_edge';
-  const cutLineSide = config.cutLineSide ?? 'spine_edge';
   const showHeaderLabels = config.showHeaderLabels ?? false;
 
   const leftMargin = isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin;
@@ -414,7 +413,7 @@ export function computePageBoxIn(
   const frameH = Math.max(0.5, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin);
 
   const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
-  const cutOnRightEdge = cutLineSide === 'flip_edge' ? isRecto : !isRecto;
+  const cutOnRightEdge = !isRecto;
 
   // Shared cut-line & scissor geometry clamped strictly inside KDP safe bounds (1:1 preview + PDF).
   // Perforation runs CONTINUOUSLY from cutLineTop all the way to cutLineBottom so scissors NEVER leave an uncut tab.
@@ -706,6 +705,40 @@ export function makeDefaultPage(overrides: Partial<BookPageItem> = {}): BookPage
     showHeaderText: false,
     ...overrides,
   };
+}
+
+const STARTER_STORY_TEXT =
+  'Once upon a time, a bright new adventure began. Open the Story Editor to format fonts and add illustrations right alongside your words.';
+
+const STARTER_REGULAR_TEXT =
+  'Start typing your chapter text here. Open the Story Editor for full writing controls, custom fonts, text colors, and inline images that match your Amazon KDP PDF 1:1.';
+
+/**
+ * Returns true if a page is still an unmodified built-in starter/placeholder
+ * (no uploaded artwork and no user-edited story text). Used when switching book formats
+ * so starter pages swap instantaneously without ever discarding real user work.
+ */
+export function isStarterPlaceholderPage(page: BookPageItem): boolean {
+  const hasArt = Boolean(page.imageUrl || page.storyImageUrl || page.backImageUrl);
+  if (hasArt) return false;
+  if (page.kind === 'title') {
+    return page.id.startsWith('page-title-');
+  }
+  const trimmedBody = (page.bodyText ?? '').trim();
+  if (page.kind === 'story_text') {
+    return (
+      !trimmedBody ||
+      trimmedBody === STARTER_STORY_TEXT ||
+      trimmedBody === STARTER_REGULAR_TEXT
+    );
+  }
+  if (page.kind === 'artwork' || page.kind === 'practice') {
+    return !trimmedBody;
+  }
+  if (page.kind === 'svg_activity') {
+    return true;
+  }
+  return false;
 }
 
 export function createStarterPagesForFormat(formatType: BookFormatType): BookPageItem[] {

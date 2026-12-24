@@ -33,6 +33,7 @@ import {
   createNewDraft,
   createStarterPagesForFormat,
   downloadDraftAsJson,
+  isStarterPlaceholderPage,
   loadDeviceLibrary,
   makeDefaultPage,
   migrateLegacyCoversToConfig,
@@ -395,60 +396,81 @@ export default function App() {
 
   const handleUpdateConfig = (patch: Partial<BookConfig>) => {
     updateActiveDraft(
-      (d) => ({
-        ...d,
-        config: resolveCompatibleBookConfig(d.config, patch),
-      }),
+      (d) => {
+        const nextConfig = resolveCompatibleBookConfig(d.config, patch);
+        // When Bleed is turned OFF, cleanly reset any full-bleed pages back to safe 'contain' fit so images never clip unexpectedly
+        const nextPages =
+          patch.hasBleed === false
+            ? d.pages.map((p) =>
+                p.scaleMode === 'cover_bleed' ? { ...p, scaleMode: 'contain' as const } : p
+              )
+            : d.pages;
+        return {
+          ...d,
+          config: nextConfig,
+          pages: nextPages,
+        };
+      },
       { coalesce: true }
     );
   };
 
-  const handleSwitchFormat = (formatType: BookFormatType) => {
-    const preset = BOOK_FORMAT_PRESETS[formatType].defaults;
-    const resolved = resolveCompatibleBookConfig(config, {
-      ...preset,
-      binding: config.binding,
+  const handleApplyFullBleedAll = () => {
+    updateActiveDraft((d) => ({
+      ...d,
+      config: resolveCompatibleBookConfig(d.config, { hasBleed: true }),
+      pages: d.pages.map((p) =>
+        p.kind === 'artwork' || p.kind === 'svg_activity'
+          ? { ...p, scaleMode: 'cover_bleed' as const }
+          : p
+      ),
+    }));
+    setNotice({
+      kind: 'success',
+      text: 'Bleed enabled and all artwork pages set to full bleed edge-to-edge.',
     });
-    const nextHasBleed = Boolean(resolved.hasBleed);
+  };
 
-    let replacedEmptyCount = 0;
-    updateActiveDraft((d) => {
+  const handleSwitchFormat = (formatType: BookFormatType) => {
+    if (!activeDraft || activeDraft.config.formatType === formatType) return;
+
+    const preset = BOOK_FORMAT_PRESETS[formatType].defaults;
+    const previewResolved = resolveCompatibleBookConfig(activeDraft.config, {
+      ...preset,
+      binding: activeDraft.config.binding,
+    });
+    const nextHasBleed = Boolean(previewResolved.hasBleed);
+
+    // Check if the draft only has unmodified starter/placeholder pages so we can swap immediately
+    const hasRealUserPages = activeDraft.pages.some(
+      (page) => page.kind !== 'title' && !isStarterPlaceholderPage(page)
+    );
+
+    const nextPagesForDraft = (() => {
+      if (!hasRealUserPages) {
+        return createStarterPagesForFormat(formatType);
+      }
       if (formatType === 'kids_cutout') {
-        const cleaned = d.pages.map((page) => {
+        return activeDraft.pages.map((page) => {
           const canCut = page.kind === 'artwork' || page.kind === 'svg_activity';
           return {
             ...page,
             isTearOut: canCut,
+            activityType:
+              page.kind === 'title'
+                ? ('title' as const)
+                : page.kind === 'story_text'
+                ? ('story' as const)
+                : page.activityType === 'coloring'
+                ? ('coloring' as const)
+                : ('cutout' as const),
             scaleMode: 'contain' as const,
             showHeaderText: page.kind === 'story_text',
           };
         });
-        return {
-          ...d,
-          config: resolved,
-          pages: cleaned.length > 0 ? cleaned : createStarterPagesForFormat('kids_cutout'),
-        };
       }
-
-      // Switching to Kids Story or Regular Trade Book: strip cutout-only placeholders & metadata so zero stale cutout sheets linger!
-      const isEmptyCutoutPlaceholder = (page: BookPageItem) => {
-        const hasArt = Boolean(page.imageUrl || page.storyImageUrl);
-        const hasText = Boolean(page.bodyText?.trim());
-        const isCutoutLike =
-          page.kind === 'svg_activity' ||
-          page.kind === 'practice' ||
-          (page.kind === 'artwork' && !hasArt);
-        return isCutoutLike && !hasArt && !hasText;
-      };
-
-      const preserved = d.pages
-        .filter((page) => {
-          if (isEmptyCutoutPlaceholder(page)) {
-            replacedEmptyCount++;
-            return false;
-          }
-          return true;
-        })
+      return activeDraft.pages
+        .filter((page) => !isStarterPlaceholderPage(page) || page.kind === 'title')
         .map((page) => {
           const wasCutoutCaption =
             page.caption === 'Color & cut along the dashed line.' ||
@@ -484,25 +506,52 @@ export default function App() {
             caption: wasCutoutCaption ? '' : page.caption,
           };
         });
+    })();
 
-      const nextPages =
-        preserved.length > 0 ? preserved : createStarterPagesForFormat(formatType);
+    const finalPages =
+      nextPagesForDraft.length > 0
+        ? nextPagesForDraft
+        : createStarterPagesForFormat(formatType);
 
+    // Jump straight to the signature page so the user sees the new format IMMEDIATELY on the canvas
+    const nextSequence = buildRenderedSequence(
+      finalPages,
+      previewResolved.singleSidedTearOut,
+      previewResolved.readingDirection,
+      previewResolved.defaultBackDesign
+    );
+    const heroIndex =
+      formatType === 'kids_cutout'
+        ? nextSequence.findIndex(
+            (s) =>
+              !s.isAutoInsertedBacking &&
+              (s.item.kind === 'artwork' || s.item.kind === 'svg_activity')
+          )
+        : nextSequence.findIndex(
+            (s) =>
+              !s.isAutoInsertedBacking &&
+              (s.item.kind === 'story_text' || s.item.kind === 'artwork')
+          );
+
+    updateActiveDraft((d) => {
+      const nextConfig = resolveCompatibleBookConfig(d.config, {
+        ...preset,
+        binding: d.config.binding,
+      });
       return {
         ...d,
-        config: resolved,
-        pages: nextPages,
+        config: nextConfig,
+        pages: finalPages,
       };
     });
 
-    setSelectedPageIndex(0);
-    const trimLabel = getTrimPreset(resolved.trimId).label;
+    setSelectedPageIndex(heroIndex >= 0 ? heroIndex : 0);
+    const trimLabel = getTrimPreset(previewResolved.trimId).label;
     setNotice({
       kind: 'success',
-      text:
-        replacedEmptyCount > 0 && formatType !== 'kids_cutout'
-          ? `Switched to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}) and cleared ${replacedEmptyCount} empty cutout ${replacedEmptyCount === 1 ? 'page' : 'pages'}.`
-          : `Reformatted to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${resolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
+      text: !hasRealUserPages
+        ? `Switched to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${previewResolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`
+        : `Reformatted your pages to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${previewResolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
     });
   };
 
@@ -510,6 +559,10 @@ export default function App() {
     updateActiveDraft(
       (d) => ({
         ...d,
+        config:
+          patch.scaleMode === 'cover_bleed' && !d.config.hasBleed
+            ? resolveCompatibleBookConfig(d.config, { hasBleed: true })
+            : d.config,
         pages: d.pages.map((p) => (p.id === id ? { ...p, ...patch } : p)),
       }),
       { coalesce: true }
@@ -1378,6 +1431,7 @@ export default function App() {
                 onClearPageImage={handleClearPageImage}
                 onDeletePage={handleDeletePage}
                 onNewStory={() => setIsNewStoryOpen(true)}
+                onApplyFullBleedAll={handleApplyFullBleedAll}
                 totalMasterPages={pages.length}
               />
               <ProofCanvas

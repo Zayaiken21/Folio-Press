@@ -44,6 +44,9 @@ You are continuing engineering on **FolioPress — KDP Book Formatting Studio**,
 - Auto-filled `"By [Author]"` across Title Page, Cover Wrap preview, and Cover Wrap PDF using `formatAuthorByline()`.
 - Added coalesced 30-step Undo/Redo history with toolbar buttons and keyboard shortcuts (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`).
 - Elevated studio aesthetics with royal blue gradients, cool drafting canvas tint, and tighter mobile fit-inside-margins spacing.
+- Removed the **Cut Line Edge** (`Gutter / Spine` vs `Outer Edge`) toggle and permanently locked `cutLineSide` to `'spine_edge'` across `kdpSpecs.ts`, `bookModel.ts`, and `ProofCanvas.tsx`.
+- Rebuilt `StoryEditorModal.tsx` into a full-height responsive writing studio (`h-dvh` on mobile with Write/Preview tabs, collapsible style & inline-image drawers, live font/ink textarea preview, and generous `pb-28` scroll padding so text never disappears beneath controls).
+- Hardened full-bleed formatting end-to-end: auto-enabling `hasBleed` when any page selects `Full Bleed`, resetting `cover_bleed` to `contain` when `hasBleed` turns off, cover-scaling full-bleed SVGs, clamping story captions inside safe margins, adding crisp white backing pills for full-bleed page numbers, and adding a 1-click "Fit all artwork pages edge-to-edge" button under the Bleed toggle.
 
 ## Suggested Next Enhancements (Pick Up Here)
 - Add optional printable hanging-hole guide mark sizing toggle (round hole punch vs. pin dot) for `kids_cutout` hang frames.

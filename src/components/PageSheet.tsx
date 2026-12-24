@@ -153,8 +153,10 @@ export function PageSheet({
     ? { left: 0, width: insideGutterPx }
     : { right: 0, width: insideGutterPx };
 
+  const effectiveScaleMode =
+    page.item.scaleMode === 'cover_bleed' && !config.hasBleed ? 'contain' : page.item.scaleMode;
   const imgFitClass =
-    page.item.scaleMode === 'contain' ? 'object-contain' : 'object-cover';
+    effectiveScaleMode === 'contain' ? 'object-contain' : 'object-cover';
 
   const strokePx = Math.max(1, WEIGHT_SCALE_IN[cutLineWeight] * scale);
   const dashArray =
@@ -582,8 +584,17 @@ export function PageSheet({
               />
             ) : svgMarkup ? (
               <div
-                className="w-full h-full flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
-                dangerouslySetInnerHTML={{ __html: svgMarkup }}
+                className={`w-full h-full flex items-center justify-center [&>svg]:w-full [&>svg]:h-full ${
+                  isFullBleed ? '[&>svg]:object-cover' : ''
+                }`}
+                dangerouslySetInnerHTML={{
+                  __html: isFullBleed
+                    ? svgMarkup.replace(
+                        '<svg ',
+                        '<svg preserveAspectRatio="xMidYMid slice" '
+                      )
+                    : svgMarkup,
+                }}
               />
             ) : compact ? (
               <div className="w-full h-full flex items-center justify-center bg-slate-50/70">
@@ -676,9 +687,13 @@ export function PageSheet({
           {(renderCutoutCaption || renderStoryCaption) && (
             <div
               style={{
-                bottom: bottomPx + 0.08 * scale,
-                left: boxLeftPx + 2,
-                width: Math.max(0, boxWidthPx - 4),
+                bottom: renderStoryCaption
+                  ? bottomPx + (config.showPageNumbers ? 0.28 : 0.08) * scale
+                  : bottomPx + 0.08 * scale,
+                left: renderStoryCaption ? safeLeftPx + 4 : boxLeftPx + 2,
+                width: renderStoryCaption
+                  ? Math.max(0, widthPx - safeLeftPx - safeRightPx - 8)
+                  : Math.max(0, boxWidthPx - 4),
                 fontSize: ptToPx(
                   config.formatType === 'kids_story'
                     ? Math.min(15, Math.max(8.5, typo.bodySizePt))
@@ -691,7 +706,7 @@ export function PageSheet({
               }}
               className={`absolute text-center truncate pointer-events-none ${
                 renderStoryCaption
-                  ? 'bg-white/90 px-2 py-0.5 rounded-xs'
+                  ? 'bg-white/95 px-2.5 py-0.5 rounded-xs shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
                   : 'pt-0.5 border-t border-slate-200'
               }`}
             >
@@ -846,7 +861,15 @@ export function PageSheet({
           }}
           className="absolute text-center font-sans text-slate-500 tabular-nums pointer-events-none leading-none"
         >
-          {page.pageNumber}
+          <span
+            className={
+              isFullBleed
+                ? 'inline-block bg-white/95 text-slate-700 px-1.5 py-0.5 rounded-xs shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                : undefined
+            }
+          >
+            {page.pageNumber}
+          </span>
         </div>
       )}
 

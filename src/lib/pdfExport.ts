@@ -504,7 +504,6 @@ export async function exportKdpPdf(
 
   const total = sequence.length;
   const cutLineMode = config.cutLineMode ?? 'single_edge';
-  const cutLineSide = config.cutLineSide ?? 'spine_edge';
   const cutLineStyle = config.cutLineStyle ?? 'perforated';
   const cutLineWeight = config.cutLineWeight ?? 'standard';
   const showScissorIcon = config.showScissorIcon ?? true;
@@ -1032,10 +1031,14 @@ export async function exportKdpPdf(
         );
       } else if (page.item.kind === 'artwork' && page.item.imageUrl) {
         try {
+          const effectiveScaleMode =
+            page.item.scaleMode === 'cover_bleed' && !config.hasBleed
+              ? 'contain'
+              : page.item.scaleMode;
           const compositedDataUrl = await renderImageIntoBoxDataUrl(page.item.imageUrl, {
             boxW,
             boxH,
-            scaleMode: page.item.scaleMode,
+            scaleMode: effectiveScaleMode,
             imageScale: page.item.imageScale || 1,
             imageOffsetX: page.item.imageOffsetX || 0,
             imageOffsetY: page.item.imageOffsetY || 0,
@@ -1068,18 +1071,32 @@ export async function exportKdpPdf(
       } else if (page.item.kind === 'svg_activity' && page.item.svgTemplateId) {
         const svgMarkup = buildActivitySvgMarkup(page.item.svgTemplateId);
         const pngData = await rasterizeSvgToDataUrl(svgMarkup, 1800, 2400);
-        const imgRatio = 600 / 800;
-        const boxRatio = boxW / boxH;
-        let drawW = boxW;
-        let drawH = boxH;
-        if (imgRatio > boxRatio) {
-          drawW = boxW;
-          drawH = boxW / imgRatio;
+        if (isFullBleed) {
+          const composited = await renderImageIntoBoxDataUrl(pngData, {
+            boxW,
+            boxH,
+            scaleMode: 'cover_bleed',
+            imageScale: 1,
+            imageOffsetX: 0,
+            imageOffsetY: 0,
+            imageRotation: 0,
+            dpi: 300,
+          });
+          pdf.addImage(composited, 'JPEG', boxX, boxY, boxW, boxH, undefined, 'FAST');
         } else {
-          drawH = boxH;
-          drawW = boxH * imgRatio;
+          const imgRatio = 600 / 800;
+          const boxRatio = boxW / boxH;
+          let drawW = boxW;
+          let drawH = boxH;
+          if (imgRatio > boxRatio) {
+            drawW = boxW;
+            drawH = boxW / imgRatio;
+          } else {
+            drawH = boxH;
+            drawW = boxH * imgRatio;
+          }
+          pdf.addImage(pngData, 'PNG', boxX + (boxW - drawW) / 2, boxY + (boxH - drawH) / 2, drawW, drawH, undefined, 'FAST');
         }
-        pdf.addImage(pngData, 'PNG', boxX + (boxW - drawW) / 2, boxY + (boxH - drawH) / 2, drawW, drawH, undefined, 'FAST');
       }
 
       // 2. Corner registration ticks ONLY in Proof PDF (Amazon KDP rejects crop/registration marks in final uploads)
@@ -1273,9 +1290,9 @@ export async function exportKdpPdf(
         fontCss: getCssFontFamily('sans'),
         fontSizePt: 9,
         fontWeight: '500',
-        color: '#64748b',
+        color: isFullBleed ? '#334155' : '#64748b',
         maxWidthIn: 0.9,
-        withPill: false,
+        withPill: isFullBleed,
       });
       if (pnPng) {
         const pnw = pnPng.wIn;

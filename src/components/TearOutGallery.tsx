@@ -562,7 +562,7 @@ export function TearOutGallery({
                                 <option value="contain">Fit Safe</option>
                                 <option value="cover_frame">{showCutBadge ? 'Fill Cutout' : 'Fill Safe Area'}</option>
                                 <option value="cover_bleed">
-                                  {config.hasBleed ? 'Full Bleed' : 'Full Bleed (turn on Bleed)'}
+                                  {config.hasBleed ? 'Full Bleed' : 'Full Bleed (turns on Bleed)'}
                                 </option>
                               </select>
                             </>

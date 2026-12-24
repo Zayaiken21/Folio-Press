@@ -257,10 +257,7 @@ export function ProofCanvas({
       return `PDF p. ${page.pageNumber} · BACK (Blank Reverse — no cut line)`;
     }
     if (shouldShowCutoutLine(page, config)) {
-      const side = config.cutLineSide ?? 'spine_edge';
-      return side === 'spine_edge'
-        ? `PDF p. ${page.pageNumber} · FRONT (Cut line on Gutter / Spine)`
-        : `PDF p. ${page.pageNumber} · FRONT (Cut line on Outer Edge)`;
+      return `PDF p. ${page.pageNumber} · FRONT (Cut line on Gutter / Spine)`;
     }
     if (page.item.activityType === 'coloring') {
       return `PDF p. ${page.pageNumber} · ${front ? 'FRONT' : 'BACK'} (Coloring — no cut line)`;

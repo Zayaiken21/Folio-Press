@@ -33,7 +33,6 @@ import {
   type BookFormatType,
   type CoverFinish,
   type CutLineMode,
-  type CutLineSide,
   type CutLineStyle,
   type CutLineWeight,
   type FontFamilyId,
@@ -71,6 +70,7 @@ interface InspectorSidebarProps {
   onClearPageImage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
   onNewStory: () => void;
+  onApplyFullBleedAll?: () => void;
   totalMasterPages: number;
 }
 
@@ -90,6 +90,7 @@ export function InspectorSidebar({
   onClearPageImage,
   onDeletePage,
   onNewStory,
+  onApplyFullBleedAll,
   totalMasterPages,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'book' | 'page'>('book');
@@ -251,10 +252,10 @@ export function InspectorSidebar({
                     key={key}
                     type="button"
                     onClick={() => onSwitchFormat(key)}
-                    className={`py-1.5 px-1.5 text-[11px] font-semibold rounded transition-colors whitespace-nowrap ${
+                    className={`py-1.5 px-1.5 text-[11px] font-semibold rounded transition-all whitespace-nowrap ${
                       config.formatType === key
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                     }`}
                   >
                     {BOOK_FORMAT_PRESETS[key].shortLabel}
@@ -429,6 +430,26 @@ export function InspectorSidebar({
                     Bleed (+0.125&quot;)
                   </button>
                 </div>
+                {config.hasBleed && (
+                  <div className="mt-2 rounded-md bg-blue-50/75 border border-blue-200/80 p-2.5 space-y-1.5">
+                    <p className="text-[10.5px] text-slate-700 leading-snug">
+                      PDF size is now{' '}
+                      <span className="font-mono font-semibold text-blue-800 tabular-nums">
+                        {metrics.pdfWidth.toFixed(3)}×{metrics.pdfHeight.toFixed(3)}&quot;
+                      </span>{' '}
+                      (+0.125&quot; top, bottom &amp; outer edge; safe text margin ≥ {metrics.minOuterMargin.toFixed(3)}&quot;).
+                    </p>
+                    {onApplyFullBleedAll && (
+                      <button
+                        type="button"
+                        onClick={onApplyFullBleedAll}
+                        className="w-full py-1 px-2 text-[11px] font-semibold text-blue-800 bg-white hover:bg-blue-50 border border-blue-200 rounded transition-colors"
+                      >
+                        Fit all artwork pages edge-to-edge
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Cover Finish & Reading Direction */}
@@ -572,39 +593,6 @@ export function InspectorSidebar({
                           ))}
                         </div>
                       </div>
-
-                      {(config.cutLineMode ?? 'single_edge') === 'single_edge' && (
-                        <div>
-                          <div className="flex items-center mb-1">
-                            <span className="text-[11px] font-medium text-slate-600">
-                              Cut Line Edge
-                            </span>
-                            <InfoTip
-                              title="Which Side Gets the Cut Line"
-                              description="Gutter / Spine places the cut line right outside the glued binding so kids can cleanly snip each page straight out of the book. Outer Edge moves it to the outside edge instead."
-                            />
-                          </div>
-                          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
-                            {([
-                              ['spine_edge', 'Gutter / Spine'],
-                              ['flip_edge', 'Outer Edge'],
-                            ] as Array<[CutLineSide, string]>).map(([side, label]) => (
-                              <button
-                                key={side}
-                                type="button"
-                                onClick={() => onUpdateConfig({ cutLineSide: side })}
-                                className={`py-1 text-[11px] font-semibold rounded transition-colors ${
-                                  (config.cutLineSide ?? 'spine_edge') === side
-                                    ? 'bg-white text-slate-900 shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-900'
-                                }`}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
 
                       <div className="grid grid-cols-2 gap-2">
                         <div>
@@ -1028,7 +1016,7 @@ export function InspectorSidebar({
                         <option value="blend_trim">Blended full margin (no bleed)</option>
                         <option value="cover_frame">Fill safe area</option>
                         <option value="cover_bleed">
-                          Full bleed edge-to-edge {!config.hasBleed ? '(enable Bleed)' : ''}
+                          Full bleed edge-to-edge {!config.hasBleed ? '(turns on Bleed)' : ''}
                         </option>
                       </select>
                     </div>
