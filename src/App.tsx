@@ -31,6 +31,7 @@ import {
   clearLegacyLocalStorageLibrary,
   countMaxConsecutiveBlankPages,
   createNewDraft,
+  createStarterPagesForFormat,
   downloadDraftAsJson,
   loadDeviceLibrary,
   makeDefaultPage,
@@ -108,6 +109,21 @@ export default function App() {
   const persistedMetaRef = useRef<Map<string, number>>(new Map());
   const latestDraftsRef = useRef<BookDraft[]>([]);
   const saveTimerRef = useRef<number | null>(null);
+  const historyRef = useRef<{
+    draftId: string;
+    past: BookDraft[];
+    future: BookDraft[];
+    lastPushAt: number;
+  }>({ draftId: '', past: [], future: [], lastPushAt: 0 });
+  const [historyMeta, setHistoryMeta] = useState<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
+
+  const syncHistoryMeta = () => {
+    const h = historyRef.current;
+    setHistoryMeta({ canUndo: h.past.length > 0, canRedo: h.future.length > 0 });
+  };
 
   // Fast async hydration from IndexedDB (+ one-time migration off 5 MB localStorage)
   useEffect(() => {
@@ -243,8 +259,37 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const updateActiveDraft = (updater: (draft: BookDraft) => BookDraft) => {
+  // Reset undo/redo history cleanly whenever switching to a different draft
+  useEffect(() => {
+    if (historyRef.current.draftId !== activeDraftId) {
+      historyRef.current = { draftId: activeDraftId, past: [], future: [], lastPushAt: 0 };
+      setHistoryMeta({ canUndo: false, canRedo: false });
+    }
+  }, [activeDraftId]);
+
+  const updateActiveDraft = (
+    updater: (draft: BookDraft) => BookDraft,
+    opts?: { coalesce?: boolean; skipHistory?: boolean }
+  ) => {
     if (!activeDraft) return;
+    if (!opts?.skipHistory) {
+      const h = historyRef.current;
+      if (h.draftId !== activeDraft.id) {
+        h.draftId = activeDraft.id;
+        h.past = [];
+        h.future = [];
+        h.lastPushAt = 0;
+      }
+      const now = Date.now();
+      const shouldPush = !opts?.coalesce || now - h.lastPushAt > 450 || h.past.length === 0;
+      if (shouldPush) {
+        h.past.push(activeDraft);
+        if (h.past.length > 30) h.past.shift();
+        h.lastPushAt = now;
+      }
+      h.future = [];
+      syncHistoryMeta();
+    }
     setDrafts((prev) =>
       prev.map((d) =>
         d.id === activeDraft.id
@@ -253,6 +298,52 @@ export default function App() {
       )
     );
   };
+
+  const handleUndo = () => {
+    const h = historyRef.current;
+    if (!activeDraft || h.draftId !== activeDraft.id || h.past.length === 0) return;
+    const previous = h.past.pop()!;
+    h.future.push(activeDraft);
+    h.lastPushAt = 0;
+    syncHistoryMeta();
+    setDrafts((prev) =>
+      prev.map((d) => (d.id === activeDraft.id ? { ...previous, updatedAt: Date.now() } : d))
+    );
+  };
+
+  const handleRedo = () => {
+    const h = historyRef.current;
+    if (!activeDraft || h.draftId !== activeDraft.id || h.future.length === 0) return;
+    const next = h.future.pop()!;
+    h.past.push(activeDraft);
+    h.lastPushAt = 0;
+    syncHistoryMeta();
+    setDrafts((prev) =>
+      prev.map((d) => (d.id === activeDraft.id ? { ...next, updatedAt: Date.now() } : d))
+    );
+  };
+
+  // Global keyboard shortcuts for Undo (Cmd/Ctrl+Z) & Redo (Cmd/Ctrl+Shift+Z or Ctrl+Y)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
 
   const sequence = useMemo(
     () =>
@@ -303,10 +394,13 @@ export default function App() {
     : pages[0] ?? null;
 
   const handleUpdateConfig = (patch: Partial<BookConfig>) => {
-    updateActiveDraft((d) => ({
-      ...d,
-      config: resolveCompatibleBookConfig(d.config, patch),
-    }));
+    updateActiveDraft(
+      (d) => ({
+        ...d,
+        config: resolveCompatibleBookConfig(d.config, patch),
+      }),
+      { coalesce: true }
+    );
   };
 
   const handleSwitchFormat = (formatType: BookFormatType) => {
@@ -317,52 +411,109 @@ export default function App() {
     });
     const nextHasBleed = Boolean(resolved.hasBleed);
 
-    updateActiveDraft((d) => ({
-      ...d,
-      config: resolved,
-      pages: d.pages.map((page) => {
-        const wasCutoutCaption = page.caption === 'Color & cut along the dashed line.';
-        if (formatType === 'kids_cutout') {
+    let replacedEmptyCount = 0;
+    updateActiveDraft((d) => {
+      if (formatType === 'kids_cutout') {
+        const cleaned = d.pages.map((page) => {
           const canCut = page.kind === 'artwork' || page.kind === 'svg_activity';
           return {
             ...page,
             isTearOut: canCut,
-            scaleMode: 'contain',
-            showHeaderText: canCut || page.kind === 'story_text',
+            scaleMode: 'contain' as const,
+            showHeaderText: page.kind === 'story_text',
           };
-        }
-        if (formatType === 'kids_story') {
+        });
+        return {
+          ...d,
+          config: resolved,
+          pages: cleaned.length > 0 ? cleaned : createStarterPagesForFormat('kids_cutout'),
+        };
+      }
+
+      // Switching to Kids Story or Regular Trade Book: strip cutout-only placeholders & metadata so zero stale cutout sheets linger!
+      const isEmptyCutoutPlaceholder = (page: BookPageItem) => {
+        const hasArt = Boolean(page.imageUrl || page.storyImageUrl);
+        const hasText = Boolean(page.bodyText?.trim());
+        const isCutoutLike =
+          page.kind === 'svg_activity' ||
+          page.kind === 'practice' ||
+          (page.kind === 'artwork' && !hasArt);
+        return isCutoutLike && !hasArt && !hasText;
+      };
+
+      const preserved = d.pages
+        .filter((page) => {
+          if (isEmptyCutoutPlaceholder(page)) {
+            replacedEmptyCount++;
+            return false;
+          }
+          return true;
+        })
+        .map((page) => {
+          const wasCutoutCaption =
+            page.caption === 'Color & cut along the dashed line.' ||
+            page.caption === 'Draw your own creation below, color it in, and cut along the side line.';
+          const wasCutoutCategory =
+            page.category === 'Cutout Sheet' ||
+            page.category === 'Coloring Sheet' ||
+            page.category === 'Cut & Color' ||
+            page.category === 'Empty Cutout Slot';
           return {
             ...page,
             isTearOut: false,
-            scaleMode: page.kind === 'artwork' && nextHasBleed ? 'cover_bleed' : 'contain',
-            showHeaderText: false,
+            backDesign: 'blank' as const,
+            backHeading: undefined,
+            backText: undefined,
+            backImageUrl: undefined,
+            activityType:
+              page.kind === 'title'
+                ? ('title' as const)
+                : page.kind === 'story_text'
+                ? ('story' as const)
+                : ('activity' as const),
+            category: wasCutoutCategory
+              ? formatType === 'kids_story'
+                ? 'Illustration'
+                : 'Page'
+              : page.category,
+            scaleMode:
+              formatType === 'kids_story' && page.kind === 'artwork' && nextHasBleed
+                ? ('cover_bleed' as const)
+                : ('contain' as const),
+            showHeaderText: page.kind === 'story_text',
             caption: wasCutoutCaption ? '' : page.caption,
           };
-        }
-        return {
-          ...page,
-          isTearOut: false,
-          scaleMode: 'contain',
-          showHeaderText: page.kind === 'story_text',
-          caption: wasCutoutCaption ? '' : page.caption,
-        };
-      }),
-    }));
+        });
+
+      const nextPages =
+        preserved.length > 0 ? preserved : createStarterPagesForFormat(formatType);
+
+      return {
+        ...d,
+        config: resolved,
+        pages: nextPages,
+      };
+    });
 
     setSelectedPageIndex(0);
     const trimLabel = getTrimPreset(resolved.trimId).label;
     setNotice({
       kind: 'success',
-      text: `Reformatted to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${resolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
+      text:
+        replacedEmptyCount > 0 && formatType !== 'kids_cutout'
+          ? `Switched to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}) and cleared ${replacedEmptyCount} empty cutout ${replacedEmptyCount === 1 ? 'page' : 'pages'}.`
+          : `Reformatted to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${resolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
     });
   };
 
   const handleUpdatePage = (id: string, patch: Partial<BookPageItem>) => {
-    updateActiveDraft((d) => ({
-      ...d,
-      pages: d.pages.map((p) => (p.id === id ? { ...p, ...patch } : p)),
-    }));
+    updateActiveDraft(
+      (d) => ({
+        ...d,
+        pages: d.pages.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+      }),
+      { coalesce: true }
+    );
   };
 
   const importFilesAsNewPages = async (files: File[]) => {
@@ -863,17 +1014,27 @@ export default function App() {
     const count = config.singleSidedTearOut ? Math.ceil(needed / 2) : needed;
     const existingInterior = pages.length;
     const extra: BookPageItem[] = [];
+    const isCutoutMode = config.formatType === 'kids_cutout';
     for (let i = 0; i < count; i++) {
       const idx = existingInterior + i;
-      const isCutoutMode = config.formatType === 'kids_cutout';
+      if (!isCutoutMode) {
+        extra.push(
+          makeDefaultPage({
+            kind: 'practice',
+            role: 'interior',
+            activityType: 'activity',
+            title: 'Notes',
+            caption: '',
+            category: 'Notes Page',
+            isTearOut: false,
+            showHeaderText: false,
+          })
+        );
+        continue;
+      }
       const mod = idx % 3;
-      const activityType: ActivityType = isCutoutMode
-        ? mod === 0
-          ? 'cutout'
-          : mod === 1
-          ? 'coloring'
-          : 'cutout_and_color'
-        : 'coloring';
+      const activityType: ActivityType =
+        mod === 0 ? 'cutout' : mod === 1 ? 'coloring' : 'cutout_and_color';
       extra.push(
         makeDefaultPage({
           role: 'interior',
@@ -891,7 +1052,7 @@ export default function App() {
               : activityType === 'cutout_and_color'
               ? 'Cut & Color'
               : 'Cutout Sheet',
-          isTearOut: isCutoutMode,
+          isTearOut: true,
           showHeaderText: false,
         })
       );
@@ -899,7 +1060,9 @@ export default function App() {
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, ...extra] }));
     setNotice({
       kind: 'success',
-      text: `Added ${extra.length} alternating Cutout / Coloring / Cut & Color interior pages.`,
+      text: isCutoutMode
+        ? `Added ${extra.length} alternating Cutout / Coloring / Cut & Color interior pages.`
+        : `Added ${extra.length} clean lined Notes pages to reach KDP's minimum page count.`,
     });
   };
 
@@ -1226,8 +1389,16 @@ export default function App() {
                 onDropImageFiles={importFilesAsNewPages}
                 onTriggerBulkUpload={() => bulkInputRef.current?.click()}
                 onTriggerPageUpload={triggerPageUpload}
-                onAddEmptyCutoutPage={() => handleAddEmptyCutoutPage('cutout')}
+                onAddEmptyCutoutPage={() =>
+                  config.formatType === 'kids_cutout'
+                    ? handleAddEmptyCutoutPage('cutout')
+                    : handleAddStoryTextPage()
+                }
                 onOpenStoryEditor={setStoryEditorPageId}
+                canUndo={historyMeta.canUndo}
+                canRedo={historyMeta.canRedo}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
               />
             </div>
           )}
@@ -1259,6 +1430,10 @@ export default function App() {
                   setActiveView('studio');
                 }}
                 onOpenSpecs={() => setActiveView('specs')}
+                canUndo={historyMeta.canUndo}
+                canRedo={historyMeta.canRedo}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
               />
             </div>
           )}

@@ -120,6 +120,9 @@ export interface BookConfig {
   showScissorIcon: boolean;
   showCornerMarks: boolean;
   showHeaderLabels: boolean;
+  // Dual-layer cutout: outer book cut line + inner picture hang-frame cutout with measured dimensions
+  showHangFrame?: boolean;
+  hangFrameMargin?: number; // inches between outer sheet edge/cut line and inner hang frame (default 0.22")
   coverImageUrl?: string;
   coverDesigner?: CoverDesignerState;
   cutLineMigratedToGutter?: boolean;
@@ -218,9 +221,12 @@ export const BOOK_FORMAT_PRESETS: Record<
       showScissorIcon: true,
       showCornerMarks: true,
       showHeaderLabels: false,
+      showHangFrame: true,
+      hangFrameMargin: 0.22,
       showTearOutCaption: true,
       showPageNumbers: false,
       singleSidedTearOut: true,
+      defaultBackDesign: 'frame_note',
       customOutsideMargin: 0.5,
       customTopMargin: 0.5,
       customBottomMargin: 0.5,
@@ -238,9 +244,12 @@ export const BOOK_FORMAT_PRESETS: Record<
       hasBleed: true,
       tearOutClearance: 0,
       showCutLine: false,
+      showHangFrame: false,
+      hangFrameMargin: 0,
       showTearOutCaption: false,
       showPageNumbers: true,
       singleSidedTearOut: false,
+      defaultBackDesign: 'blank',
       customOutsideMargin: 0.5,
       customTopMargin: 0.5,
       customBottomMargin: 0.5,
@@ -258,9 +267,12 @@ export const BOOK_FORMAT_PRESETS: Record<
       hasBleed: false,
       tearOutClearance: 0,
       showCutLine: false,
+      showHangFrame: false,
+      hangFrameMargin: 0,
       showTearOutCaption: false,
       showPageNumbers: true,
       singleSidedTearOut: false,
+      defaultBackDesign: 'blank',
       customOutsideMargin: 0.5,
       customTopMargin: 0.625,
       customBottomMargin: 0.625,
@@ -665,6 +677,8 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   showScissorIcon: true,
   showCornerMarks: true,
   showHeaderLabels: false,
+  showHangFrame: true,
+  hangFrameMargin: 0.22,
   cutLineMigratedToGutter: true,
   showAboutThisBook: false,
   aboutBookHeading: 'About This Book',

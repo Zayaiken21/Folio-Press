@@ -131,7 +131,7 @@ export function InspectorSidebar({
   return (
     <aside className="w-full lg:w-[320px] xl:w-[340px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:h-[calc(100vh-3.5rem)]">
       {/* Top Quick Bar */}
-      <div className="px-4 pt-4 pb-3 border-b border-slate-200 space-y-3">
+      <div className="px-4 pt-4 pb-3 border-b border-slate-200 bg-gradient-to-b from-slate-50/95 via-white to-white space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             {editingBookTitle ? (
@@ -666,6 +666,51 @@ export function InspectorSidebar({
                           className="w-4 h-4 accent-blue-700 rounded"
                         />
                       </label>
+
+                      <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                        <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
+                          <span className="flex items-center">
+                            <span className="font-medium text-slate-900">Inner hang-frame cutout</span>
+                            <InfoTip
+                              title="Dual-Layer Cutout & Hang Frame"
+                              description="Adds a second dashed frame around the picture inside the outer tear-out sheet so kids can first cut the page out of the book, then trim the artwork to hang on the wall with measured inch dimensions."
+                            />
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={config.showHangFrame ?? true}
+                            onChange={(e) => onUpdateConfig({ showHangFrame: e.target.checked })}
+                            className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
+                          />
+                        </label>
+
+                        {(config.showHangFrame ?? true) && (
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <span className="text-[11px] font-medium text-slate-600">
+                                Hang-frame clearance
+                              </span>
+                              <span className="font-mono text-[11px] font-semibold text-blue-700 tabular-nums">
+                                {(config.hangFrameMargin ?? 0.22).toFixed(2)}&quot;
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.14}
+                              max={0.45}
+                              step={0.02}
+                              value={config.hangFrameMargin ?? 0.22}
+                              onChange={(e) =>
+                                onUpdateConfig({ hangFrameMargin: Number(e.target.value) })
+                              }
+                              className="w-full accent-blue-700"
+                            />
+                            <p className="text-[10.5px] text-slate-500 mt-0.5 leading-snug">
+                              Gives scissor clearance around the inner picture before hanging.
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </>
                   )}
 
@@ -913,7 +958,7 @@ export function InspectorSidebar({
                   <button
                     type="button"
                     onClick={() => onUploadForPage(activePage.id)}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 shadow-sm rounded-md"
                   >
                     <Upload className="w-3.5 h-3.5" />
                     {activePage.imageUrl ? 'Replace Image' : 'Import Image'}

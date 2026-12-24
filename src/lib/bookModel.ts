@@ -135,6 +135,17 @@ export function hexToRgbTuple(hex?: string): [number, number, number] {
   return [r, g, b];
 }
 
+/**
+ * Formats an author string as "By <Author>" without duplicating a leading "By ".
+ * Returns empty string when blank so callers can omit empty lines cleanly.
+ */
+export function formatAuthorByline(author?: string): string {
+  const trimmed = (author ?? '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed.replace(/^by\s+/i, '');
+  return stripped ? `By ${stripped}` : '';
+}
+
 export function resolvePageTypography(
   page: BookPageItem,
   config: BookConfig
@@ -313,6 +324,12 @@ export interface PageBoxIn {
   scissorSize: number;
   scissorY: number;
   perfStartY: number;
+  hasHangFrame: boolean;
+  hangFrameX: number;
+  hangFrameY: number;
+  hangFrameW: number;
+  hangFrameH: number;
+  hangLabelText: string;
   pageNumberReserve: number;
   pageNumberY: number;
   boxX: number;
@@ -398,21 +415,19 @@ export function computePageBoxIn(
 
   const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
   const cutOnRightEdge = cutLineSide === 'flip_edge' ? isRecto : !isRecto;
-  const showScissorIcon = config.showScissorIcon ?? true;
 
-  // Shared cut-line & scissor geometry clamped strictly inside KDP safe bounds (1:1 preview + PDF)
-  const scissorSize = 0.18;
-  const haloR = scissorSize * 0.64;
+  // Shared cut-line & scissor geometry clamped strictly inside KDP safe bounds (1:1 preview + PDF).
+  // Perforation runs CONTINUOUSLY from cutLineTop all the way to cutLineBottom so scissors NEVER leave an uncut tab.
+  const scissorSize = 0.16;
   const rawCutLineX = cutOnRightEdge ? frameX + frameW : frameX;
-  const minSafeLineX = minLeft + haloR + 0.03;
-  const maxSafeLineX = metrics.pdfWidth - minRight - haloR - 0.03;
+  const minSafeLineX = minLeft + scissorSize * 0.55 + 0.02;
+  const maxSafeLineX = metrics.pdfWidth - minRight - scissorSize * 0.55 - 0.02;
   const cutLineX = Math.max(minSafeLineX, Math.min(maxSafeLineX, rawCutLineX));
-  const cutLineTop = Math.max(minTop + 0.03, frameY);
-  const cutLineBottom = Math.min(metrics.pdfHeight - minBottom - 0.03, frameY + frameH);
-  const scissorY = cutLineTop + haloR + 0.02;
-  const perfStartY = showScissorIcon
-    ? Math.min(cutLineBottom - 0.2, scissorY + scissorSize * 0.48)
-    : cutLineTop;
+  const cutLineTop = Math.max(minTop + 0.02, frameY);
+  const cutLineBottom = Math.min(metrics.pdfHeight - minBottom - 0.02, frameY + frameH);
+  // Sit scissor pivot cleanly ON the cut line near the top edge without crossing past cutLineX
+  const scissorY = Math.min(cutLineBottom - scissorSize * 0.6, cutLineTop + scissorSize * 0.52);
+  const perfStartY = cutLineTop;
 
   // Reserve space strictly inside the safe area for running page numbers so numbers never overlap artwork or sit outside margins
   const showsPageNumber =
@@ -430,26 +445,72 @@ export function computePageBoxIn(
   const hasStoryCaption =
     allowHeaders && config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
 
-  const edgePaddingLeft = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.26 : 0.08) : 0;
-  const edgePaddingRight = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.26 : 0.08) : 0;
+  const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
+  // Blend-trim stays strictly inside safe margins (never expands beyond KDP required margins!)
+  const isBlendTrim = page.item.scaleMode === 'blend_trim';
+
+  // Dual-layer cutout: outer book cut line + inner picture hang-frame cutout with measured dimensions
+  const hasHangFrame =
+    showCutoutFrame &&
+    config.showCutLine &&
+    cutLineMode !== 'none' &&
+    Boolean(config.showHangFrame ?? true) &&
+    !isFullBleed &&
+    page.item.kind !== 'practice';
+
   const headerReserve = showCutoutFrame ? (renderHeader ? 0.42 : 0.06) : 0;
   const footerReserve = Math.max(
     showCutoutFrame ? (renderCutoutCaption ? 0.38 : 0.06) : 0,
     pageNumberReserve
   );
 
-  const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
-  // Blend-trim stays strictly inside safe margins (never expands beyond KDP required margins!)
-  const isBlendTrim = page.item.scaleMode === 'blend_trim';
+  const hangClearance = Math.min(0.45, Math.max(0.14, config.hangFrameMargin ?? 0.22));
+  const hangGapLeft = isSingleEdge && !cutOnRightEdge ? hangClearance + 0.12 : hangClearance;
+  const hangGapRight = isSingleEdge && cutOnRightEdge ? hangClearance + 0.12 : hangClearance;
+  const hangGapTop = Math.max(hangClearance, headerReserve + 0.04);
+  const hangGapBottom = Math.max(hangClearance, footerReserve + 0.14);
+
+  const rawHangX = (isSingleEdge && !cutOnRightEdge ? cutLineX : frameX) + hangGapLeft;
+  const rawHangRight = (isSingleEdge && cutOnRightEdge ? cutLineX : frameX + frameW) - hangGapRight;
+  const hangFrameX = Math.max(frameX + 0.08, rawHangX);
+  const hangFrameW = Math.max(0.75, rawHangRight - hangFrameX);
+  const hangFrameY = frameY + hangGapTop;
+  const hangFrameH = Math.max(0.75, frameY + frameH - hangGapBottom - hangFrameY);
+  const hangLabelText = `HANG FRAME: ${hangFrameW.toFixed(2)}" × ${hangFrameH.toFixed(2)}"`;
+
+  const edgePaddingLeft = showCutoutFrame
+    ? hasHangFrame
+      ? hangFrameX - frameX + 0.12
+      : isSingleEdge && !cutOnRightEdge
+      ? 0.26
+      : 0.08
+    : 0;
+  const edgePaddingRight = showCutoutFrame
+    ? hasHangFrame
+      ? frameX + frameW - (hangFrameX + hangFrameW) + 0.12
+      : isSingleEdge && cutOnRightEdge
+      ? 0.26
+      : 0.08
+    : 0;
+  const artTopOffset = showCutoutFrame
+    ? hasHangFrame
+      ? hangFrameY - frameY + 0.12
+      : headerReserve
+    : 0;
+  const artBottomOffset = showCutoutFrame
+    ? hasHangFrame
+      ? frameY + frameH - (hangFrameY + hangFrameH) + 0.12
+      : footerReserve
+    : pageNumberReserve;
 
   const boxX = isFullBleed ? 0 : frameX + edgePaddingLeft;
-  const boxY = isFullBleed ? 0 : frameY + headerReserve;
+  const boxY = isFullBleed ? 0 : frameY + artTopOffset;
   const boxW = isFullBleed
     ? metrics.pdfWidth
     : Math.max(0.5, frameW - edgePaddingLeft - edgePaddingRight);
   const boxH = isFullBleed
     ? metrics.pdfHeight
-    : Math.max(0.5, frameH - headerReserve - footerReserve);
+    : Math.max(0.5, frameH - artTopOffset - artBottomOffset);
 
   return {
     isRecto,
@@ -476,6 +537,12 @@ export function computePageBoxIn(
     scissorSize,
     scissorY,
     perfStartY,
+    hasHangFrame,
+    hangFrameX,
+    hangFrameY,
+    hangFrameW,
+    hangFrameH,
+    hangLabelText,
     pageNumberReserve,
     pageNumberY,
     boxX,

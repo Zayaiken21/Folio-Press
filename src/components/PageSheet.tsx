@@ -5,6 +5,7 @@ import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
   computePageBoxIn,
+  formatAuthorByline,
   getCssFontFamily,
   isReservedBarcodeLeaf,
   resolvePageTypography,
@@ -51,12 +52,17 @@ function VectorScissorsSvg({ sizePx }: { sizePx: number }) {
       aria-hidden="true"
       className="block"
     >
-      <circle cx="12" cy="12" r="11" fill="#ffffff" />
-      <ellipse cx="7.4" cy="6.4" rx="3.1" ry="3.6" stroke="#0f172a" strokeWidth="1.7" />
-      <ellipse cx="16.6" cy="6.4" rx="3.1" ry="3.6" stroke="#0f172a" strokeWidth="1.7" />
-      <line x1="9.2" y1="9.4" x2="14.2" y2="21.2" stroke="#0f172a" strokeWidth="1.9" strokeLinecap="round" />
-      <line x1="14.8" y1="9.4" x2="9.8" y2="21.2" stroke="#0f172a" strokeWidth="1.9" strokeLinecap="round" />
-      <circle cx="12" cy="12.6" r="1.05" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
+      {/* Slim white outer stroke keeps the blades legible while leaving the continuous cut line visible edge-to-edge */}
+      <ellipse cx="7.4" cy="5.6" rx="2.9" ry="3.3" stroke="#ffffff" strokeWidth="3.2" />
+      <ellipse cx="16.6" cy="5.6" rx="2.9" ry="3.3" stroke="#ffffff" strokeWidth="3.2" />
+      <line x1="9.2" y1="8.6" x2="13.2" y2="21.4" stroke="#ffffff" strokeWidth="3.4" strokeLinecap="round" />
+      <line x1="14.8" y1="8.6" x2="10.8" y2="21.4" stroke="#ffffff" strokeWidth="3.4" strokeLinecap="round" />
+      <ellipse cx="7.4" cy="5.6" rx="2.9" ry="3.3" stroke="#0f172a" strokeWidth="1.65" />
+      <ellipse cx="16.6" cy="5.6" rx="2.9" ry="3.3" stroke="#0f172a" strokeWidth="1.65" />
+      <line x1="9.2" y1="8.6" x2="13.2" y2="21.4" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" />
+      <line x1="14.8" y1="8.6" x2="10.8" y2="21.4" stroke="#0f172a" strokeWidth="1.8" strokeLinecap="round" />
+      {/* Pivot centered strictly on x=12 (the cut line axis) */}
+      <circle cx="12" cy="13.2" r="1.15" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
     </svg>
   );
 }
@@ -104,7 +110,12 @@ export function PageSheet({
     cutLineBottom: cutLineBottomIn,
     scissorSize: scissorSizeIn,
     scissorY: scissorYIn,
-    perfStartY: perfStartYIn,
+    hasHangFrame,
+    hangFrameX: hangFrameXIn,
+    hangFrameY: hangFrameYIn,
+    hangFrameW: hangFrameWIn,
+    hangFrameH: hangFrameHIn,
+    hangLabelText,
     pageNumberY: pageNumberYIn,
     boxX,
     boxY,
@@ -158,7 +169,10 @@ export function PageSheet({
   const cutLineBottom = cutLineBottomIn * scale;
   const scissorSizePx = Math.max(8, scissorSizeIn * scale);
   const scissorCenterY = scissorYIn * scale;
-  const perfStartY = perfStartYIn * scale;
+  const hangFrameLeftPx = hangFrameXIn * scale;
+  const hangFrameTopPx = hangFrameYIn * scale;
+  const hangFrameWidthPx = hangFrameWIn * scale;
+  const hangFrameHeightPx = hangFrameHIn * scale;
   const pageNumBottomPx = Math.max(2, (metrics.pdfHeight - pageNumberYIn) * scale);
   const isRotatedQuarter = ((page.item.imageRotation || 0) % 180 + 180) % 180 === 90;
   const typo = resolvePageTypography(page.item, config);
@@ -250,10 +264,10 @@ export function PageSheet({
           )}
 
           <p
-            style={{ fontSize: ptToPx(11) }}
-            className="text-slate-500 pb-[6%]"
+            style={{ fontSize: ptToPx(11.5) }}
+            className="text-slate-600 font-medium pb-[6%]"
           >
-            {config.author || ''}
+            {formatAuthorByline(config.author)}
           </p>
         </div>
       )}
@@ -685,30 +699,22 @@ export function PageSheet({
             </div>
           )}
 
-          {/* Advanced Precision Vector Cut Line (matches PDF 1:1) */}
+          {/* Advanced Precision Vector Cut Line (matches PDF 1:1 — continuous edge-to-edge so no uncut tab remains) */}
           {showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge' && (
             <div className="absolute inset-0 pointer-events-none">
               <svg width={widthPx} height={heightPx} className="block">
                 <line
                   x1={cutLineX}
-                  y1={perfStartY}
+                  y1={cutLineTop}
                   x2={cutLineX}
                   y2={cutLineBottom}
                   stroke="#1e293b"
                   strokeWidth={strokePx}
                   strokeDasharray={dashArray}
                 />
-                {/* Bottom termination tick (top start holds the scissors cleanly inside KDP safe margins) */}
-                {!showScissorIcon && (
-                  <line x1={cutLineX - 4} y1={cutLineTop} x2={cutLineX + 4} y2={cutLineTop} stroke="#94a3b8" strokeWidth={1} />
-                )}
-                <line x1={cutLineX - 4} y1={cutLineBottom} x2={cutLineX + 4} y2={cutLineBottom} stroke="#94a3b8" strokeWidth={1} />
-                {!compact && showScissorIcon && (
-                  <polygon
-                    points={`${cutLineX - 3.2},${cutLineBottom - 0.16 * scale} ${cutLineX + 3.2},${cutLineBottom - 0.16 * scale} ${cutLineX},${cutLineBottom - 0.08 * scale}`}
-                    fill="#1e293b"
-                  />
-                )}
+                {/* Crisp end ticks sitting directly on the start & end of the continuous cut line */}
+                <line x1={cutLineX - 4} y1={cutLineTop} x2={cutLineX + 4} y2={cutLineTop} stroke="#64748b" strokeWidth={1} />
+                <line x1={cutLineX - 4} y1={cutLineBottom} x2={cutLineX + 4} y2={cutLineBottom} stroke="#64748b" strokeWidth={1} />
               </svg>
 
               {!compact && showScissorIcon && (
@@ -734,7 +740,7 @@ export function PageSheet({
                     cutOnRightEdge ? 'rotate-90' : '-rotate-90'
                   }`}
                 >
-                  CUT HERE
+                  CUT OUT BOOK
                 </span>
               )}
             </div>
@@ -770,6 +776,61 @@ export function PageSheet({
                 </div>
               )}
             </>
+          )}
+
+          {/* Dual-Layer Inner Picture Hang-Frame Cutout with Measured Dimensions */}
+          {hasHangFrame && (
+            <div
+              style={{
+                left: hangFrameLeftPx,
+                top: hangFrameTopPx,
+                width: hangFrameWidthPx,
+                height: hangFrameHeightPx,
+              }}
+              className="absolute pointer-events-none"
+            >
+              <svg
+                width={Math.max(1, hangFrameWidthPx)}
+                height={Math.max(1, hangFrameHeightPx)}
+                className="block overflow-visible"
+              >
+                <rect
+                  x={0.5}
+                  y={0.5}
+                  width={Math.max(1, hangFrameWidthPx - 1)}
+                  height={Math.max(1, hangFrameHeightPx - 1)}
+                  rx={Math.max(2, 0.04 * scale)}
+                  fill="none"
+                  stroke="#1d4ed8"
+                  strokeOpacity={0.78}
+                  strokeWidth={Math.max(1, strokePx * 0.9)}
+                  strokeDasharray={`${Math.max(4, 0.08 * scale)} ${Math.max(2.5, 0.05 * scale)}`}
+                />
+              </svg>
+              {!compact && (
+                <>
+                  {/* Tiny hang-pin guide mark centered at top frame edge */}
+                  <span
+                    style={{
+                      width: Math.max(4, 0.06 * scale),
+                      height: Math.max(4, 0.06 * scale),
+                      top: -Math.max(2, 0.03 * scale),
+                    }}
+                    className="absolute left-1/2 -translate-x-1/2 rounded-full bg-white border border-blue-700/70"
+                  />
+                  {/* Measured cut-and-hang dimension label printed crisply along bottom border */}
+                  <span
+                    style={{
+                      fontSize: Math.max(5.5, Math.min(8.5, 0.095 * scale)),
+                      bottom: -Math.max(5, 0.065 * scale),
+                    }}
+                    className="absolute left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold tracking-wider text-blue-800 whitespace-nowrap tabular-nums leading-none"
+                  >
+                    {hangLabelText}
+                  </span>
+                </>
+              )}
+            </div>
           )}
         </>
       )}

@@ -37,7 +37,7 @@ import {
   type FontFamilyId,
   type KdpMetrics,
 } from '../lib/kdpSpecs';
-import { FONT_FAMILY_OPTIONS, getCssFontFamily } from '../lib/bookModel';
+import { FONT_FAMILY_OPTIONS, formatAuthorByline, getCssFontFamily } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
 
@@ -520,7 +520,7 @@ export function CoverAndSpecsView({
   const frontImgBox = computeCoverImageBox('front', frontImgLayer.fit ?? 'cover', geom);
 
   return (
-    <main className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-10">
+    <main className="max-w-6xl mx-auto px-3 sm:px-5 md:px-8 py-5 sm:py-8 space-y-8 sm:space-y-10">
       <div className="border-b border-slate-200 pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl md:text-3xl font-bold text-slate-900 tracking-tight flex items-center">
@@ -598,7 +598,7 @@ export function CoverAndSpecsView({
                 type="button"
                 disabled={isExporting}
                 onClick={onDownloadCoverPdf}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-md whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 disabled:from-slate-400 disabled:to-slate-400 shadow-sm rounded-md whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 Download Cover Wrap PDF
@@ -1080,7 +1080,7 @@ export function CoverAndSpecsView({
                         hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                       }`}
                     >
-                      {config.author.trim()}
+                      {formatAuthorByline(config.author)}
                     </p>
                   </div>
                 )}

@@ -5,7 +5,9 @@ import {
   ChevronRight,
   Columns2,
   Plus,
+  Redo2,
   Square,
+  Undo2,
   Upload,
   ZoomIn,
   ZoomOut,
@@ -31,6 +33,10 @@ interface ProofCanvasProps {
   onTriggerPageUpload: (pageId: string) => void;
   onAddEmptyCutoutPage: () => void;
   onOpenStoryEditor?: (pageId: string) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 export function ProofCanvas({
@@ -44,6 +50,10 @@ export function ProofCanvas({
   onTriggerPageUpload,
   onAddEmptyCutoutPage,
   onOpenStoryEditor,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
 }: ProofCanvasProps) {
   const [viewMode, setViewMode] = useState<'spread' | 'single'>('single');
   const [zoom, setZoom] = useState<number>(1);
@@ -182,8 +192,9 @@ export function ProofCanvas({
 
   // Dynamically fit EVERY trim size (portrait, square, landscape, A4, custom) inside the visible viewport
   const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
-  const availW = Math.max(240, viewportSize.w - 64);
-  const availH = Math.max(220, viewportSize.h - 140);
+  const isCompactMobile = viewportSize.w < 640;
+  const availW = Math.max(220, viewportSize.w - (isCompactMobile ? 20 : 64));
+  const availH = Math.max(220, viewportSize.h - (isCompactMobile ? 110 : 140));
   const perSheetMaxW = viewMode === 'spread' ? (availW - 8) / 2 : availW;
   const naturalW = Math.max(120, Math.min(perSheetMaxW, availH * sheetAspect, viewMode === 'spread' ? 420 : 540));
   const sheetWidthPx = Math.round(naturalW * zoom);
@@ -267,8 +278,36 @@ export function ProofCanvas({
       onDrop={handleDrop}
     >
       {/* Toolbar */}
-      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3">
+      <div className="bg-white/95 backdrop-blur-xs border-b border-slate-200 px-3 sm:px-5 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {(onUndo || onRedo) && (
+            <>
+              <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200/80 rounded-md">
+                <button
+                  type="button"
+                  aria-label="Undo"
+                  title="Undo (Ctrl+Z)"
+                  disabled={!canUndo}
+                  onClick={onUndo}
+                  className="p-1.5 rounded text-slate-700 hover:bg-white disabled:opacity-35 transition-colors"
+                >
+                  <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Redo"
+                  title="Redo (Ctrl+Shift+Z)"
+                  disabled={!canRedo}
+                  onClick={onRedo}
+                  className="p-1.5 rounded text-slate-700 hover:bg-white disabled:opacity-35 transition-colors"
+                >
+                  <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="h-4 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
+            </>
+          )}
+
           <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
             <button
               type="button"
@@ -296,7 +335,7 @@ export function ProofCanvas({
             </button>
           </div>
 
-          <div className="h-4 w-px bg-slate-200" aria-hidden="true" />
+          <div className="h-4 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
 
           <div className="flex items-center gap-1.5">
             <button
@@ -308,7 +347,7 @@ export function ProofCanvas({
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="font-mono text-xs text-slate-700 tabular-nums px-1.5 whitespace-nowrap">
+            <span className="font-mono text-xs text-slate-700 tabular-nums px-1 whitespace-nowrap">
               {sequence.length === 0
                 ? '0 pp'
                 : viewMode === 'spread' && spreadPair.left && spreadPair.right
@@ -327,7 +366,7 @@ export function ProofCanvas({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-medium">
             <button
               type="button"
@@ -411,7 +450,7 @@ export function ProofCanvas({
       {/* Main Drafting Viewport — uses m-auto inside flex scroll container so nothing clips out of frame */}
       <div
         ref={viewportRef}
-        className={`relative flex-1 min-h-0 drafting-canvas overflow-auto flex flex-col p-5 md:p-6 transition-colors ${
+        className={`relative flex-1 min-h-0 drafting-canvas overflow-auto flex flex-col p-2.5 sm:p-5 md:p-6 transition-colors ${
           isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''
         }`}
       >
@@ -426,7 +465,7 @@ export function ProofCanvas({
           onTouchCancel={handleTouchCancel}
         >
           {/* Dynamic KDP Metrics Strip */}
-          <div className="mb-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 bg-white/95 border border-slate-200 rounded-md px-4 py-2 text-xs shadow-xs">
+          <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-center gap-x-2.5 sm:gap-x-4 gap-y-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-md px-2.5 sm:px-4 py-1.5 sm:py-2 text-[10.5px] sm:text-xs shadow-xs max-w-full">
             <span className="inline-flex items-center text-slate-700">
               <span className="font-medium mr-1.5">
                 {isCutoutMode ? 'Cutout Area:' : 'Live Safe Area:'}
@@ -477,7 +516,7 @@ export function ProofCanvas({
                 <button
                   type="button"
                   onClick={onTriggerBulkUpload}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 shadow-sm rounded-md"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   Import Images
@@ -499,7 +538,7 @@ export function ProofCanvas({
                   <span
                     className={`mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
                       isFrontSide(spreadPair.left)
-                        ? 'bg-blue-700 text-white'
+                        ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
@@ -547,7 +586,7 @@ export function ProofCanvas({
                   <span
                     className={`mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
                       isFrontSide(spreadPair.right)
-                        ? 'bg-blue-700 text-white'
+                        ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
@@ -594,7 +633,7 @@ export function ProofCanvas({
                 <span
                   className={`mb-1.5 px-2.5 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
                     isFrontSide(currentPage)
-                      ? 'bg-blue-700 text-white'
+                      ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
                       : 'bg-slate-200 text-slate-700'
                   }`}
                 >
@@ -634,7 +673,7 @@ export function ProofCanvas({
       </div>
 
       {/* Bottom Thumbnail Strip */}
-      <div className="bg-white border-t border-slate-200 px-5 py-3 flex items-center gap-3 overflow-x-auto shrink-0">
+      <div className="bg-white border-t border-slate-200 px-3 sm:px-5 py-2.5 sm:py-3 flex items-center gap-2.5 sm:gap-3 overflow-x-auto shrink-0">
         {sequence.map((page, idx) => {
           const isSelected = idx === safeIndex;
           const front = isFrontSide(page);
@@ -679,7 +718,7 @@ export function ProofCanvas({
         <button
           type="button"
           onClick={onTriggerBulkUpload}
-          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-600 hover:text-blue-700 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
+          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-700 hover:bg-blue-50/40 hover:text-blue-800 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
           title="Import images as pages"
         >
           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -689,11 +728,11 @@ export function ProofCanvas({
         <button
           type="button"
           onClick={onAddEmptyCutoutPage}
-          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-600 hover:text-blue-700 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
-          title="Add blank page"
+          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-700 hover:bg-blue-50/40 hover:text-blue-800 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
+          title={isCutoutMode ? 'Add blank cutout page' : 'Add blank text/story page'}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          <span className="text-[9px] font-semibold">Page</span>
+          <span className="text-[9px] font-semibold">{isCutoutMode ? 'Page' : 'Text'}</span>
         </button>
       </div>
     </div>

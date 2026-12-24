@@ -11,13 +11,63 @@ import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
   computePageBoxIn,
+  formatAuthorByline,
   getCssFontFamily,
-  getPdfFontFamily,
-  hexToRgbTuple,
   isReservedBarcodeLeaf,
   resolvePageTypography,
   type RenderedSpreadPage,
 } from './bookModel';
+
+async function waitForFonts(): Promise<void> {
+  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore font loading timeout/error in restricted environments
+    }
+  }
+}
+
+function loadImageElement(url: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (!url.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
+    img.src = url;
+  });
+}
+
+function makeScaledCanvas(boxWIn: number, boxHIn: number, dpi = 300): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  scale: number; // actual px per inch
+  widthPx: number;
+  heightPx: number;
+} {
+  const maxPx = 3600;
+  let widthPx = Math.max(80, Math.round(boxWIn * dpi));
+  let heightPx = Math.max(80, Math.round(boxHIn * dpi));
+  let effScale = dpi;
+  if (widthPx > maxPx || heightPx > maxPx) {
+    const k = maxPx / Math.max(widthPx, heightPx);
+    widthPx = Math.max(80, Math.round(widthPx * k));
+    heightPx = Math.max(80, Math.round(heightPx * k));
+    effScale = Math.min(widthPx / boxWIn, heightPx / boxHIn);
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = widthPx;
+  canvas.height = heightPx;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, widthPx, heightPx);
+  return { canvas, ctx, scale: effScale, widthPx, heightPx };
+}
 
 export interface PdfExportOptions {
   includeGuides: boolean;
@@ -40,8 +90,8 @@ function getDashPattern(style: CutLineStyle, weight: CutLineWeight): number[] {
 }
 
 /**
- * Draws a crisp, resolution-independent vector scissor glyph centered at (cx, cy)
- * oriented vertically so the blades point straight along the cut line.
+ * Draws a crisp, resolution-independent vector scissor glyph centered strictly ON (cx, cy)
+ * with slim white-outlined blades aligned along the continuous cut line so zero uncut gap remains.
  */
 function drawVectorScissors(
   pdf: jsPDF,
@@ -53,54 +103,35 @@ function drawVectorScissors(
   const s = sizeIn;
   const dir = pointingDown ? 1 : -1;
 
-  // Clean white knockout halo so the icon stays razor-sharp against any edge
-  pdf.setFillColor(255, 255, 255);
-  pdf.circle(cx, cy, s * 0.62, 'F');
-
-  pdf.setDrawColor(15, 23, 42);
-  pdf.setFillColor(15, 23, 42);
-  pdf.setLineWidth(Math.max(0.009, s * 0.075));
   pdf.setLineDashPattern([], 0);
-
-  // Two angled finger-loop handles
   const loopY = cy - dir * s * 0.28;
-  const loopRx = s * 0.145;
-  const loopRy = s * 0.175;
-  pdf.ellipse(cx - s * 0.19, loopY, loopRx, loopRy, 'S');
-  pdf.ellipse(cx + s * 0.19, loopY, loopRx, loopRy, 'S');
-
-  // Crossed scissor blades converging at pivot and extending down the cut line
-  const pivotY = cy + dir * s * 0.02;
+  const loopRx = s * 0.135;
+  const loopRy = s * 0.16;
+  const pivotY = cy + dir * s * 0.05;
   const tipY = cy + dir * s * 0.44;
-  pdf.line(cx - s * 0.12, loopY + dir * s * 0.15, cx + s * 0.085, tipY);
-  pdf.line(cx + s * 0.12, loopY + dir * s * 0.15, cx - s * 0.085, tipY);
 
-  // Inner subtle highlight pivot pin
-  pdf.setFillColor(255, 255, 255);
-  pdf.circle(cx, pivotY, s * 0.036, 'F');
+  // Slim white outer stroke keeps blades legible without blanking out a gap along the cut line
+  pdf.setDrawColor(255, 255, 255);
+  pdf.setLineWidth(Math.max(0.018, s * 0.15));
+  pdf.ellipse(cx - s * 0.175, loopY, loopRx, loopRy, 'S');
+  pdf.ellipse(cx + s * 0.175, loopY, loopRx, loopRy, 'S');
+  pdf.line(cx - s * 0.105, loopY + dir * s * 0.14, cx + s * 0.05, tipY);
+  pdf.line(cx + s * 0.105, loopY + dir * s * 0.14, cx - s * 0.05, tipY);
+
+  // Crisp dark vector blades & handles centered directly on cx
   pdf.setDrawColor(15, 23, 42);
-  pdf.circle(cx, pivotY, s * 0.036, 'S');
-}
+  pdf.setLineWidth(Math.max(0.008, s * 0.072));
+  pdf.ellipse(cx - s * 0.175, loopY, loopRx, loopRy, 'S');
+  pdf.ellipse(cx + s * 0.175, loopY, loopRx, loopRy, 'S');
+  pdf.line(cx - s * 0.105, loopY + dir * s * 0.14, cx + s * 0.05, tipY);
+  pdf.line(cx + s * 0.105, loopY + dir * s * 0.14, cx - s * 0.05, tipY);
 
-function drawCutChevron(
-  pdf: jsPDF,
-  cx: number,
-  cy: number,
-  halfW: number,
-  height: number,
-  pointingDown = true
-): void {
-  const dir = pointingDown ? 1 : -1;
-  pdf.setFillColor(30, 41, 59);
-  pdf.triangle(
-    cx - halfW,
-    cy - dir * (height / 2),
-    cx + halfW,
-    cy - dir * (height / 2),
-    cx,
-    cy + dir * (height / 2),
-    'F'
-  );
+  // Pivot pin dead-center ON the cut line
+  pdf.setFillColor(255, 255, 255);
+  pdf.circle(cx, pivotY, s * 0.04, 'F');
+  pdf.setDrawColor(15, 23, 42);
+  pdf.setLineWidth(Math.max(0.006, s * 0.05));
+  pdf.circle(cx, pivotY, s * 0.04, 'S');
 }
 
 function drawCornerTicks(
@@ -454,6 +485,9 @@ export async function exportKdpPdf(
     throw new Error('Add at least one page before exporting a PDF.');
   }
 
+  // Ensure web fonts (Bricolage Grotesque, Plus Jakarta Sans, JetBrains Mono) are ready before baking text to 300 DPI images
+  await waitForFonts();
+
   const pdf = new jsPDF({
     orientation: metrics.pdfWidth > metrics.pdfHeight ? 'landscape' : 'portrait',
     unit: 'in',
@@ -505,7 +539,12 @@ export async function exportKdpPdf(
       cutLineBottom,
       scissorSize,
       scissorY,
-      perfStartY,
+      hasHangFrame,
+      hangFrameX,
+      hangFrameY,
+      hangFrameW,
+      hangFrameH,
+      hangLabelText,
       pageNumberReserve,
       pageNumberY,
       boxX,
@@ -522,106 +561,129 @@ export async function exportKdpPdf(
     // because KDP's preflight flags full-page vector rectangles as "object is outside the margins".
 
     const typo = resolvePageTypography(page.item, config);
-    const pdfFont = getPdfFontFamily(typo.fontFamily);
-    const rgbColor = hexToRgbTuple(typo.textColor);
-    const bodyFontStyle =
-      typo.isBold && typo.isItalic
-        ? 'bolditalic'
-        : typo.isBold
-        ? 'bold'
-        : typo.isItalic
-        ? 'italic'
-        : 'normal';
+    const cssFont = getCssFontFamily(typo.fontFamily);
+    const ptToPx = (pt: number, pxPerIn: number) => (pt / 72) * pxPerIn;
+    const bodyWeight = typo.isBold ? '700' : '400';
+    const bodyItalic = typo.isItalic ? 'italic' : 'normal';
 
     if (page.item.kind === 'title') {
       const safeW = metrics.pdfWidth - leftMargin - rightMargin;
       const safeH = metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin;
+      const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(safeW, safeH, 300);
+
+      // Subtle editorial border for non-regular books
       if (config.formatType !== 'regular') {
-        pdf.setDrawColor(15, 23, 42);
-        pdf.setLineWidth(0.015);
-        pdf.rect(
-          leftMargin + 0.15,
-          metrics.topMargin + 0.2,
-          Math.max(0.5, safeW - 0.3),
-          Math.max(0.5, safeH - 0.4)
-        );
+        const inset = 0.14 * scale;
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = Math.max(1.5, 0.014 * scale);
+        ctx.strokeRect(inset, inset, widthPx - inset * 2, heightPx - inset * 2);
       }
 
-      const cx = leftMargin + safeW / 2;
-      const innerPadTop = metrics.topMargin + Math.min(0.45, safeH * 0.08);
-      const authorReserve = config.author?.trim() ? 0.55 : 0.28;
-      const maxTitleBlockBottom = metrics.pdfHeight - metrics.bottomMargin - authorReserve;
-      const belongsBoxH = config.formatType === 'kids_cutout' ? Math.min(1.15, safeH * 0.24) : 0;
+      const cx = widthPx / 2;
+      const padX = Math.max(0.38 * scale, widthPx * 0.08);
+      const maxTextW = Math.max(scale * 0.8, widthPx - padX * 2);
+      const authorLine = formatAuthorByline(config.author);
+      const authorReservePx = authorLine ? 0.62 * scale : 0.3 * scale;
+      const belongsBoxH = config.formatType === 'kids_cutout' ? Math.min(1.15 * scale, heightPx * 0.24) : 0;
 
-      // Title
-      pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-      const titleFontSize = Math.min(typo.titleSizePt, safeH < 6.5 ? 24 : typo.titleSizePt);
-      pdf.setFont(pdfFont, typo.isItalic ? 'bolditalic' : 'bold');
-      pdf.setFontSize(titleFontSize);
-      const titleMaxW = Math.max(1.2, safeW - 0.8);
-      const titleLines = (pdf.splitTextToSize((config.title || 'My Book').trim(), titleMaxW) as string[]).map((l) => l.trimEnd());
-      const titleLineIn = (titleFontSize / 72) * 1.22;
-      const titleBlockH = titleLines.length * titleLineIn;
-      const titleY = Math.max(
-        innerPadTop + (titleFontSize / 72) * 0.85,
-        Math.min(
-          maxTitleBlockBottom - belongsBoxH - titleBlockH - 0.4,
-          metrics.topMargin + safeH * 0.26
-        )
+      // Title (baked 300 DPI)
+      const titlePt = Math.min(typo.titleSizePt, safeH < 6.5 ? 24 : typo.titleSizePt);
+      const titlePx = ptToPx(titlePt, scale);
+      const titleLineH = titlePx * 1.2;
+      ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${titlePx}px ${cssFont}`;
+      ctx.fillStyle = typo.textColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      const titleLines = wrapCanvasText(ctx, (config.title || 'My Book').trim(), maxTextW);
+      const titleBlockH = titleLines.length * titleLineH;
+      let cursorY = Math.max(
+        0.38 * scale,
+        Math.min(heightPx - authorReservePx - belongsBoxH - titleBlockH - 0.35 * scale, heightPx * 0.22)
       );
-      pdf.text(titleLines, cx, titleY, { align: 'center' });
-      let nextY = titleY + Math.max(titleLineIn, titleBlockH - titleLineIn * 0.15) + 0.14;
-
-      // Subtitle
-      if (config.subtitle?.trim()) {
-        const subFontSize = Math.max(10, Math.min(typo.bodySizePt + 1.5, safeH < 6.5 ? 12 : 16));
-        pdf.setFont(pdfFont, typo.isItalic ? 'italic' : 'normal');
-        pdf.setFontSize(subFontSize);
-        pdf.setTextColor(71, 85, 105);
-        const subLines = (pdf.splitTextToSize(config.subtitle.trim(), Math.max(1.2, safeW - 0.9)) as string[]).map((l) => l.trimEnd());
-        const subLineIn = (subFontSize / 72) * 1.28;
-        const maxSubY = Math.max(nextY, maxTitleBlockBottom - belongsBoxH - subLines.length * subLineIn - 0.16);
-        const subY = Math.min(maxSubY, Math.max(nextY, metrics.topMargin + safeH * 0.44));
-        pdf.text(subLines, cx, subY, { align: 'center' });
-        nextY = subY + subLines.length * subLineIn + 0.18;
+      for (const tl of titleLines) {
+        ctx.fillText(tl, cx, cursorY);
+        cursorY += titleLineH;
       }
 
-      // "THIS BOOK BELONGS TO" box for Kids Cutout books — dynamically positioned so it never collides with subtitle or author
+      // Subtitle (baked 300 DPI)
+      if (config.subtitle?.trim()) {
+        const subPt = Math.max(10, Math.min(typo.bodySizePt + 1.5, safeH < 6.5 ? 12 : 16));
+        const subPx = ptToPx(subPt, scale);
+        const subLineH = subPx * 1.3;
+        ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 400 ${subPx}px ${cssFont}`;
+        ctx.fillStyle = '#475569';
+        const subLines = wrapCanvasText(ctx, config.subtitle.trim(), maxTextW * 0.94);
+        cursorY = Math.max(cursorY + 0.14 * scale, Math.min(heightPx - authorReservePx - belongsBoxH - subLines.length * subLineH - 0.2 * scale, heightPx * 0.42));
+        for (const sl of subLines) {
+          ctx.fillText(sl, cx, cursorY);
+          cursorY += subLineH;
+        }
+        cursorY += 0.18 * scale;
+      }
+
+      // "THIS BOOK BELONGS TO" box for Kids Cutout books
       if (config.formatType === 'kids_cutout') {
-        const bW = Math.min(4.4, Math.max(1.6, safeW - 0.8));
+        const bW = Math.min(4.4 * scale, Math.max(1.6 * scale, widthPx * 0.78));
         const bX = cx - bW / 2;
-        const desiredBY = Math.min(maxTitleBlockBottom - belongsBoxH - 0.14, metrics.topMargin + safeH * 0.58);
-        const bY = Math.max(nextY, desiredBY);
-        if (bY + belongsBoxH <= metrics.pdfHeight - metrics.bottomMargin - 0.35) {
-          pdf.setDrawColor(100, 116, 139);
-          pdf.setLineWidth(0.014);
-          pdf.setLineDashPattern([0.08, 0.06], 0);
-          pdf.rect(bX, bY, bW, belongsBoxH);
-          pdf.setLineDashPattern([], 0);
-          pdf.setFontSize(Math.min(10, belongsBoxH * 10));
-          pdf.setFont(pdfFont, 'bold');
-          pdf.setTextColor(51, 65, 85);
-          pdf.text('THIS BOOK BELONGS TO', cx, bY + belongsBoxH * 0.33, { align: 'center' });
-          pdf.setDrawColor(15, 23, 42);
-          pdf.line(bX + 0.35, bY + belongsBoxH * 0.74, bX + bW - 0.35, bY + belongsBoxH * 0.74);
+        const desiredBY = Math.min(heightPx - authorReservePx - belongsBoxH - 0.16 * scale, heightPx * 0.56);
+        const bY = Math.max(cursorY + 0.12 * scale, desiredBY);
+        if (bY + belongsBoxH <= heightPx - authorReservePx + 0.05 * scale) {
+          ctx.save();
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = Math.max(1.2, 0.013 * scale);
+          ctx.setLineDash([0.08 * scale, 0.06 * scale]);
+          ctx.strokeRect(bX, bY, bW, belongsBoxH);
+          ctx.restore();
+
+          ctx.font = `600 ${ptToPx(10, scale)}px ${cssFont}`;
+          ctx.fillStyle = '#475569';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('THIS BOOK BELONGS TO', cx, bY + belongsBoxH * 0.32);
+
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = Math.max(1.2, 0.012 * scale);
+          ctx.beginPath();
+          ctx.moveTo(bX + 0.28 * scale, bY + belongsBoxH * 0.74);
+          ctx.lineTo(bX + bW - 0.28 * scale, bY + belongsBoxH * 0.74);
+          ctx.stroke();
         }
       }
 
-      if (config.author?.trim()) {
-        pdf.setFont(pdfFont, 'normal');
-        pdf.setFontSize(11);
-        pdf.setTextColor(71, 85, 105);
-        pdf.text(config.author.trim(), cx, metrics.pdfHeight - metrics.bottomMargin - 0.34, {
-          align: 'center',
-          maxWidth: Math.max(1.2, safeW - 0.8),
-        });
+      // Auto-filled "By <Author>" byline (baked 300 DPI)
+      if (authorLine) {
+        ctx.font = `500 ${ptToPx(11.5, scale)}px ${cssFont}`;
+        ctx.fillStyle = '#475569';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const authorLines = wrapCanvasText(ctx, authorLine, maxTextW);
+        let ay = heightPx - 0.26 * scale - (authorLines.length - 1) * ptToPx(15, scale);
+        for (const al of authorLines) {
+          ctx.fillText(al, cx, ay);
+          ay += ptToPx(15, scale);
+        }
       }
+
+      pdf.addImage(
+        canvas.toDataURL('image/jpeg', 0.94),
+        'JPEG',
+        leftMargin,
+        metrics.topMargin,
+        safeW,
+        safeH,
+        undefined,
+        'FAST'
+      );
     } else if (page.item.kind === 'story_text') {
-      const padX = typo.isItalic ? 0.14 : 0.1;
-      const contentX = frameX + padX;
-      const contentW = Math.max(0.8, frameW - padX * 2);
-      let cursorY = frameY + 0.12;
-      const maxBottomY = frameY + frameH - Math.max(0.1, pageNumberReserve);
+      // Entire story page (heading + rules + inline image + body text) baked cleanly at 300 DPI pure white JPEG
+      const storyAreaH = Math.max(0.5, frameH - Math.max(0.06, pageNumberReserve));
+      const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(frameW, storyAreaH, 300);
+
+      const padX = (typo.isItalic ? 0.14 : 0.1) * scale;
+      const contentX = padX;
+      const contentW = Math.max(0.6 * scale, widthPx - padX * 2);
+      const maxBottomPx = heightPx - 0.08 * scale;
+      let cursorY = 0.08 * scale;
 
       const alignX =
         typo.textAlign === 'center'
@@ -630,120 +692,119 @@ export async function exportKdpPdf(
           ? contentX + contentW
           : contentX;
 
+      ctx.textBaseline = 'top';
+      ctx.textAlign = typo.textAlign;
+
       if (page.item.title?.trim()) {
-        const tSize = typo.titleSizePt;
-        const tLineIn = (tSize / 72) * 1.2;
-        pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-        pdf.setFont(pdfFont, typo.isItalic ? 'bolditalic' : 'bold');
-        pdf.setFontSize(tSize);
-        const titleLines = pdf.splitTextToSize(page.item.title.trim(), contentW) as string[];
-        cursorY += tLineIn * 0.85;
-        for (const tl of titleLines) {
-          if (cursorY > maxBottomY) break;
-          pdf.text(tl, alignX, cursorY, { align: typo.textAlign });
-          cursorY += tLineIn;
+        const tPx = ptToPx(typo.titleSizePt, scale);
+        const tLineH = tPx * 1.22;
+        ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${tPx}px ${cssFont}`;
+        ctx.fillStyle = typo.textColor;
+        const tLines = wrapCanvasText(ctx, page.item.title.trim(), contentW);
+        for (const tl of tLines) {
+          if (cursorY + tLineH > maxBottomPx) break;
+          ctx.fillText(tl, alignX, cursorY);
+          cursorY += tLineH;
         }
-        cursorY += 0.04;
-        pdf.setDrawColor(226, 232, 240);
-        pdf.setLineWidth(0.014);
-        pdf.line(contentX, cursorY, contentX + contentW, cursorY);
-        cursorY += 0.22;
+        cursorY += 0.06 * scale;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = Math.max(1.2, 0.013 * scale);
+        ctx.beginPath();
+        ctx.moveTo(contentX, cursorY);
+        ctx.lineTo(contentX + contentW, cursorY);
+        ctx.stroke();
+        cursorY += 0.18 * scale;
       }
 
-      const drawStoryImage = async (availH: number) => {
-        if (!page.item.storyImageUrl) return 0;
+      const drawStoryImage = async (availPxH: number) => {
+        if (!page.item.storyImageUrl) return;
         const widthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
-        const imgW = contentW * (widthPct / 100);
-        const natRatio =
-          page.item.storyImageNaturalWidth && page.item.storyImageNaturalHeight
-            ? page.item.storyImageNaturalWidth / page.item.storyImageNaturalHeight
-            : 4 / 3;
-        const capH = page.item.storyImageCaption?.trim() ? 0.22 : 0;
-        const maxImgH = Math.min(availH - capH - 0.14, frameH * 0.52);
-        if (maxImgH < 0.35) return 0;
-        const imgH = Math.min(maxImgH, imgW / natRatio);
-        const finalW = Math.min(imgW, imgH * natRatio);
-        const imgX = contentX + (contentW - finalW) / 2;
-
+        const imgMaxW = contentW * (widthPct / 100);
+        const capPxH = page.item.storyImageCaption?.trim() ? 0.24 * scale : 0;
+        const imgMaxH = Math.min(availPxH - capPxH - 0.12 * scale, heightPx * 0.5);
+        if (imgMaxH < 0.35 * scale) return;
         try {
-          const dataUrl = await renderImageIntoBoxDataUrl(page.item.storyImageUrl, {
-            boxW: finalW,
-            boxH: imgH,
-            scaleMode: 'contain',
-            imageScale: 1,
-            imageOffsetX: 0,
-            imageOffsetY: 0,
-            imageRotation: 0,
-            dpi: 300,
-          });
-          pdf.addImage(dataUrl, 'JPEG', imgX, cursorY, finalW, imgH, undefined, 'FAST');
-          cursorY += imgH + 0.06;
-          if (page.item.storyImageCaption?.trim() && cursorY + 0.18 <= maxBottomY) {
-            pdf.setFont(pdfFont, 'italic');
-            pdf.setFontSize(Math.max(8, typo.bodySizePt - 2));
-            pdf.setTextColor(100, 116, 139);
-            pdf.text(page.item.storyImageCaption.trim(), contentX + contentW / 2, cursorY + 0.1, {
-              align: 'center',
-              maxWidth: contentW,
-            });
-            cursorY += 0.22;
+          const img = await loadImageElement(page.item.storyImageUrl);
+          const ratio = (img.naturalWidth || 4) / (img.naturalHeight || 3);
+          let drawW = imgMaxW;
+          let drawH = drawW / ratio;
+          if (drawH > imgMaxH) {
+            drawH = imgMaxH;
+            drawW = drawH * ratio;
           }
-          cursorY += 0.14;
+          const ix = contentX + (contentW - drawW) / 2;
+          ctx.drawImage(img, ix, cursorY, drawW, drawH);
+          cursorY += drawH + 0.06 * scale;
+          if (page.item.storyImageCaption?.trim() && cursorY + 0.18 * scale <= maxBottomPx) {
+            const cPx = ptToPx(Math.max(8, typo.bodySizePt - 2), scale);
+            ctx.save();
+            ctx.font = `italic 400 ${cPx}px ${cssFont}`;
+            ctx.fillStyle = '#64748b';
+            ctx.textAlign = 'center';
+            const cLines = wrapCanvasText(ctx, page.item.storyImageCaption.trim(), contentW);
+            for (const cl of cLines.slice(0, 2)) {
+              ctx.fillText(cl, contentX + contentW / 2, cursorY);
+              cursorY += cPx * 1.25;
+            }
+            ctx.restore();
+          }
+          cursorY += 0.12 * scale;
         } catch {
           // ignore broken image
         }
-        return imgH + capH;
       };
 
-      const rawBody = page.item.bodyText || '';
-      const bodySize = typo.bodySizePt;
-      const bodyLineIn = (bodySize / 72) * typo.lineHeight;
-      const bodyAscentIn = (bodySize / 72) * 0.78;
-      const hasStoryImg = Boolean(page.item.storyImageUrl);
-      const imgPos = page.item.storyImagePosition ?? 'top';
-
+      const bodyPx = ptToPx(typo.bodySizePt, scale);
+      const bodyLineH = bodyPx * typo.lineHeight;
       const drawTextBlock = (text: string) => {
         if (!text.trim()) return;
-        pdf.setFont(pdfFont, bodyFontStyle);
-        pdf.setFontSize(bodySize);
-        pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-        const paras = text.split('\n');
-        for (let pi = 0; pi < paras.length; pi++) {
-          const pText = paras[pi];
-          if (!pText.trim()) {
-            cursorY += bodyLineIn * 0.65;
+        ctx.font = `${bodyItalic} ${bodyWeight} ${bodyPx}px ${cssFont}`;
+        ctx.fillStyle = typo.textColor;
+        ctx.textAlign = typo.textAlign;
+        const lines = wrapCanvasText(ctx, text, contentW);
+        for (const line of lines) {
+          if (line === '') {
+            cursorY += bodyLineH * 0.65;
             continue;
           }
-          const wrapW = Math.max(0.6, contentW - (typo.isItalic ? 0.08 : 0));
-          const lines = (pdf.splitTextToSize(pText.trimEnd(), wrapW) as string[]).map((l) => l.trimEnd());
-          for (const line of lines) {
-            const baselineY = cursorY + bodyAscentIn;
-            if (baselineY > maxBottomY) return;
-            pdf.text(line, alignX, baselineY, { align: typo.textAlign });
-            cursorY += bodyLineIn;
-          }
+          if (cursorY + bodyPx > maxBottomPx) return;
+          ctx.fillText(line, alignX, cursorY);
+          cursorY += bodyLineH;
         }
       };
 
+      const rawBody = page.item.bodyText || '';
+      const hasStoryImg = Boolean(page.item.storyImageUrl);
+      const imgPos = page.item.storyImagePosition ?? 'top';
+
       if (hasStoryImg && imgPos === 'top') {
-        await drawStoryImage(Math.max(1.2, maxBottomY - cursorY - 0.8));
+        await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.8 * scale));
         drawTextBlock(rawBody);
       } else if (hasStoryImg && imgPos === 'middle') {
         const paras = rawBody.split(/\n{2,}/);
         const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
-        const topText = paras.slice(0, splitIdx).join('\n\n');
-        const bottomText = paras.slice(splitIdx).join('\n\n');
-        drawTextBlock(topText);
-        cursorY += 0.12;
-        await drawStoryImage(Math.max(1.2, maxBottomY - cursorY - 0.6));
-        drawTextBlock(bottomText);
+        drawTextBlock(paras.slice(0, splitIdx).join('\n\n'));
+        cursorY += 0.1 * scale;
+        await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.6 * scale));
+        drawTextBlock(paras.slice(splitIdx).join('\n\n'));
       } else if (hasStoryImg && imgPos === 'bottom') {
         drawTextBlock(rawBody);
-        cursorY += 0.12;
-        await drawStoryImage(Math.max(1.2, maxBottomY - cursorY));
+        cursorY += 0.1 * scale;
+        await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY));
       } else {
         drawTextBlock(rawBody);
       }
+
+      pdf.addImage(
+        canvas.toDataURL('image/jpeg', 0.93),
+        'JPEG',
+        frameX,
+        frameY,
+        frameW,
+        storyAreaH,
+        undefined,
+        'FAST'
+      );
     } else if (page.item.kind === 'backing') {
       const isReserved = isReservedBarcodeLeaf(page);
       const isSpacer = page.item.id.startsWith('auto-pad-before-');
@@ -757,8 +818,6 @@ export async function exportKdpPdf(
           : '';
       const hasPattern = Boolean(backSvg);
 
-      // Inset backing artwork slightly inside safe margins so KDP's floating-point checker
-      // never flags even reverse pages as touching/exceeding margin boundaries.
       const backInset = 0.06;
       const bX = leftMargin + backInset;
       const bY = metrics.topMargin + backInset;
@@ -795,9 +854,7 @@ export async function exportKdpPdf(
             drawH = bH;
             drawW = bH * imgRatio;
           }
-          const drawX = bX + (bW - drawW) / 2;
-          const drawY = bY + (bH - drawH) / 2;
-          pdf.addImage(pngData, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
+          pdf.addImage(pngData, 'PNG', bX + (bW - drawW) / 2, bY + (bH - drawH) / 2, drawW, drawH, undefined, 'FAST');
         } catch {
           // fallback cleanly
         }
@@ -805,162 +862,174 @@ export async function exportKdpPdf(
 
       const backBody = isReserved ? '' : page.item.bodyText?.trim();
       if (backBody) {
-        const cx = leftMargin + safeW / 2;
-        const maxTextW = Math.max(1.2, Math.min(4.9, safeW - 1.2));
+        // Bake keepsake heading + dividers + message into a crisp opaque 300 DPI white card (zero live fonts, zero GState)
+        const cardMaxWIn = Math.min(safeW - 0.36, 5.4);
+        const heading = page.item.title?.trim() ?? '';
+        const serifCss = getCssFontFamily('serif');
+        const dpi = 300;
+        const cardWPx = Math.round(cardMaxWIn * dpi);
+        const padXPx = Math.round(0.36 * dpi);
+        const padYPx = Math.round(0.28 * dpi);
+        const textMaxW = Math.max(80, cardWPx - padXPx * 2);
 
-        const heading = page.item.title?.trim();
-        pdf.setFont('times', 'normal');
-        pdf.setFontSize(13.5);
-        const lineHeightIn = 0.27;
-        const paragraphs = backBody.split(/\n{2,}/);
-        const wrappedBlocks: string[][] = paragraphs.map((p, pi) => {
-          const isSingleSig = pi === paragraphs.length - 1 && p.trim().startsWith('—') && !p.includes('\n');
-          pdf.setFont('times', isSingleSig ? 'italic' : 'normal');
-          const effMaxW = isSingleSig ? Math.max(0.8, maxTextW - 0.12) : maxTextW;
-          return p
-            .split('\n')
-            .flatMap((line) => (pdf.splitTextToSize(line.trim(), effMaxW) as string[]).map((l) => l.trimEnd()));
-        });
+        const mCanvas = document.createElement('canvas');
+        const mctx = mCanvas.getContext('2d');
+        if (mctx) {
+          const headPx = ptToPx(15.5, dpi);
+          const headLineH = headPx * 1.32;
+          const bodyPx = ptToPx(13, dpi);
+          const bodyLineH = bodyPx * 1.44;
+          const ruleH = 0.28 * dpi;
 
-        // Pre-wrap heading safely so long headings NEVER overflow past safe margins
-        let headingLines: string[] = [];
-        const headingLineIn = 0.29;
-        if (heading) {
-          pdf.setFont('times', 'bold');
-          pdf.setFontSize(16);
-          const spacedCandidate = heading.toUpperCase().split('').join(' ');
-          if (pdf.getTextWidth(spacedCandidate) <= maxTextW) {
-            headingLines = [spacedCandidate];
-          } else {
-            headingLines = (pdf.splitTextToSize(heading.toUpperCase(), maxTextW) as string[]).map((l) => l.trimEnd());
+          mctx.font = `700 ${headPx}px ${serifCss}`;
+          const headingLines = heading ? wrapCanvasText(mctx, heading.toUpperCase(), textMaxW) : [];
+
+          mctx.font = `400 ${bodyPx}px ${serifCss}`;
+          const bodyLines = wrapCanvasText(mctx, backBody, textMaxW);
+
+          const totalH =
+            padYPx * 2 +
+            ruleH * 2 +
+            (headingLines.length > 0 ? headingLines.length * headLineH + 0.16 * dpi : 0) +
+            bodyLines.reduce((acc, l) => acc + (l === '' ? bodyLineH * 0.65 : bodyLineH), 0);
+          const maxCardH = Math.round((safeH - 0.36) * dpi);
+          const finalCardHPx = Math.min(maxCardH, Math.ceil(totalH));
+
+          const cardCanvas = document.createElement('canvas');
+          cardCanvas.width = cardWPx;
+          cardCanvas.height = finalCardHPx;
+          const cctx = cardCanvas.getContext('2d');
+          if (cctx) {
+            cctx.fillStyle = '#FFFFFF';
+            cctx.fillRect(0, 0, cardWPx, finalCardHPx);
+            if (hasPattern || hasBackImage) {
+              cctx.strokeStyle = '#cbd5e1';
+              cctx.lineWidth = 3;
+              cctx.strokeRect(1.5, 1.5, cardWPx - 3, finalCardHPx - 3);
+            }
+            const cx = cardWPx / 2;
+            let cy = padYPx;
+
+            // Top hairline divider
+            cctx.strokeStyle = '#94a3b8';
+            cctx.lineWidth = 2.5;
+            cctx.beginPath();
+            cctx.moveTo(cx - 0.55 * dpi, cy + ruleH * 0.35);
+            cctx.lineTo(cx + 0.55 * dpi, cy + ruleH * 0.35);
+            cctx.stroke();
+            cy += ruleH;
+
+            cctx.textAlign = 'center';
+            cctx.textBaseline = 'top';
+            if (headingLines.length > 0) {
+              cctx.font = `700 ${headPx}px ${serifCss}`;
+              cctx.fillStyle = '#0f172a';
+              for (const hl of headingLines) {
+                if (cy + headLineH > finalCardHPx - padYPx) break;
+                cctx.fillText(hl, cx, cy);
+                cy += headLineH;
+              }
+              cy += 0.16 * dpi;
+            }
+
+            cctx.fillStyle = '#1e293b';
+            for (const bl of bodyLines) {
+              if (bl === '') {
+                cy += bodyLineH * 0.65;
+                continue;
+              }
+              if (cy + bodyLineH > finalCardHPx - padYPx) break;
+              const isSig = bl.trim().startsWith('—');
+              cctx.font = `${isSig ? 'italic' : 'normal'} 400 ${bodyPx}px ${serifCss}`;
+              cctx.fillText(bl, cx, cy);
+              cy += bodyLineH;
+            }
+
+            if (cy + ruleH * 0.6 <= finalCardHPx - padYPx * 0.5) {
+              cy += ruleH * 0.45;
+              cctx.strokeStyle = '#94a3b8';
+              cctx.lineWidth = 2.5;
+              cctx.beginPath();
+              cctx.moveTo(cx - 0.55 * dpi, cy);
+              cctx.lineTo(cx + 0.55 * dpi, cy);
+              cctx.stroke();
+            }
+
+            const cardWIn = cardWPx / dpi;
+            const cardHIn = finalCardHPx / dpi;
+            const placeX = leftMargin + (safeW - cardWIn) / 2;
+            const placeY = metrics.topMargin + (safeH - cardHIn) / 2;
+            pdf.addImage(
+              cardCanvas.toDataURL('image/jpeg', 0.94),
+              'JPEG',
+              placeX,
+              placeY,
+              cardWIn,
+              cardHIn,
+              undefined,
+              'FAST'
+            );
           }
-        }
-
-        const totalLines = wrappedBlocks.reduce((sum, block) => sum + block.length, 0);
-        const paraGaps = Math.max(0, wrappedBlocks.length - 1);
-        const gapHeightIn = 0.22;
-        const headingBlockIn = headingLines.length > 0 ? headingLines.length * headingLineIn + 0.3 : 0;
-        const ruleSpaceIn = 0.52;
-        const blockH =
-          ruleSpaceIn +
-          headingBlockIn +
-          totalLines * lineHeightIn +
-          paraGaps * gapHeightIn +
-          ruleSpaceIn;
-
-        const rawStartY = (metrics.pdfHeight - blockH) / 2;
-        const startY = Math.max(
-          metrics.topMargin + 0.32,
-          Math.min(metrics.pdfHeight - metrics.bottomMargin - 0.32 - Math.min(blockH, safeH - 0.64), rawStartY)
-        );
-
-        // Solid flattened white card behind text when layered over a decorative back pattern or image (zero PDF transparency!)
-        if (hasPattern || hasBackImage) {
-          const cardW = Math.min(safeW - 0.36, maxTextW + 0.8);
-          const cardH = Math.min(safeH - 0.36, blockH + 0.36);
-          const cardY = Math.max(
-            metrics.topMargin + 0.18,
-            Math.min(metrics.pdfHeight - metrics.bottomMargin - 0.18 - cardH, startY - 0.18)
-          );
-          pdf.setFillColor(255, 255, 255);
-          pdf.roundedRect(cx - cardW / 2, cardY, cardW, cardH, 0.08, 0.08, 'F');
-          pdf.setDrawColor(226, 232, 240);
-          pdf.setLineWidth(0.01);
-          pdf.roundedRect(cx - cardW / 2, cardY, cardW, cardH, 0.08, 0.08, 'S');
-        }
-
-        let cursorY = startY;
-        const maxBackBottomY = metrics.pdfHeight - metrics.bottomMargin - 0.24;
-
-        // Top delicate hairline divider
-        pdf.setDrawColor(148, 163, 184);
-        pdf.setLineWidth(0.01);
-        pdf.setLineDashPattern([], 0);
-        pdf.line(cx - 0.55, cursorY, cx + 0.55, cursorY);
-        cursorY += 0.44;
-
-        if (headingLines.length > 0) {
-          pdf.setFont('times', 'bold');
-          pdf.setFontSize(16);
-          pdf.setTextColor(15, 23, 42);
-          for (const hl of headingLines) {
-            if (cursorY > maxBackBottomY) break;
-            pdf.text(hl, cx, cursorY, { align: 'center', maxWidth: maxTextW });
-            cursorY += headingLineIn;
-          }
-          cursorY += 0.26;
-        }
-
-        pdf.setFont('times', 'normal');
-        pdf.setFontSize(13.5);
-        pdf.setTextColor(30, 41, 59);
-        for (let b = 0; b < wrappedBlocks.length; b++) {
-          const block = wrappedBlocks[b];
-          const isSignature = b === wrappedBlocks.length - 1 && block.length === 1 && block[0].startsWith('—');
-          pdf.setFont('times', isSignature ? 'italic' : 'normal');
-          for (const line of block) {
-            if (cursorY > maxBackBottomY) break;
-            pdf.text(line, cx, cursorY, { align: 'center', maxWidth: maxTextW });
-            cursorY += lineHeightIn;
-          }
-          if (b < wrappedBlocks.length - 1) {
-            cursorY += gapHeightIn;
-          }
-        }
-
-        if (cursorY + 0.22 <= metrics.pdfHeight - metrics.bottomMargin - 0.1) {
-          cursorY += 0.22;
-          pdf.setDrawColor(148, 163, 184);
-          pdf.setLineWidth(0.01);
-          pdf.line(cx - 0.55, cursorY, cx + 0.55, cursorY);
         }
       }
-      // Otherwise intentionally clean blank reverse sheet for marker bleed protection or barcode leaf
     } else {
       // 1. Place artwork or practice sheet composited strictly to its exact margin box (1:1 with preview)
       if (page.item.kind === 'practice') {
+        const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(boxW, boxH, 300);
         if (config.formatType !== 'kids_cutout') {
-          // Clean subtle lined Notes sheet for regular & kids story books (avoids KDP excessive-blank-page rejection)
-          const padX = Math.max(0.18, boxW * 0.06);
-          const lineLeft = boxX + padX;
-          const lineRight = boxX + boxW - padX;
-          const titleY = boxY + 0.3;
-          pdf.setFont(pdfFont, 'bold');
-          pdf.setFontSize(11);
-          pdf.setTextColor(100, 116, 139);
-          pdf.text((page.item.title || 'Notes').toUpperCase(), boxX + boxW / 2, titleY, {
-            align: 'center',
-            maxWidth: Math.max(0.5, lineRight - lineLeft),
-          });
-          pdf.setDrawColor(203, 213, 225);
-          pdf.setLineWidth(0.009);
-          pdf.setLineDashPattern([], 0);
-          const firstLineY = titleY + 0.36;
-          const lastLineY = boxY + boxH - 0.18;
-          const rowCount = Math.max(6, Math.floor((lastLineY - firstLineY) / 0.34));
-          const step = rowCount > 1 ? (lastLineY - firstLineY) / (rowCount - 1) : 0.34;
+          // Clean subtle lined Notes sheet for regular & kids story books (baked 300 DPI)
+          const padX = Math.max(0.18, boxW * 0.06) * scale;
+          const titlePx = ptToPx(11, scale);
+          ctx.font = `600 ${titlePx}px ${cssFont}`;
+          ctx.fillStyle = '#64748b';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillText((page.item.title || 'Notes').toUpperCase(), widthPx / 2, 0.16 * scale);
+
+          const firstLineY = 0.56 * scale;
+          const lastLineY = heightPx - 0.16 * scale;
+          const rowCount = Math.max(6, Math.floor((lastLineY - firstLineY) / (0.34 * scale)));
+          const step = rowCount > 1 ? (lastLineY - firstLineY) / (rowCount - 1) : 0.34 * scale;
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = Math.max(1.2, 0.008 * scale);
           for (let r = 0; r < rowCount; r++) {
             const ry = firstLineY + r * step;
-            pdf.line(lineLeft, ry, lineRight, ry);
+            ctx.beginPath();
+            ctx.moveTo(padX, ry);
+            ctx.lineTo(widthPx - padX, ry);
+            ctx.stroke();
           }
         } else {
-          pdf.setDrawColor(203, 213, 225);
-          pdf.setLineWidth(0.01);
-          pdf.setLineDashPattern([0.08, 0.06], 0);
-          pdf.roundedRect(boxX, boxY, boxW, boxH, 0.1, 0.1, 'S');
-          pdf.setLineDashPattern([], 0);
-          pdf.setFont('times', 'italic');
-          pdf.setFontSize(11);
-          pdf.setTextColor(148, 163, 184);
-          pdf.text(
+          // Cutout/Coloring blank creative sheet (baked 300 DPI)
+          ctx.save();
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = Math.max(1.5, 0.01 * scale);
+          ctx.setLineDash([0.08 * scale, 0.06 * scale]);
+          ctx.strokeRect(4, 4, widthPx - 8, heightPx - 8);
+          ctx.restore();
+
+          ctx.font = `italic 400 ${ptToPx(11, scale)}px ${getCssFontFamily('serif')}`;
+          ctx.fillStyle = '#94a3b8';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(
             page.item.activityType === 'coloring'
               ? 'Draw & color your own design here'
               : 'Draw, color & cut along the side line',
-            boxX + boxW / 2,
-            boxY + boxH - 0.32,
-            { align: 'center' }
+            widthPx / 2,
+            heightPx - 0.24 * scale
           );
         }
+        pdf.addImage(
+          canvas.toDataURL('image/jpeg', 0.93),
+          'JPEG',
+          boxX,
+          boxY,
+          boxW,
+          boxH,
+          undefined,
+          'FAST'
+        );
       } else if (page.item.kind === 'artwork' && page.item.imageUrl) {
         try {
           const compositedDataUrl = await renderImageIntoBoxDataUrl(page.item.imageUrl, {
@@ -975,11 +1044,26 @@ export async function exportKdpPdf(
           });
           pdf.addImage(compositedDataUrl, 'JPEG', boxX, boxY, boxW, boxH, undefined, 'FAST');
         } catch {
-          pdf.setTextColor(185, 28, 28);
-          pdf.setFontSize(10);
-          pdf.text(`Image failed: ${page.item.title}`, boxX + boxW / 2, boxY + boxH / 2, {
-            align: 'center',
+          const errPng = renderCoverTextBoxPng({
+            text: `Image failed: ${page.item.title}`,
+            fontCss: cssFont,
+            fontSizePt: 10,
+            color: '#b91c1c',
+            maxWidthIn: Math.max(0.8, boxW - 0.2),
+            withPill: true,
           });
+          if (errPng) {
+            pdf.addImage(
+              errPng.dataUrl,
+              'PNG',
+              boxX + (boxW - errPng.wIn) / 2,
+              boxY + (boxH - errPng.hIn) / 2,
+              errPng.wIn,
+              errPng.hIn,
+              undefined,
+              'FAST'
+            );
+          }
         }
       } else if (page.item.kind === 'svg_activity' && page.item.svgTemplateId) {
         const svgMarkup = buildActivitySvgMarkup(page.item.svgTemplateId);
@@ -995,9 +1079,7 @@ export async function exportKdpPdf(
           drawH = boxH;
           drawW = boxH * imgRatio;
         }
-        const drawX = boxX + (boxW - drawW) / 2;
-        const drawY = boxY + (boxH - drawH) / 2;
-        pdf.addImage(pngData, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
+        pdf.addImage(pngData, 'PNG', boxX + (boxW - drawW) / 2, boxY + (boxH - drawH) / 2, drawW, drawH, undefined, 'FAST');
       }
 
       // 2. Corner registration ticks ONLY in Proof PDF (Amazon KDP rejects crop/registration marks in final uploads)
@@ -1005,7 +1087,7 @@ export async function exportKdpPdf(
         drawCornerTicks(pdf, boxX, boxY, boxW, boxH, 0.14);
       }
 
-      // 3. Advanced vector cut-line system (never print orphan cut lines on completely empty artwork slots)
+      // 3. Advanced dual-layer vector cut-line system (continuous book-cut line + inner picture hang-frame)
       const hasPrintableContent =
         page.item.kind !== 'artwork' || Boolean(page.item.imageUrl);
       if (showCutoutFrame && hasPrintableContent && config.showCutLine && cutLineMode !== 'none') {
@@ -1017,51 +1099,39 @@ export async function exportKdpPdf(
           const lineTop = cutLineTop;
           const lineBottom = cutLineBottom;
 
-          // Main vertical precision perforation path (shared 1:1 with PageSheet preview, strictly inside safe zone)
+          // Continuous edge-to-edge vertical perforation line so scissors NEVER leave an uncut piece
           pdf.setDrawColor(30, 41, 59);
           pdf.setLineWidth(strokeW);
           pdf.setLineDashPattern(dash, 0);
-          pdf.line(lineX, perfStartY, lineX, lineBottom);
+          pdf.line(lineX, lineTop, lineX, lineBottom);
           pdf.setLineDashPattern([], 0);
 
-          // Clamped horizontal stop-bar at bottom safe margin
-          const barLeft = Math.max(kdpMinLeft + 0.03, lineX - 0.05);
-          const barRight = Math.min(metrics.pdfWidth - kdpMinRight - 0.03, lineX + 0.05);
-          pdf.setDrawColor(148, 163, 184);
+          // Crisp termination ticks at exact start and end of the continuous line
+          const barLeft = Math.max(kdpMinLeft + 0.02, lineX - 0.045);
+          const barRight = Math.min(metrics.pdfWidth - kdpMinRight - 0.02, lineX + 0.045);
+          pdf.setDrawColor(100, 116, 139);
           pdf.setLineWidth(0.008);
+          pdf.line(barLeft, lineTop, barRight, lineTop);
           pdf.line(barLeft, lineBottom, barRight, lineBottom);
 
-          // Scissor icon at the very BEGINNING (top start) of the cut line, strictly inside KDP safe margins
           if (showScissorIcon) {
             drawVectorScissors(pdf, lineX, scissorY, scissorSize, true);
-            drawCutChevron(pdf, lineX, Math.min(lineBottom - 0.09, lineBottom - 0.12), 0.036, 0.052, true);
-          } else {
-            pdf.line(barLeft, lineTop, barRight, lineTop);
           }
 
-          // Crisp 300 DPI PNG vertical CUT HERE micro-label (zero unembedded PDF fonts, strictly clamped!)
-          const labelPng = renderVerticalLabelPng('CUT HERE', layout.cutOnRightEdge, 300);
+          // Crisp 300 DPI PNG vertical CUT OUT BOOK micro-label (zero unembedded PDF fonts, strictly clamped!)
+          const labelPng = renderVerticalLabelPng('CUT OUT BOOK', layout.cutOnRightEdge, 300);
           if (labelPng) {
             const rawLabelX = lineX - labelPng.wIn / 2;
             const labelX = Math.max(
               kdpMinLeft + 0.02,
               Math.min(metrics.pdfWidth - kdpMinRight - labelPng.wIn - 0.02, rawLabelX)
             );
-            const rawLabelY = perfStartY + (lineBottom - perfStartY) / 2 - labelPng.hIn / 2;
+            const rawLabelY = lineTop + (lineBottom - lineTop) / 2 - labelPng.hIn / 2;
             const labelY = Math.max(
               kdpMinTop + 0.02,
               Math.min(metrics.pdfHeight - kdpMinBottom - labelPng.hIn - 0.02, rawLabelY)
             );
-            pdf.addImage(
-              labelPng.dataUrl,
-              'PNG',
-              labelX,
-              labelY,
-              labelPng.wIn,
-              labelPng.hIn,
-              undefined,
-              'FAST'
-            );
+            pdf.addImage(labelPng.dataUrl, 'PNG', labelX, labelY, labelPng.wIn, labelPng.hIn, undefined, 'FAST');
           }
         } else if (cutLineMode === 'frame') {
           const safeFrameX = Math.max(kdpMinLeft + 0.02, frameX);
@@ -1078,23 +1148,69 @@ export async function exportKdpPdf(
             drawVectorScissors(pdf, cutLineX, scissorY, scissorSize, true);
           }
         }
+
+        // Dual-layer INNER PICTURE HANG-FRAME cutout with measured inch readout (strictly inside KDP safe margins!)
+        if (hasHangFrame) {
+          const safeHangX = Math.max(kdpMinLeft + 0.04, hangFrameX);
+          const safeHangY = Math.max(kdpMinTop + 0.04, hangFrameY);
+          const safeHangW = Math.min(metrics.pdfWidth - kdpMinRight - 0.04 - safeHangX, hangFrameW);
+          const safeHangH = Math.min(metrics.pdfHeight - kdpMinBottom - 0.04 - safeHangY, hangFrameH);
+
+          pdf.setDrawColor(29, 78, 216);
+          pdf.setLineWidth(Math.max(0.008, strokeW * 0.85));
+          pdf.setLineDashPattern([0.08, 0.05], 0);
+          pdf.roundedRect(safeHangX, safeHangY, safeHangW, safeHangH, 0.04, 0.04, 'S');
+          pdf.setLineDashPattern([], 0);
+
+          // Tiny hang-pin center guide circle at top border
+          pdf.setFillColor(255, 255, 255);
+          pdf.setDrawColor(29, 78, 216);
+          pdf.setLineWidth(0.008);
+          pdf.circle(safeHangX + safeHangW / 2, safeHangY, 0.032, 'FD');
+
+          // Crisp baked 300 DPI measured dimension micro-label along bottom frame edge
+          const hangPng = renderCoverTextBoxPng({
+            text: hangLabelText,
+            fontCss: getCssFontFamily('mono'),
+            fontSizePt: 6.2,
+            fontWeight: '700',
+            letterSpacingEm: 0.08,
+            color: '#1e40af',
+            maxWidthIn: Math.max(0.8, safeHangW - 0.2),
+            withPill: true,
+          });
+          if (hangPng) {
+            const labelX = safeHangX + (safeHangW - hangPng.wIn) / 2;
+            const labelY = Math.min(
+              metrics.pdfHeight - kdpMinBottom - hangPng.hIn - 0.01,
+              safeHangY + safeHangH - hangPng.hIn / 2
+            );
+            pdf.addImage(hangPng.dataUrl, 'PNG', labelX, labelY, hangPng.wIn, hangPng.hIn, undefined, 'FAST');
+          }
+        }
       }
 
-      // 4. Optional clean editorial header & caption (respects per-page font editor & safe bounds!)
+      // 4. Optional clean editorial header & caption (100% baked 300 DPI PNG — zero unembedded PDF fonts!)
       if (renderHeader) {
-        pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-        pdf.setFont(pdfFont, typo.isItalic ? 'bolditalic' : 'bold');
-        pdf.setFontSize(Math.min(14, Math.max(8, typo.titleSizePt)));
-        const hAlignX =
-          typo.textAlign === 'center'
-            ? boxX + boxW / 2
-            : typo.textAlign === 'right'
-            ? boxX + boxW - 0.04
-            : boxX + 0.04;
-        pdf.text(page.item.title.trim(), hAlignX, frameY + 0.22, {
-          align: typo.textAlign,
-          maxWidth: Math.max(0.5, boxW - 0.08),
+        const hdrPng = renderCoverTextBoxPng({
+          text: page.item.title.trim(),
+          fontCss: cssFont,
+          fontSizePt: Math.min(13.5, Math.max(8, typo.titleSizePt)),
+          fontWeight: '700',
+          fontStyle: typo.isItalic ? 'italic' : 'normal',
+          color: typo.textColor,
+          maxWidthIn: Math.max(0.6, boxW - 0.1),
+          withPill: false,
         });
+        if (hdrPng) {
+          const hx =
+            typo.textAlign === 'left'
+              ? boxX + 0.04
+              : typo.textAlign === 'right'
+              ? boxX + boxW - hdrPng.wIn - 0.04
+              : boxX + (boxW - hdrPng.wIn) / 2;
+          pdf.addImage(hdrPng.dataUrl, 'PNG', hx, frameY + 0.05, Math.min(boxW - 0.08, hdrPng.wIn), hdrPng.hIn, undefined, 'FAST');
+        }
         pdf.setDrawColor(226, 232, 240);
         pdf.setLineWidth(0.008);
         pdf.setLineDashPattern([], 0);
@@ -1106,46 +1222,68 @@ export async function exportKdpPdf(
         pdf.setLineWidth(0.008);
         pdf.setLineDashPattern([], 0);
         pdf.line(boxX + 0.04, frameY + frameH - 0.3, boxX + boxW - 0.04, frameY + frameH - 0.3);
-        pdf.setFont(pdfFont, typo.isItalic ? 'italic' : 'normal');
-        pdf.setFontSize(Math.min(13, Math.max(7.5, typo.bodySizePt)));
-        pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-        pdf.text(page.item.caption.trim(), boxX + boxW / 2, frameY + frameH - 0.12, {
-          align: 'center',
-          maxWidth: Math.max(0.5, boxW - 0.2),
+        const capPng = renderCoverTextBoxPng({
+          text: page.item.caption.trim(),
+          fontCss: cssFont,
+          fontSizePt: Math.min(12.5, Math.max(7.5, typo.bodySizePt)),
+          fontWeight: typo.isBold ? '700' : '500',
+          fontStyle: typo.isItalic ? 'italic' : 'normal',
+          color: typo.textColor,
+          maxWidthIn: Math.max(0.6, boxW - 0.2),
+          withPill: false,
         });
+        if (capPng) {
+          const cw = Math.min(boxW - 0.16, capPng.wIn);
+          pdf.addImage(
+            capPng.dataUrl,
+            'PNG',
+            boxX + (boxW - cw) / 2,
+            frameY + frameH - Math.max(0.24, capPng.hIn + 0.02),
+            cw,
+            capPng.hIn,
+            undefined,
+            'FAST'
+          );
+        }
       } else if (hasStoryCaption) {
-        pdf.setFont(pdfFont, bodyFontStyle);
-        pdf.setFontSize(Math.min(15, Math.max(8.5, typo.bodySizePt)));
-        const captionMaxW = Math.max(1.2, frameW - 0.5);
-        const lines = pdf.splitTextToSize(page.item.caption, captionMaxW) as string[];
-        const lineHeightIn = Math.max(0.18, (Math.min(15, Math.max(8.5, typo.bodySizePt)) / 72) * 1.25);
-        const padX = 0.18;
-        const padY = 0.09;
-        const maxLineW = Math.min(captionMaxW, Math.max(...lines.map((l: string) => pdf.getTextWidth(l))));
-        const pillW = maxLineW + padX * 2;
-        const pillH = Math.min(frameH - 0.12, lines.length * lineHeightIn + padY * 2);
-        const pillX = Math.max(frameX + 0.04, frameX + (frameW - pillW) / 2);
-        const pillY = Math.max(frameY + 0.04, frameY + frameH - pageNumberReserve - pillH - 0.12);
-        // Solid flattened white pill (no PDF GState transparency!)
-        pdf.setFillColor(255, 255, 255);
-        pdf.roundedRect(pillX, pillY, pillW, pillH, 0.06, 0.06, 'F');
-        pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-        pdf.text(lines, frameX + frameW / 2, pillY + padY + lineHeightIn * 0.72, {
-          align: 'center',
+        const scPng = renderCoverTextBoxPng({
+          text: page.item.caption.trim(),
+          fontCss: cssFont,
+          fontSizePt: Math.min(14.5, Math.max(8.5, typo.bodySizePt)),
+          fontWeight: typo.isBold ? '700' : '500',
+          fontStyle: typo.isItalic ? 'italic' : 'normal',
+          color: typo.textColor,
+          maxWidthIn: Math.max(1.2, frameW - 0.5),
+          withPill: true,
         });
+        if (scPng) {
+          const sw = Math.min(frameW - 0.16, scPng.wIn);
+          const sh = Math.min(frameH - 0.16, scPng.hIn);
+          const sx = Math.max(frameX + 0.04, frameX + (frameW - sw) / 2);
+          const sy = Math.max(frameY + 0.04, frameY + frameH - pageNumberReserve - sh - 0.08);
+          pdf.addImage(scPng.dataUrl, 'PNG', sx, sy, sw, sh, undefined, 'FAST');
+        }
       }
     }
 
+    // Running page number baked cleanly at 300 DPI inside safe margins (zero live PDF fonts!)
     if (config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'backing') {
-      pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(9);
-      pdf.setTextColor(100, 116, 139);
-      pdf.text(
-        String(page.pageNumber),
-        leftMargin + (metrics.pdfWidth - leftMargin - rightMargin) / 2,
-        pageNumberY,
-        { align: 'center' }
-      );
+      const pnPng = renderCoverTextBoxPng({
+        text: String(page.pageNumber),
+        fontCss: getCssFontFamily('sans'),
+        fontSizePt: 9,
+        fontWeight: '500',
+        color: '#64748b',
+        maxWidthIn: 0.9,
+        withPill: false,
+      });
+      if (pnPng) {
+        const pnw = pnPng.wIn;
+        const pnh = pnPng.hIn;
+        const pnx = leftMargin + (metrics.pdfWidth - leftMargin - rightMargin - pnw) / 2;
+        const pny = Math.min(metrics.pdfHeight - kdpMinBottom - pnh - 0.01, pageNumberY - pnh * 0.72);
+        pdf.addImage(pnPng.dataUrl, 'PNG', pnx, pny, pnw, pnh, undefined, 'FAST');
+      }
     }
 
     if (includeGuides) {
@@ -1176,15 +1314,28 @@ export async function exportKdpPdf(
       );
       pdf.setLineDashPattern([], 0);
 
-      pdf.setFont('courier', 'normal');
-      pdf.setFontSize(6.5);
-      pdf.setTextColor(2, 132, 199);
-      pdf.text(
-        `PROOF p.${page.pageNumber} (${page.side.toUpperCase()}) | ${config.binding.toUpperCase()} | ${showCutoutFrame ? `CUT:${cutLineMode.toUpperCase()}/${cutLineSide.toUpperCase()}` : 'SAFE'} ${frameW.toFixed(3)}x${frameH.toFixed(3)}in | GUTTER ${metrics.effectiveInsideMargin.toFixed(3)}in`,
-        metrics.pdfWidth / 2,
-        metrics.pdfHeight - 0.09,
-        { align: 'center' }
-      );
+      const proofLabel = `PROOF p.${page.pageNumber} (${page.side.toUpperCase()}) | ${config.binding.toUpperCase()} | ${showCutoutFrame ? `CUT:${cutLineMode.toUpperCase()}${hasHangFrame ? '+HANG' : ''}` : 'SAFE'} ${frameW.toFixed(3)}x${frameH.toFixed(3)}in | GUTTER ${metrics.effectiveInsideMargin.toFixed(3)}in`;
+      const proofPng = renderCoverTextBoxPng({
+        text: proofLabel,
+        fontCss: getCssFontFamily('mono'),
+        fontSizePt: 6.2,
+        fontWeight: '600',
+        color: '#0284c7',
+        maxWidthIn: Math.max(1.5, metrics.pdfWidth - 0.5),
+        withPill: true,
+      });
+      if (proofPng) {
+        pdf.addImage(
+          proofPng.dataUrl,
+          'PNG',
+          (metrics.pdfWidth - proofPng.wIn) / 2,
+          metrics.pdfHeight - proofPng.hIn - 0.04,
+          proofPng.wIn,
+          proofPng.hIn,
+          undefined,
+          'FAST'
+        );
+      }
     }
 
     onProgress?.(i + 1, total);
@@ -1214,6 +1365,7 @@ export async function exportKdpCoverWrapPdf(
     pageCountOverride?: number;
   } = {}
 ): Promise<void> {
+  await waitForFonts();
   const geom = computeCoverGeometry(config, metrics);
   const {
     wrapW,
@@ -1490,8 +1642,9 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // Front Author
-  if (config.author?.trim()) {
+  // Front Author (auto-prefixed "By <Author>", baked 300 DPI PNG)
+  const coverAuthorByline = formatAuthorByline(config.author);
+  if (coverAuthorByline) {
     const pos = design.frontAuthor ?? { x: 50, y: 90, scale: 1 };
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
@@ -1499,10 +1652,10 @@ export async function exportKdpCoverWrapPdf(
     const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
     placeCoverTextPng(
       renderCoverTextBoxPng({
-        text: config.author.trim(),
+        text: coverAuthorByline,
         fontCss: coverCssFont,
         fontSizePt: fontSize,
-        fontWeight: '400',
+        fontWeight: '500',
         lineHeightMult: 1.32,
         color: '#0f172a',
         maxWidthIn: maxW,
