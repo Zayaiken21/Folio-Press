@@ -9,6 +9,7 @@ interface TopBarProps {
   isExporting: boolean;
   exportProgress: string | null;
   draftCount: number;
+  canExport?: boolean;
 }
 
 export function TopBar({
@@ -18,6 +19,7 @@ export function TopBar({
   isExporting,
   exportProgress,
   draftCount,
+  canExport = true,
 }: TopBarProps) {
   const navItems: Array<{ id: StudioView; label: string }> = [
     { id: 'studio', label: 'Proof Studio' },
@@ -64,7 +66,7 @@ export function TopBar({
       <button
         type="button"
         onClick={onExportPdf}
-        disabled={isExporting}
+        disabled={isExporting || !canExport}
         className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700"
       >
         <Download className="w-3.5 h-3.5" aria-hidden="true" />

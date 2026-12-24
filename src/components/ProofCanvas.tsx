@@ -49,6 +49,7 @@ export function ProofCanvas({
     dimensions: true,
   });
 
+  const isCutoutMode = config.formatType === 'kids_cutout';
   const safeIndex = Math.min(Math.max(selectedPageIndex, 0), Math.max(sequence.length - 1, 0));
   const currentPage = sequence[safeIndex];
 
@@ -77,12 +78,12 @@ export function ProofCanvas({
     onSelectPageIndex(Math.min(Math.max(next, 0), sequence.length - 1));
   };
 
-  const baseSingleWidth = 460;
-  const baseSpreadSheetWidth = 350;
-  const aspectFactor = Math.min(1.12, Math.max(0.76, (8.5 / 11) / (metrics.pdfWidth / metrics.pdfHeight)));
-  const sheetWidthPx = Math.round(
-    (viewMode === 'spread' ? baseSpreadSheetWidth : baseSingleWidth) * zoom * aspectFactor
-  );
+  // Scale canvas proportionally to the REAL aspect ratio of the current trim size
+  const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
+  const maxBoxW = viewMode === 'spread' ? 370 : 480;
+  const maxBoxH = 560;
+  const naturalW = Math.min(maxBoxW, maxBoxH * sheetAspect);
+  const sheetWidthPx = Math.round(naturalW * zoom);
 
   const toggleGuide = (key: keyof GuideVisibility) => {
     setGuides((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -107,7 +108,7 @@ export function ProofCanvas({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Studio Toolbar */}
+      {/* Toolbar */}
       <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
@@ -168,7 +169,6 @@ export function ProofCanvas({
           </div>
         </div>
 
-        {/* Layer Toggles & Zoom */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-1.5 text-[11px] font-medium">
             <button
@@ -234,7 +234,7 @@ export function ProofCanvas({
             <button
               type="button"
               aria-label="Zoom in"
-              onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.min(1.3, Number((z + 0.1).toFixed(2))))}
               className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
             >
               <ZoomIn className="w-3.5 h-3.5" />
@@ -249,16 +249,23 @@ export function ProofCanvas({
           isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''
         }`}
       >
-        {/* Top Cutout Dimension Banner */}
+        {/* Dynamic Banner Adapts Properly to Format */}
         <div className="mb-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 bg-white/95 border border-slate-200 rounded-md px-4 py-2 text-xs shadow-xs">
           <span className="inline-flex items-center text-slate-700">
-            <span className="font-medium mr-1.5">Cutout Area:</span>
+            <span className="font-medium mr-1.5">
+              {isCutoutMode ? 'Cutout Area:' : 'Live Safe Area:'}
+            </span>
             <span className="font-mono font-semibold text-blue-700 tabular-nums">
-              {metrics.tearOutFrameWidth.toFixed(3)}&quot; × {metrics.tearOutFrameHeight.toFixed(3)}&quot;
+              {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
+              {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
             </span>
             <InfoTip
-              title="Cutout / Printable Area"
-              description="The exact physical size of the dashed rectangle where your image or story sits so it stays safely clear of the binding spine and the printer's cutting blades."
+              title={isCutoutMode ? 'Cutout Area' : 'Live Safe Area'}
+              description={
+                isCutoutMode
+                  ? 'Exact size of the dashed cutout frame after subtracting KDP’s gutter, extra cutout clearance, and outer margins.'
+                  : 'Exact printable zone inside Amazon KDP’s required inside gutter and outer/top/bottom margins.'
+              }
             />
           </span>
           <span className="text-slate-300" aria-hidden="true">|</span>
@@ -267,7 +274,9 @@ export function ProofCanvas({
           </span>
           <span className="text-slate-300" aria-hidden="true">|</span>
           <span className="font-mono text-slate-600 tabular-nums">
-            From Spine: {metrics.tearOutGutterEdge.toFixed(3)}&quot;
+            {isCutoutMode
+              ? `From Spine: ${metrics.tearOutGutterEdge.toFixed(3)}"`
+              : `Gutter: ${metrics.effectiveInsideMargin.toFixed(3)}"`}
           </span>
           <span className="text-slate-300" aria-hidden="true">|</span>
           <span className="font-mono text-slate-600 tabular-nums">
@@ -275,7 +284,6 @@ export function ProofCanvas({
           </span>
         </div>
 
-        {/* Empty Canvas State (Zero Pages) */}
         {sequence.length === 0 ? (
           <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center shadow-xs">
             <Upload className="w-8 h-8 text-blue-700 mx-auto mb-3" aria-hidden="true" />
@@ -283,11 +291,11 @@ export function ProofCanvas({
               Fresh {config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'} Canvas Ready
             </h2>
             <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-              Drop images anywhere here or click below to import your artwork. Every page automatically formats to{' '}
+              Drop images here or click below to import. Every page auto-formats to{' '}
               <span className="font-mono font-semibold text-slate-900">
-                {metrics.tearOutFrameWidth.toFixed(2)}&quot; × {metrics.tearOutFrameHeight.toFixed(2)}&quot;
+                {metrics.trimWidth}×{metrics.trimHeight}&quot;
               </span>
-              .
+              {config.hasBleed ? ' with +0.125" bleed.' : ' (no bleed).'}
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -396,7 +404,7 @@ export function ProofCanvas({
         )}
       </div>
 
-      {/* Bottom Thumbnail Filmstrip + Quick Import */}
+      {/* Bottom Thumbnail Strip */}
       <div className="bg-white border-t border-slate-200 px-5 py-3 flex items-center gap-3 overflow-x-auto">
         {sequence.map((page, idx) => {
           const isSelected = idx === safeIndex;

@@ -1,7 +1,11 @@
 import {
   GUTTER_TABLE,
-  PAPER_SPECS,
   computeKdpMetrics,
+  getAvailablePapers,
+  getAvailableTrims,
+  getMaxPages,
+  getMinPages,
+  getTrimPreset,
   type BookConfig,
   type KdpMetrics,
 } from '../lib/kdpSpecs';
@@ -20,20 +24,72 @@ export function CoverAndSpecsView({
   renderedPageCount,
   onUpdateConfig,
 }: CoverAndSpecsViewProps) {
+  const isCutoutMode = config.formatType === 'kids_cutout';
+
+  const pbTrims = getAvailableTrims('paperback');
+  const pbTrimId = pbTrims.some((t) => t.id === config.trimId) ? config.trimId : '8.5x11';
+  const pbPapers = getAvailablePapers('paperback', pbTrimId);
+  const pbPaper = pbPapers.includes(config.paperType) ? config.paperType : pbPapers[0];
+  const pbMin = getMinPages('paperback', pbPaper);
+  const pbMax = getMaxPages('paperback', pbPaper, pbTrimId, config.customTrimWidth, config.customTrimHeight);
   const pbMetrics = computeKdpMetrics(
-    { ...config, binding: 'paperback' },
+    {
+      ...config,
+      binding: 'paperback',
+      trimId: pbTrimId,
+      paperType: pbPaper,
+      targetPageCount: Math.min(pbMax, Math.max(pbMin, config.targetPageCount)),
+    },
     renderedPageCount
   );
+
+  const hcTrims = getAvailableTrims('hardcover');
+  const hcTrimId = hcTrims.some((t) => t.id === config.trimId)
+    ? config.trimId
+    : config.trimId === '8.5x11' || config.trimId === '8x10' || config.trimId === '8.27x11.69' || config.trimId === 'custom'
+    ? '8.25x11'
+    : config.trimId === '8.5x8.5' || config.trimId === '8.25x8.25' || config.trimId === '7.5x9.25' || config.trimId === '7.44x9.69'
+    ? '7x10'
+    : config.trimId === '5x8' || config.trimId === '5.06x7.81' || config.trimId === '5.25x8'
+    ? '5.5x8.5'
+    : '6x9';
+  const hcPapers = getAvailablePapers('hardcover', hcTrimId);
+  const hcPaper = hcPapers.includes(config.paperType)
+    ? config.paperType
+    : config.paperType === 'standard_color'
+    ? 'premium_color'
+    : 'white_bw';
+  const hcMin = getMinPages('hardcover', hcPaper);
+  const hcMax = getMaxPages('hardcover', hcPaper, hcTrimId);
   const hcMetrics = computeKdpMetrics(
     {
       ...config,
       binding: 'hardcover',
-      targetPageCount: Math.max(config.targetPageCount, 75),
-      paperType:
-        config.paperType === 'standard_color' ? 'premium_color' : config.paperType,
+      trimId: hcTrimId,
+      paperType: hcPaper,
+      targetPageCount: Math.min(hcMax, Math.max(hcMin, config.targetPageCount)),
     },
     renderedPageCount
   );
+
+  const handleSwitchBinding = (mode: 'paperback' | 'hardcover') => {
+    if (mode === config.binding) return;
+    if (mode === 'hardcover') {
+      onUpdateConfig({
+        binding: 'hardcover',
+        trimId: hcTrimId,
+        paperType: hcPaper,
+        targetPageCount: Math.min(hcMax, Math.max(hcMin, config.targetPageCount)),
+      });
+    } else {
+      onUpdateConfig({
+        binding: 'paperback',
+        trimId: pbTrimId,
+        paperType: pbPaper,
+        targetPageCount: Math.min(pbMax, Math.max(pbMin, config.targetPageCount)),
+      });
+    }
+  };
 
   const totalW = metrics.coverWrapWidth;
   const wrapPct = (metrics.coverBleedOrWrap / totalW) * 100;
@@ -68,19 +124,7 @@ export function CoverAndSpecsView({
             <button
               key={mode}
               type="button"
-              onClick={() =>
-                onUpdateConfig({
-                  binding: mode,
-                  targetPageCount:
-                    mode === 'hardcover'
-                      ? Math.max(config.targetPageCount, 75)
-                      : config.targetPageCount,
-                  paperType:
-                    mode === 'hardcover' && config.paperType === 'standard_color'
-                      ? 'premium_color'
-                      : config.paperType,
-                })
-              }
+              onClick={() => handleSwitchBinding(mode)}
               className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
                 config.binding === mode
                   ? 'bg-white text-slate-900 shadow-xs'
@@ -245,14 +289,28 @@ export function CoverAndSpecsView({
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums font-mono">
                 <tr>
-                  <td className="py-2.5 px-4 font-sans text-slate-700">Min / Max Pages</td>
-                  <td className="py-2.5 px-4 text-right text-slate-900">24 – {PAPER_SPECS[config.paperType].maxPaperbackPages}</td>
-                  <td className="py-2.5 px-4 text-right text-slate-900">75 – 550</td>
+                  <td className="py-2.5 px-4 font-sans text-slate-700">Trim Compared</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">{getTrimPreset(pbTrimId).width} × {getTrimPreset(pbTrimId).height}&quot;</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">{getTrimPreset(hcTrimId).width} × {getTrimPreset(hcTrimId).height}&quot;</td>
                 </tr>
                 <tr>
-                  <td className="py-2.5 px-4 font-sans text-slate-700">Cutout Area</td>
-                  <td className="py-2.5 px-4 text-right text-slate-900">{pbMetrics.tearOutFrameWidth.toFixed(2)} × {pbMetrics.tearOutFrameHeight.toFixed(2)}&quot;</td>
-                  <td className="py-2.5 px-4 text-right text-slate-900">{hcMetrics.tearOutFrameWidth.toFixed(2)} × {hcMetrics.tearOutFrameHeight.toFixed(2)}&quot;</td>
+                  <td className="py-2.5 px-4 font-sans text-slate-700">Min / Max Pages</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">{pbMin} – {pbMax}</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">{hcMin} – {hcMax}</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-sans text-slate-700">Spine Text Rule</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">80+ pp</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">80+ pp</td>
+                </tr>
+                <tr>
+                  <td className="py-2.5 px-4 font-sans text-slate-700">{isCutoutMode ? 'Cutout Area' : 'Live Safe Area'}</td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">
+                    {(isCutoutMode ? pbMetrics.tearOutFrameWidth : pbMetrics.safeWidth).toFixed(2)} × {(isCutoutMode ? pbMetrics.tearOutFrameHeight : pbMetrics.safeHeight).toFixed(2)}&quot;
+                  </td>
+                  <td className="py-2.5 px-4 text-right text-slate-900">
+                    {(isCutoutMode ? hcMetrics.tearOutFrameWidth : hcMetrics.safeWidth).toFixed(2)} × {(isCutoutMode ? hcMetrics.tearOutFrameHeight : hcMetrics.safeHeight).toFixed(2)}&quot;
+                  </td>
                 </tr>
                 <tr>
                   <td className="py-2.5 px-4 font-sans text-slate-700">Interior PDF</td>
@@ -272,6 +330,9 @@ export function CoverAndSpecsView({
               </tbody>
             </table>
           </div>
+          <p className="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
+            Paperback offers 16 standard trims (including A4) plus custom sizes (4–8.5&quot; × 6–11.69&quot;); Standard Color requires 72–600 pages (unavailable on A4). Hardcover Case Laminate is strictly limited to 5 trims (5.5×8.5, 6×9, 6.14×9.21, 7×10, 8.25×11) with White, Cream, or Premium Color paper.
+          </p>
         </div>
 
         <div>
@@ -288,7 +349,9 @@ export function CoverAndSpecsView({
                 <tr>
                   <th className="text-left py-2.5 px-4 font-semibold">Page Count</th>
                   <th className="text-right py-2.5 px-4 font-semibold">Min Gutter</th>
-                  <th className="text-right py-2.5 px-4 font-semibold">With +{config.tearOutClearance.toFixed(2)}&quot; Cut</th>
+                  {isCutoutMode && (
+                    <th className="text-right py-2.5 px-4 font-semibold">With +{config.tearOutClearance.toFixed(2)}&quot; Cut</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 tabular-nums font-mono">
@@ -304,9 +367,11 @@ export function CoverAndSpecsView({
                         {active ? ' (active)' : ''}
                       </td>
                       <td className="py-2.5 px-4 text-right">{row.gutter.toFixed(3)}&quot;</td>
-                      <td className="py-2.5 px-4 text-right">
-                        {(row.gutter + (config.formatType === 'kids_cutout' ? config.tearOutClearance : 0)).toFixed(3)}&quot;
-                      </td>
+                      {isCutoutMode && (
+                        <td className="py-2.5 px-4 text-right">
+                          {(row.gutter + config.tearOutClearance).toFixed(3)}&quot;
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

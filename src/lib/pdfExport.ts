@@ -108,14 +108,17 @@ export async function exportKdpPdf(
     const isRecto = page.side === 'recto'; // spine on left edge
     const bleed = metrics.bleedAmount;
 
+    const isCutoutMode = config.formatType === 'kids_cutout';
+    const showCutoutFrame = isCutoutMode && page.item.isTearOut;
+
     const leftMargin = isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin;
     const rightMargin = isRecto ? metrics.outsideMargin : metrics.effectiveInsideMargin;
     const tearLeft = isRecto ? metrics.tearOutGutterEdge : metrics.outsideMargin;
     const tearRight = isRecto ? metrics.outsideMargin : metrics.tearOutGutterEdge;
 
-    const frameX = page.item.isTearOut ? tearLeft : leftMargin;
+    const frameX = showCutoutFrame ? tearLeft : leftMargin;
     const frameY = metrics.topMargin;
-    const frameW = Math.max(0.5, metrics.pdfWidth - (page.item.isTearOut ? tearLeft + tearRight : leftMargin + rightMargin));
+    const frameW = Math.max(0.5, metrics.pdfWidth - (showCutoutFrame ? tearLeft + tearRight : leftMargin + rightMargin));
     const frameH = Math.max(0.5, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin);
 
     pdf.setFillColor(255, 255, 255);
@@ -178,30 +181,21 @@ export async function exportKdpPdf(
       const bodyLines = pdf.splitTextToSize(page.item.bodyText || '', frameW - 0.2);
       pdf.text(bodyLines, frameX + 0.1, frameY + 0.98);
     } else if (page.item.kind === 'backing') {
-      if (config.backingStyle === 'subtle_note') {
-        const cx = leftMargin + (metrics.pdfWidth - leftMargin - rightMargin) / 2;
-        pdf.setTextColor(148, 163, 184);
-        pdf.setFont('helvetica', 'normal');
-        pdf.setFontSize(9.5);
-        pdf.text('Blank Reverse Page', cx, metrics.pdfHeight * 0.48, { align: 'center' });
-        pdf.setFontSize(8);
-        pdf.text(
-          'Left blank on purpose so markers do not bleed through.',
-          cx,
-          metrics.pdfHeight * 0.51,
-          { align: 'center', maxWidth: frameW - 0.5 }
-        );
-      }
+      // Intentionally clean blank reverse sheet
     } else {
-      const showHeader = config.showTearOutCaption && page.item.showHeaderText && page.item.isTearOut;
+      const showHeader = config.showTearOutCaption && page.item.showHeaderText && showCutoutFrame;
+      const hasCutoutCaption = showCutoutFrame && config.showTearOutCaption && Boolean(page.item.caption);
+      const hasStoryCaption = config.formatType === 'kids_story' && Boolean(page.item.caption);
       const headerReserve = showHeader ? 0.4 : 0.08;
-      const footerReserve = config.showTearOutCaption && page.item.caption ? 0.34 : 0.08;
+      const footerReserve = hasCutoutCaption ? 0.34 : 0.08;
 
       const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
-      const boxX = isFullBleed ? 0 : frameX + 0.1;
-      const boxY = isFullBleed ? 0 : frameY + headerReserve;
-      const boxW = isFullBleed ? metrics.pdfWidth : frameW - 0.2;
-      const boxH = isFullBleed ? metrics.pdfHeight : frameH - headerReserve - footerReserve;
+      const boxX = isFullBleed ? 0 : frameX + (showCutoutFrame ? 0.1 : 0);
+      const boxY = isFullBleed ? 0 : frameY + (showCutoutFrame ? headerReserve : 0);
+      const boxW = isFullBleed ? metrics.pdfWidth : frameW - (showCutoutFrame ? 0.2 : 0);
+      const boxH = isFullBleed
+        ? metrics.pdfHeight
+        : frameH - (showCutoutFrame ? headerReserve + footerReserve : 0);
 
       if (page.item.kind === 'artwork' && page.item.imageUrl) {
         try {
@@ -270,7 +264,7 @@ export async function exportKdpPdf(
         pdf.addImage(pngData, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
       }
 
-      if (page.item.isTearOut && config.showCutLine) {
+      if (showCutoutFrame && config.showCutLine) {
         pdf.setDrawColor(71, 85, 105);
         pdf.setLineWidth(0.014);
         const dash = config.cutLineStyle === 'dotted' ? [0.03, 0.05] : [0.1, 0.07];
@@ -290,13 +284,34 @@ export async function exportKdpPdf(
         pdf.text('Cut on dashed line', frameX + frameW - 0.14, frameY + 0.24, { align: 'right' });
       }
 
-      if (config.showTearOutCaption && page.item.caption && page.item.isTearOut) {
+      if (hasCutoutCaption) {
         pdf.setFont('helvetica', 'normal');
         pdf.setFontSize(8);
         pdf.setTextColor(100, 116, 139);
         pdf.text(page.item.caption, frameX + frameW / 2, frameY + frameH - 0.12, {
           align: 'center',
           maxWidth: frameW - 0.3,
+        });
+      } else if (hasStoryCaption) {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(10.5);
+        const captionMaxW = Math.max(1.5, frameW - 0.5);
+        const lines = pdf.splitTextToSize(page.item.caption, captionMaxW);
+        const lineHeightIn = 0.18;
+        const padX = 0.18;
+        const padY = 0.09;
+        const maxLineW = Math.min(captionMaxW, Math.max(...lines.map((l: string) => pdf.getTextWidth(l))));
+        const pillW = maxLineW + padX * 2;
+        const pillH = lines.length * lineHeightIn + padY * 2;
+        const pillX = frameX + (frameW - pillW) / 2;
+        const pillY = frameY + frameH - pillH - 0.12;
+        pdf.setFillColor(255, 255, 255);
+        pdf.setGState(new GState({ opacity: 0.88 }));
+        pdf.roundedRect(pillX, pillY, pillW, pillH, 0.06, 0.06, 'F');
+        pdf.setGState(new GState({ opacity: 1 }));
+        pdf.setTextColor(15, 23, 42);
+        pdf.text(lines, frameX + frameW / 2, pillY + padY + 0.12, {
+          align: 'center',
         });
       }
     }
@@ -343,7 +358,7 @@ export async function exportKdpPdf(
       pdf.setFontSize(6.5);
       pdf.setTextColor(2, 132, 199);
       pdf.text(
-        `PROOF p.${page.pageNumber} (${page.side.toUpperCase()}) | ${config.binding.toUpperCase()} | CUTOUT ${frameW.toFixed(3)}x${frameH.toFixed(3)}in | GUTTER ${metrics.effectiveInsideMargin.toFixed(3)}in`,
+        `PROOF p.${page.pageNumber} (${page.side.toUpperCase()}) | ${config.binding.toUpperCase()} | ${showCutoutFrame ? 'CUTOUT' : 'SAFE'} ${frameW.toFixed(3)}x${frameH.toFixed(3)}in | GUTTER ${metrics.effectiveInsideMargin.toFixed(3)}in`,
         metrics.pdfWidth / 2,
         metrics.pdfHeight - 0.09,
         { align: 'center' }

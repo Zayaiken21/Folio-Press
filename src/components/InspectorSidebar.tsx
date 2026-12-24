@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
+  Pencil,
   Plus,
   RotateCw,
   Scissors,
@@ -10,7 +10,8 @@ import {
 import {
   BOOK_FORMAT_PRESETS,
   PAPER_SPECS,
-  TRIM_PRESETS,
+  getAvailablePapers,
+  getAvailableTrims,
   type BindingType,
   type BookConfig,
   type BookFormatType,
@@ -30,6 +31,7 @@ interface InspectorSidebarProps {
   config: BookConfig;
   metrics: KdpMetrics;
   activePage: BookPageItem | null;
+  onSwitchFormat: (formatType: BookFormatType) => void;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
   onUploadForPage: (pageId: string) => void;
@@ -44,6 +46,7 @@ export function InspectorSidebar({
   config,
   metrics,
   activePage,
+  onSwitchFormat,
   onUpdateConfig,
   onUpdatePage,
   onUploadForPage,
@@ -54,38 +57,60 @@ export function InspectorSidebar({
   totalMasterPages,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'book' | 'page'>('book');
+  const [editingBookTitle, setEditingBookTitle] = useState(false);
+  const isCutoutFormat = config.formatType === 'kids_cutout';
 
-  const handleFormatSwitch = (formatType: BookFormatType) => {
-    const preset = BOOK_FORMAT_PRESETS[formatType].defaults;
-    const nextPatch: Partial<BookConfig> = { ...preset, formatType };
-    if (config.binding === 'hardcover') {
-      if (nextPatch.trimId === '8.5x11' || nextPatch.trimId === '8.5x8.5') {
-        nextPatch.trimId = '8.25x11';
-      }
-      if (nextPatch.paperType === 'standard_color') {
-        nextPatch.paperType = 'premium_color';
-      }
-    }
-    onUpdateConfig(nextPatch);
-  };
+  // Strictly show ONLY real Amazon KDP options valid for the current binding/trim
+  const availableTrims = getAvailableTrims(config.binding);
+  const availablePapers = getAvailablePapers(config.binding, config.trimId);
 
   const handleBindingSwitch = (binding: BindingType) => {
     const patch: Partial<BookConfig> = { binding };
-    if (binding === 'hardcover' && config.targetPageCount < 75) {
-      patch.targetPageCount = 75;
-    }
-    const currentTrim = TRIM_PRESETS.find((t) => t.id === config.trimId);
-    if (binding === 'hardcover' && (!currentTrim || !currentTrim.hardcoverSupported || config.trimId === 'custom')) {
-      if (config.trimId === '8.5x11' || config.trimId === '8x10' || config.trimId === 'custom') {
+    const nextTrims = getAvailableTrims(binding);
+    const stillValidTrim = nextTrims.some((t) => t.id === config.trimId);
+    if (!stillValidTrim) {
+      if (config.trimId === '8.5x11' || config.trimId === '8x10' || config.trimId === '8.27x11.69' || config.trimId === 'custom') {
         patch.trimId = '8.25x11';
-      } else if (config.trimId === '8.5x8.5' || config.trimId === '8.25x8.25') {
+      } else if (config.trimId === '8.5x8.5' || config.trimId === '8.25x8.25' || config.trimId === '7.5x9.25') {
         patch.trimId = '7x10';
+      } else if (config.trimId === '5x8' || config.trimId === '5.06x7.81' || config.trimId === '5.25x8') {
+        patch.trimId = '5.5x8.5';
       } else {
         patch.trimId = '6x9';
       }
     }
-    if (binding === 'hardcover' && config.paperType === 'standard_color') {
+
+    const nextTrimId = patch.trimId ?? config.trimId;
+    const nextPapers = getAvailablePapers(binding, nextTrimId);
+    if (!nextPapers.includes(config.paperType)) {
+      patch.paperType = nextPapers.includes('premium_color')
+        ? 'premium_color'
+        : 'white_bw';
+    }
+
+    if (binding === 'hardcover' && config.targetPageCount < 75) {
+      patch.targetPageCount = 75;
+    }
+    if (binding === 'hardcover' && config.targetPageCount > 550) {
+      patch.targetPageCount = 550;
+    }
+    onUpdateConfig(patch);
+  };
+
+  const handleTrimChange = (nextTrimId: string) => {
+    const patch: Partial<BookConfig> = { trimId: nextTrimId };
+    // Auto-switch off Standard Color if picking A4
+    if (nextTrimId === '8.27x11.69' && config.paperType === 'standard_color') {
       patch.paperType = 'premium_color';
+    }
+    onUpdateConfig(patch);
+  };
+
+  const handlePaperChange = (nextPaper: PaperType) => {
+    const patch: Partial<BookConfig> = { paperType: nextPaper };
+    // Standard Color on Paperback requires minimum 72 pages per KDP
+    if (config.binding === 'paperback' && nextPaper === 'standard_color' && config.targetPageCount < 72) {
+      patch.targetPageCount = 72;
     }
     onUpdateConfig(patch);
   };
@@ -93,21 +118,46 @@ export function InspectorSidebar({
   const activeDpi = activePage
     ? estimateImageDpi(
         activePage,
-        activePage.isTearOut ? metrics.tearOutFrameWidth : metrics.safeWidth,
-        activePage.isTearOut ? metrics.tearOutFrameHeight : metrics.safeHeight
+        activePage.isTearOut && isCutoutFormat ? metrics.tearOutFrameWidth : metrics.safeWidth,
+        activePage.isTearOut && isCutoutFormat ? metrics.tearOutFrameHeight : metrics.safeHeight
       )
     : null;
 
   return (
     <aside className="w-full lg:w-[320px] xl:w-[340px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:h-[calc(100vh-3.5rem)]">
-      {/* Top Quick Bar: New Story + Book/Page Tabs */}
+      {/* Top Quick Bar */}
       <div className="px-4 pt-4 pb-3 border-b border-slate-200 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-slate-900 truncate">
-              {config.title || 'Untitled Book'}
-            </p>
-            <p className="text-[11px] text-slate-500">
+          <div className="min-w-0 flex-1">
+            {editingBookTitle ? (
+              <input
+                type="text"
+                autoFocus
+                aria-label="Book title"
+                value={config.title}
+                onChange={(e) => onUpdateConfig({ title: e.target.value })}
+                onBlur={() => setEditingBookTitle(false)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === 'Escape') {
+                    setEditingBookTitle(false);
+                  }
+                }}
+                className="w-full h-7 px-2 text-xs font-semibold text-slate-900 bg-white border border-blue-600 rounded focus:outline-none focus:ring-2 focus:ring-blue-700"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingBookTitle(true)}
+                title="Click to rename book"
+                className="group flex items-center gap-1.5 min-w-0 max-w-full text-left"
+              >
+                <span className="text-xs font-semibold text-slate-900 truncate group-hover:text-blue-700">
+                  {config.title || 'Untitled Book'}
+                </span>
+                <Pencil className="w-3 h-3 text-slate-400 group-hover:text-blue-700 shrink-0" aria-hidden="true" />
+              </button>
+            )}
+            <p className="text-[11px] text-slate-500 mt-0.5">
               {BOOK_FORMAT_PRESETS[config.formatType].label}
             </p>
           </div>
@@ -147,18 +197,47 @@ export function InspectorSidebar({
         </div>
       </div>
 
-      {/* Scrollable Body */}
+      {/* Scrollable Controls */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
         {tab === 'book' ? (
           <>
-            {/* Book Style Preset */}
+            {/* Quick Book Details */}
+            <section className="space-y-2">
+              <div className="flex items-center">
+                <span className="text-xs font-semibold text-slate-900">Book Name &amp; Author</span>
+                <InfoTip
+                  title="Rename Anytime"
+                  description="Updates your book title on the title page, saved draft list, cover preview, and exported PDF filename."
+                />
+              </div>
+              <input
+                type="text"
+                aria-label="Book name"
+                placeholder="Book title"
+                value={config.title}
+                onChange={(e) => onUpdateConfig({ title: e.target.value })}
+                className="w-full h-8 px-2.5 text-xs font-medium text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+              />
+              <input
+                type="text"
+                aria-label="Author name"
+                placeholder="Author or imprint (optional)"
+                value={config.author}
+                onChange={(e) => onUpdateConfig({ author: e.target.value })}
+                className="w-full h-8 px-2.5 text-xs text-slate-700 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+              />
+            </section>
+
+            <hr className="border-slate-100" />
+
+            {/* Book Style Switcher — ACTUALLY reformats all pages immediately */}
             <section>
               <div className="flex items-center mb-2">
                 <span className="text-xs font-semibold text-slate-900">Book Format</span>
                 <InfoTip
-                  title="Book Format Presets"
-                  description="Quickly switches margins, bleed, and cut lines for the kind of book you are making. You can still tweak any setting right below."
-                  example="Kids Cutout adds safe scissor space; Kids Story turns bleed ON; Regular uses classic 6×9 trade margins."
+                  title="Book Format Style"
+                  description="Switching format immediately updates your page size, margins, bleed, cut lines, and image fitting across every page in this draft to match real KDP setups."
+                  example="Cutout = 8.5×11 with scissor lines · Story = 8.5×8.5 full bleed · Regular = 6×9 trade book."
                 />
               </div>
               <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-md">
@@ -166,7 +245,7 @@ export function InspectorSidebar({
                   <button
                     key={key}
                     type="button"
-                    onClick={() => handleFormatSwitch(key)}
+                    onClick={() => onSwitchFormat(key)}
                     className={`py-1.5 px-1.5 text-[11px] font-semibold rounded transition-colors whitespace-nowrap ${
                       config.formatType === key
                         ? 'bg-white text-slate-900 shadow-xs'
@@ -179,13 +258,13 @@ export function InspectorSidebar({
               </div>
             </section>
 
-            {/* Paperback vs Hardcover */}
+            {/* Real KDP Binding Type */}
             <section>
               <div className="flex items-center mb-2">
-                <span className="text-xs font-semibold text-slate-900">Edition</span>
+                <span className="text-xs font-semibold text-slate-900">KDP Binding</span>
                 <InfoTip
-                  title="Paperback vs. Hardcover"
-                  description="Amazon KDP Paperback supports 24–828 pages and custom trim sizes. Hardcover (Case Laminate) requires 75–550 pages, only offers 5 fixed trim sizes up to 8.25×11 in, and adds wrap/hinge space on the cover."
+                  title="Paperback vs. Hardcover (Case Laminate)"
+                  description="Paperback offers 16 standard trim sizes plus custom sizes, 24–828 pages (72–600 for Standard Color). Hardcover only offers 5 fixed trim sizes up to 8.25×11 in, 75–550 pages, and excludes Standard Color and Groundwood paper."
                 />
               </div>
               <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
@@ -208,48 +287,41 @@ export function InspectorSidebar({
 
             <hr className="border-slate-100" />
 
-            {/* Trim Size */}
+            {/* ONLY real available KDP trim sizes for selected binding */}
             <section className="space-y-3.5">
               <div>
                 <div className="flex items-center mb-1.5">
                   <label htmlFor="trim-select" className="text-xs font-semibold text-slate-900">
-                    Trim Size
+                    Trim Size ({availableTrims.length} KDP options)
                   </label>
                   <InfoTip
-                    title="Trim Size"
-                    description="The final physical width and height of your printed book after the printer cuts the pages down to size."
-                    example={`Currently: ${metrics.trimWidth} × ${metrics.trimHeight} inches.`}
+                    title="Official KDP Trim Size"
+                    description="Only real trim sizes offered by Amazon KDP for your selected binding are listed here. Regular trims (≤6.12×9 in) print cheaper than Large trims."
+                    example={`Currently: ${metrics.trimWidth} × ${metrics.trimHeight} in (${metrics.trimTier}).`}
                   />
                 </div>
                 <select
                   id="trim-select"
                   value={config.trimId}
-                  onChange={(e) => onUpdateConfig({ trimId: e.target.value })}
+                  onChange={(e) => handleTrimChange(e.target.value)}
                   className="w-full h-9 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
                 >
-                  {TRIM_PRESETS.map((preset) => {
-                    const ok =
-                      config.binding === 'paperback'
-                        ? preset.paperbackSupported
-                        : preset.hardcoverSupported;
-                    return (
-                      <option key={preset.id} value={preset.id}>
-                        {preset.label} — {preset.category}
-                        {!ok ? ' (Paperback only)' : ''}
-                      </option>
-                    );
-                  })}
+                  {availableTrims.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label} · {preset.tier} — {preset.note}
+                    </option>
+                  ))}
                 </select>
 
-                {config.trimId === 'custom' && (
+                {config.trimId === 'custom' && config.binding === 'paperback' && (
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
-                        Width (4–8.5&quot;)
+                        Width (4.00–8.50&quot;)
                       </label>
                       <input
                         type="number"
-                        step="0.1"
+                        step="0.05"
                         min={4}
                         max={8.5}
                         value={config.customTrimWidth}
@@ -261,11 +333,11 @@ export function InspectorSidebar({
                     </div>
                     <div>
                       <label className="block text-[10px] font-medium text-slate-500 mb-0.5">
-                        Height (6–11.69&quot;)
+                        Height (6.00–11.69&quot;)
                       </label>
                       <input
                         type="number"
-                        step="0.1"
+                        step="0.05"
                         min={6}
                         max={11.69}
                         value={config.customTrimHeight}
@@ -277,61 +349,34 @@ export function InspectorSidebar({
                     </div>
                   </div>
                 )}
-
-                {!metrics.isTrimValidForBinding && (
-                  <div className="mt-2 flex items-start gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-2.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" aria-hidden="true" />
-                    <div>
-                      Not valid for {config.binding}.{' '}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateConfig({
-                            trimId: metrics.recommendedFallbackTrimId ?? '8.25x11',
-                          })
-                        }
-                        className="font-semibold underline"
-                      >
-                        Fix automatically
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
 
-              {/* Paper & Ink */}
+              {/* ONLY real available KDP ink & paper options */}
               <div>
                 <div className="flex items-center mb-1.5">
                   <label htmlFor="paper-select" className="text-xs font-semibold text-slate-900">
                     Ink &amp; Paper Type
                   </label>
                   <InfoTip
-                    title="Ink & Paper Type"
-                    description="Controls how thick each sheet is (which changes your spine width) and what color inks KDP prints. Standard Color is paperback-only; Cream is thicker and warm for reading books; Premium Color resists marker bleed best."
+                    title="Official KDP Ink & Paper"
+                    description="Only ink and paper options valid for your chosen binding and trim size appear here. Standard Color requires 72–600 pages (Paperback only, not on A4). Hardcover supports White, Cream, and Premium Color only."
                   />
                 </div>
                 <select
                   id="paper-select"
                   value={config.paperType}
-                  onChange={(e) =>
-                    onUpdateConfig({ paperType: e.target.value as PaperType })
-                  }
+                  onChange={(e) => handlePaperChange(e.target.value as PaperType)}
                   className="w-full h-9 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
                 >
-                  {(Object.keys(PAPER_SPECS) as PaperType[]).map((key) => (
+                  {availablePapers.map((key) => (
                     <option key={key} value={key}>
                       {PAPER_SPECS[key].label}
-                      {config.binding === 'hardcover' && !PAPER_SPECS[key].hardcoverSupported
-                        ? ' (Paperback only)'
-                        : ''}
                     </option>
                   ))}
                 </select>
-                {!metrics.isPaperValidForBinding && (
-                  <p className="text-[11px] text-amber-700 mt-1">
-                    Switch to Premium Color or B&amp;W for Hardcover.
-                  </p>
-                )}
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {PAPER_SPECS[config.paperType].note}
+                </p>
               </div>
 
               {/* Bleed */}
@@ -339,9 +384,9 @@ export function InspectorSidebar({
                 <div className="flex items-center mb-1.5">
                   <span className="text-xs font-semibold text-slate-900">Bleed</span>
                   <InfoTip
-                    title="Bleed (+0.125 inches)"
-                    description="Turn Bleed ON if you want pictures or backgrounds to reach all the way to the paper edge with zero white border. Amazon prints an extra 0.125 inch past the top, bottom, and outer edge, then trims it clean. Never add bleed to the inside spine edge."
-                    example={`PDF size becomes ${metrics.pdfWidth.toFixed(3)} × ${metrics.pdfHeight.toFixed(3)} in.`}
+                    title="Bleed (+0.125 in)"
+                    description="Turn ON when artwork touches the edge of the page. Adds 0.125 in to the top, bottom, and outer edge only (never the inside spine) and raises minimum outer/top/bottom margins to 0.375 in."
+                    example={`Export PDF: ${metrics.pdfWidth.toFixed(3)} × ${metrics.pdfHeight.toFixed(3)} in.`}
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
@@ -365,7 +410,7 @@ export function InspectorSidebar({
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    With Bleed
+                    Bleed (+0.125&quot;)
                   </button>
                 </div>
               </div>
@@ -376,8 +421,8 @@ export function InspectorSidebar({
                   <div className="flex items-center mb-1">
                     <span className="text-[11px] font-semibold text-slate-900">Cover Finish</span>
                     <InfoTip
-                      title="Cover Finish"
-                      description="Matte feels velvety and soft without glare (great for vintage or coloring books). Glossy is shiny and makes bright kids colors pop."
+                      title="KDP Cover Finish"
+                      description="Matte is soft and glare-free; Glossy is shiny and vibrant. Both are official KDP options for paperback and hardcover."
                     />
                   </div>
                   <select
@@ -396,7 +441,7 @@ export function InspectorSidebar({
                     <span className="text-[11px] font-semibold text-slate-900">Direction</span>
                     <InfoTip
                       title="Reading Direction"
-                      description="Left-to-Right is standard English publishing (odd pages on the right). Right-to-Left mirrors the spine gutter for manga, Hebrew, or Arabic books."
+                      description="Left-to-Right is standard English order (odd pages on right). Right-to-Left mirrors the gutter edge for manga, Arabic, or Hebrew books."
                     />
                   </div>
                   <select
@@ -412,15 +457,15 @@ export function InspectorSidebar({
                 </div>
               </div>
 
-              {/* Page Count */}
+              {/* Page Count (clamped strictly to real KDP min/max for this trim & ink!) */}
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="inline-flex items-center text-xs font-semibold text-slate-900">
-                    Planned Pages
+                    Page Count
                     <InfoTip
-                      title="Planned Page Count & Gutter"
-                      description="As a book gets thicker, the glue holds more of the middle edge. Amazon KDP automatically increases the minimum inside gutter margin at 151, 301, 501, and 701 pages so artwork isn't swallowed by the spine."
-                      example={`At ${metrics.pageCount} pages, minimum gutter is ${metrics.minInsideGutter.toFixed(3)} in.`}
+                      title="KDP Page Count & Gutter"
+                      description={`For ${metrics.trimWidth}×${metrics.trimHeight} in ${config.binding} with ${PAPER_SPECS[config.paperType].label}, KDP allows ${metrics.minPages}–${metrics.maxPages} pages. Spine text requires at least 80 pages.`}
+                      example={`Current KDP gutter: ${metrics.minInsideGutter.toFixed(3)} in · Even spine count: ${metrics.evenSpinePageCount} pp.`}
                     />
                   </span>
                   <span className="font-mono text-xs font-semibold text-blue-700 tabular-nums">
@@ -441,29 +486,39 @@ export function InspectorSidebar({
                   }
                   className="w-full accent-blue-700"
                 />
+                <div className="flex justify-between font-mono text-[10px] text-slate-400 tabular-nums">
+                  <span>{metrics.minPages} min</span>
+                  <span>{metrics.maxPages} max</span>
+                </div>
               </div>
             </section>
 
             <hr className="border-slate-100" />
 
-            {/* Cutout & Margin Options */}
+            {/* Format-specific Margin Rules */}
             <section className="space-y-3">
               <div className="flex items-center">
-                <span className="text-xs font-semibold text-slate-900">Margins &amp; Cutout Rules</span>
+                <span className="text-xs font-semibold text-slate-900">
+                  {isCutoutFormat ? 'Cutout & Margin Controls' : 'Page Margins & Layout'}
+                </span>
                 <InfoTip
-                  title="Margins & Cutout Area"
-                  description="Your cutout box stays safely away from the binding glue AND inside KDP's outer trim zone. Adjust the sliders to widen or tighten the exact inches shown on the canvas."
+                  title={isCutoutFormat ? 'Cutout Margin Rules' : 'Book Margin Rules'}
+                  description={
+                    isCutoutFormat
+                      ? 'Adds optional extra clearance past KDP’s inside gutter so kids cutting or tearing pages stay clear of the glued binding.'
+                      : 'Controls top, bottom, and outside margins. KDP enforces a minimum of 0.25 in (no bleed) or 0.375 in (with bleed).'
+                  }
                 />
               </div>
 
-              {config.formatType === 'kids_cutout' && (
+              {isCutoutFormat && (
                 <>
                   <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
                     <span className="flex items-center">
-                      <span className="font-medium text-slate-900">Dashed scissor cut line</span>
+                      <span className="font-medium text-slate-900">Dashed scissor line</span>
                       <InfoTip
                         title="Printable Cut Line"
-                        description="Prints a gentle dashed rectangle around every cutout page so kids know exactly where to cut or tear without ripping the binding."
+                        description="Prints a dashed rectangle around each cutout page so kids know where to cut safely."
                       />
                     </span>
                     <input
@@ -479,8 +534,8 @@ export function InspectorSidebar({
                       <span className="inline-flex items-center text-xs font-medium text-slate-800">
                         Extra Spine Clearance
                         <InfoTip
-                          title="Extra Cutout Spine Clearance"
-                          description="Extra breathing room added on top of KDP's inside gutter so scissors stay comfortably clear of the glued spine."
+                          title="Extra Cutout Clearance"
+                          description="Extra room beyond KDP’s inside binding gutter so tearing or cutting does not rip the glue."
                           example={`Total from spine edge: ${metrics.tearOutGutterEdge.toFixed(3)} in.`}
                         />
                       </span>
@@ -506,10 +561,10 @@ export function InspectorSidebar({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <span className="inline-flex items-center text-xs font-medium text-slate-800">
-                    Outer / Top / Bottom Margin
+                    Outer / Top / Bottom
                     <InfoTip
-                      title="Safe Outer Margin"
-                      description="Keeps text, borders, and important details away from the cutting blades on the top, bottom, and outer edges. Cannot go lower than KDP's safe minimum (0.25 in without bleed, 0.375 in with bleed)."
+                      title="Safe Margin"
+                      description="Keeps text and important details safely inside KDP's minimum margin (0.25 in without bleed, 0.375 in with bleed)."
                     />
                   </span>
                   <span className="font-mono text-xs text-slate-900 tabular-nums">
@@ -519,7 +574,7 @@ export function InspectorSidebar({
                 <input
                   type="range"
                   min={metrics.minOuterMargin}
-                  max={0.85}
+                  max={1.0}
                   step={0.025}
                   value={metrics.outsideMargin}
                   onChange={(e) => {
@@ -534,28 +589,30 @@ export function InspectorSidebar({
                 />
               </div>
 
-              <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
-                <span className="flex items-center">
-                  <span className="font-medium text-slate-900">Blank reverse sheets</span>
-                  <InfoTip
-                    title="Optional Blank Reverse Pages"
-                    description="Leave OFF when you want something printable on every single page. Turn ON if kids will use wet markers and you want an empty backing sheet behind each cutout page (doubles your PDF page count)."
+              {isCutoutFormat && (
+                <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
+                  <span className="flex items-center">
+                    <span className="font-medium text-slate-900">Blank reverse sheets</span>
+                    <InfoTip
+                      title="Blank Reverse Pages"
+                      description="Leave OFF to put content on every page. Turn ON if kids use markers and you want blank back pages (increases total PDF page count)."
+                    />
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={config.singleSidedTearOut}
+                    onChange={(e) => onUpdateConfig({ singleSidedTearOut: e.target.checked })}
+                    className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
                   />
-                </span>
-                <input
-                  type="checkbox"
-                  checked={config.singleSidedTearOut}
-                  onChange={(e) => onUpdateConfig({ singleSidedTearOut: e.target.checked })}
-                  className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
-                />
-              </label>
+                </label>
+              )}
 
               <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
                 <span className="flex items-center">
                   <span className="font-medium text-slate-900">Running page numbers</span>
                   <InfoTip
-                    title="Running Page Numbers"
-                    description="Prints the page number neatly centered inside the bottom margin on every interior page (skips the Title page and blank backing sheets)."
+                    title="Page Numbers"
+                    description="Prints page numbers centered inside the bottom margin (automatically skips Title and blank sheets)."
                   />
                 </span>
                 <input
@@ -569,24 +626,27 @@ export function InspectorSidebar({
 
             <hr className="border-slate-100" />
 
-            {/* Exact Cutout & KDP Readout */}
+            {/* Live KDP Measurement Readout */}
             <section className="bg-slate-50 border border-slate-200 rounded-md p-3.5">
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-slate-900">Exact Dimensions</span>
+                <span className="text-xs font-semibold text-slate-900">KDP Dimensions</span>
                 <InfoTip
-                  title="Live Print Measurements"
-                  description="Use these numbers to double-check your artwork dimensions before printing or uploading to Amazon KDP."
+                  title="Official KDP Calculations"
+                  description="Exact inch measurements generated from Amazon KDP’s official G202145060 (print specs) and GVBQ3CMEQW3W2VL6 (trim size, bleed, and margin) rules."
                 />
               </div>
               <dl className="space-y-1.5 text-[11px] font-mono tabular-nums">
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">Cutout Box</dt>
+                  <dt className="font-sans text-slate-600">
+                    {isCutoutFormat ? 'Cutout Box' : 'Live Safe Area'}
+                  </dt>
                   <dd className="font-semibold text-blue-700">
-                    {metrics.tearOutFrameWidth.toFixed(3)} × {metrics.tearOutFrameHeight.toFixed(3)}&quot;
+                    {(isCutoutFormat ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)} ×{' '}
+                    {(isCutoutFormat ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">Full PDF Page</dt>
+                  <dt className="font-sans text-slate-600">PDF Page Size</dt>
                   <dd className="text-slate-900">
                     {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
                   </dd>
@@ -595,28 +655,31 @@ export function InspectorSidebar({
                   <dt className="font-sans text-slate-600">Inside Gutter</dt>
                   <dd className="text-slate-900">{metrics.effectiveInsideMargin.toFixed(3)}&quot;</dd>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">Cutout from Spine</dt>
-                  <dd className="text-slate-900">{metrics.tearOutGutterEdge.toFixed(3)}&quot;</dd>
-                </div>
+                {isCutoutFormat && (
+                  <div className="flex justify-between gap-2">
+                    <dt className="font-sans text-slate-600">Cutout from Spine</dt>
+                    <dd className="text-slate-900">{metrics.tearOutGutterEdge.toFixed(3)}&quot;</dd>
+                  </div>
+                )}
                 <div className="flex justify-between gap-2">
                   <dt className="font-sans text-slate-600">Spine Width</dt>
                   <dd className="text-slate-900">{metrics.spineWidth.toFixed(3)}&quot;</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="font-sans text-slate-600">Full Cover Wrap</dt>
+                  <dd className="text-slate-900">
+                    {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)}&quot;
+                  </dd>
                 </div>
               </dl>
             </section>
           </>
         ) : activePage ? (
-          /* Selected Page Full Controls */
           <div className="space-y-5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h2 className="text-xs font-semibold text-slate-900">
-                  Editing Active Page
-                </h2>
-                <p className="text-[11px] text-slate-500">
-                  {activePage.category}
-                </p>
+                <h2 className="text-xs font-semibold text-slate-900">Editing Active Page</h2>
+                <p className="text-[11px] text-slate-500">{activePage.category}</p>
               </div>
               <button
                 type="button"
@@ -656,12 +719,11 @@ export function InspectorSidebar({
                   onClick={onBulkUpload}
                   className="w-full py-1.5 text-[11px] font-semibold text-slate-700 border border-dashed border-slate-300 hover:border-blue-600 hover:text-blue-700 rounded-md"
                 >
-                  + Import Multiple Images as New Pages
+                  + Import Multiple Images as Pages
                 </button>
 
                 {activePage.imageUrl && (
                   <>
-                    {/* DPI Quality Check */}
                     {activeDpi !== null && (
                       <div
                         className={`text-[11px] rounded-md px-3 py-2 border flex items-center justify-between gap-2 ${
@@ -677,21 +739,20 @@ export function InspectorSidebar({
                         </span>
                         <span className="truncate">
                           {activeDpi >= 260
-                            ? 'Sharp print quality'
+                            ? 'Sharp print quality (300 DPI standard)'
                             : activeDpi >= 150
-                            ? 'Okay — 300 DPI ideal'
+                            ? 'Okay — 300 DPI recommended'
                             : 'Low res — may print blurry'}
                         </span>
                       </div>
                     )}
 
-                    {/* Image Fit Mode */}
                     <div>
                       <div className="flex items-center mb-1.5">
                         <span className="text-xs font-semibold text-slate-900">Image Fit</span>
                         <InfoTip
-                          title="Fit vs. Fill vs. Full Bleed"
-                          description="Fit Inside shows your entire image with zero cropping inside the cutout box. Fill Frame zooms smoothly to fill the cutout rectangle. Full Bleed stretches to the very paper edges (requires Bleed ON)."
+                          title="Fit Mode"
+                          description="Fit Inside shows the full image with zero cropping. Fill Area crops smoothly to fill the safe box. Full Bleed extends edge-to-edge (automatically requires Bleed ON)."
                         />
                       </div>
                       <select
@@ -703,15 +764,14 @@ export function InspectorSidebar({
                         }
                         className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md"
                       >
-                        <option value="contain">Fit inside cutout (no crop)</option>
-                        <option value="cover_frame">Fill cutout frame</option>
+                        <option value="contain">Fit inside safe area (no crop)</option>
+                        <option value="cover_frame">Fill safe area</option>
                         <option value="cover_bleed">
-                          Full bleed edge-to-edge {!config.hasBleed ? '(enable Bleed first)' : ''}
+                          Full bleed edge-to-edge {!config.hasBleed ? '(enable Bleed)' : ''}
                         </option>
                       </select>
                     </div>
 
-                    {/* Zoom / Pan / Rotate */}
                     <div className="space-y-3 pt-1">
                       <div>
                         <div className="flex justify-between text-[11px] mb-1">
@@ -815,22 +875,23 @@ export function InspectorSidebar({
 
             <hr className="border-slate-100" />
 
-            {/* Cutout Toggle & Text Fields */}
             <div className="space-y-3">
-              <label className="flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
-                  <Scissors className="w-3.5 h-3.5 text-slate-500" />
-                  Cutout / Rip-Out Frame
-                </span>
-                <input
-                  type="checkbox"
-                  checked={activePage.isTearOut}
-                  onChange={(e) =>
-                    onUpdatePage(activePage.id, { isTearOut: e.target.checked })
-                  }
-                  className="w-4 h-4 accent-blue-700 rounded"
-                />
-              </label>
+              {isCutoutFormat && (
+                <label className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+                    <Scissors className="w-3.5 h-3.5 text-slate-500" />
+                    Cutout dashed frame
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={activePage.isTearOut}
+                    onChange={(e) =>
+                      onUpdatePage(activePage.id, { isTearOut: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-blue-700 rounded"
+                  />
+                </label>
+              )}
 
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -871,7 +932,7 @@ export function InspectorSidebar({
                     onChange={(e) =>
                       onUpdatePage(activePage.id, { caption: e.target.value })
                     }
-                    placeholder="Short instruction or story text..."
+                    placeholder={isCutoutFormat ? 'Color & cut along the dashed line.' : 'Story caption...'}
                     className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded-md"
                   />
                 </div>

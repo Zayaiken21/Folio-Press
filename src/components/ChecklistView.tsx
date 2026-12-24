@@ -36,6 +36,7 @@ export function ChecklistView({
 }: ChecklistViewProps) {
   const errorCount = checks.filter((c) => c.status === 'error').length;
   const warningCount = checks.filter((c) => c.status === 'warning').length;
+  const isCutoutMode = config.formatType === 'kids_cutout';
 
   return (
     <main className="max-w-4xl mx-auto px-5 md:px-8 py-8 space-y-8">
@@ -144,7 +145,11 @@ export function ChecklistView({
               Clean KDP PDF
               <InfoTip
                 title="Clean Upload PDF"
-                description="Use this file to upload directly to Amazon KDP. It hides proof guides while keeping exact trim/bleed sizes, mirrored gutters, and printable cutout lines."
+                description={
+                  isCutoutMode
+                    ? 'Use this file to upload directly to Amazon KDP. It hides proof guides while keeping exact trim/bleed sizes, mirrored gutters, and printable cutout lines.'
+                    : 'Use this file to upload directly to Amazon KDP. It hides proof guides while keeping exact trim/bleed sizes and mirrored inside gutter margins.'
+                }
               />
             </h3>
             <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
@@ -168,11 +173,17 @@ export function ChecklistView({
               Proof PDF (with Guides)
               <InfoTip
                 title="Proof PDF"
-                description="Prints light blue gutters, red trim lines, and cutout measurements right on each sheet so you can double-check placement before uploading."
+                description={
+                  isCutoutMode
+                    ? 'Prints light blue gutters, red trim lines, and cutout measurements right on each sheet so you can double-check placement before uploading.'
+                    : 'Prints light blue gutters, red trim lines, and live safe area measurements right on each sheet so you can double-check placement before uploading.'
+                }
               />
             </h3>
             <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-              Visual test copy showing gutters, trim edges, and cutout measurements.
+              {isCutoutMode
+                ? 'Visual test copy showing gutters, trim edges, and cutout measurements.'
+                : 'Visual test copy showing gutters, trim edges, and live safe area measurements.'}
             </p>
           </div>
           <button

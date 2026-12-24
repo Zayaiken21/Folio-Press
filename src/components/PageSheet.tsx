@@ -40,6 +40,9 @@ export function PageSheet({
 }: PageSheetProps) {
   const [imgError, setImgError] = useState(false);
 
+  const isCutoutMode = config.formatType === 'kids_cutout';
+  const showCutoutFrame = isCutoutMode && page.item.isTearOut;
+
   const scale = widthPx / metrics.pdfWidth; // px per inch
   const heightPx = metrics.pdfHeight * scale;
   const isRecto = page.side === 'recto'; // spine on left edge
@@ -52,11 +55,25 @@ export function PageSheet({
 
   const safeLeftPx = isRecto ? insideGutterPx : outsidePx;
   const safeRightPx = isRecto ? outsidePx : insideGutterPx;
-  const tearLeftPx = (page.item.isTearOut ? (isRecto ? metrics.tearOutGutterEdge : metrics.outsideMargin) : isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin) * scale;
-  const tearRightPx = (page.item.isTearOut ? (isRecto ? metrics.outsideMargin : metrics.tearOutGutterEdge) : isRecto ? metrics.outsideMargin : metrics.effectiveInsideMargin) * scale;
+  const tearLeftPx =
+    (showCutoutFrame
+      ? isRecto
+        ? metrics.tearOutGutterEdge
+        : metrics.outsideMargin
+      : isRecto
+      ? metrics.effectiveInsideMargin
+      : metrics.outsideMargin) * scale;
+  const tearRightPx =
+    (showCutoutFrame
+      ? isRecto
+        ? metrics.outsideMargin
+        : metrics.tearOutGutterEdge
+      : isRecto
+      ? metrics.outsideMargin
+      : metrics.effectiveInsideMargin) * scale;
 
-  const frameWIn = page.item.isTearOut ? metrics.tearOutFrameWidth : metrics.safeWidth;
-  const frameHIn = page.item.isTearOut ? metrics.tearOutFrameHeight : metrics.safeHeight;
+  const frameWIn = showCutoutFrame ? metrics.tearOutFrameWidth : metrics.safeWidth;
+  const frameHIn = showCutoutFrame ? metrics.tearOutFrameHeight : metrics.safeHeight;
 
   const svgMarkup = useMemo(() => {
     if (page.item.kind !== 'svg_activity' || !page.item.svgTemplateId) return null;
@@ -70,12 +87,11 @@ export function PageSheet({
     ? { left: 0, width: insideGutterPx }
     : { right: 0, width: insideGutterPx };
 
-  const showHeader =
-    !compact && config.showTearOutCaption && page.item.showHeaderText && page.item.isTearOut;
+  const showHeader = !compact && showCutoutFrame && config.showTearOutCaption && page.item.showHeaderText;
   const showFooter =
-    !compact && config.showTearOutCaption && Boolean(page.item.caption) && page.item.isTearOut;
+    !compact && Boolean(page.item.caption) && (showCutoutFrame ? config.showTearOutCaption : config.formatType === 'kids_story');
   const headerReservePx = showHeader ? Math.max(18, 0.36 * scale) : 0.08 * scale;
-  const footerReservePx = showFooter ? Math.max(15, 0.28 * scale) : 0.08 * scale;
+  const footerReservePx = showFooter ? Math.max(16, 0.32 * scale) : 0.08 * scale;
 
   const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
   const imgFitClass =
@@ -115,11 +131,13 @@ export function PageSheet({
             right: safeRightPx,
             padding: Math.max(8, 0.26 * scale),
           }}
-          className="absolute flex flex-col items-center justify-between text-center border border-slate-900"
+          className={`absolute flex flex-col items-center justify-between text-center ${
+            config.formatType === 'regular' ? '' : 'border border-slate-900'
+          }`}
         >
-          <div className="pt-[16%]">
+          <div className="pt-[18%]">
             <p
-              style={{ fontSize: Math.max(6, 0.34 * scale) }}
+              style={{ fontSize: Math.max(6, 0.36 * scale) }}
               className="font-display font-bold text-slate-900 leading-tight text-balance"
             >
               {config.title || 'My Book'}
@@ -137,7 +155,7 @@ export function PageSheet({
             )}
           </div>
 
-          {config.formatType !== 'regular' && (
+          {config.formatType === 'kids_cutout' && (
             <div
               style={{
                 width: '82%',
@@ -159,15 +177,15 @@ export function PageSheet({
           )}
 
           <p
-            style={{ fontSize: Math.max(4, 0.14 * scale) }}
-            className="text-slate-500 pb-[4%]"
+            style={{ fontSize: Math.max(4, 0.145 * scale) }}
+            className="text-slate-500 pb-[6%]"
           >
             {config.author || ''}
           </p>
         </div>
       )}
 
-      {/* Regular Story / Chapter Text Page */}
+      {/* Regular / Story Text Page */}
       {page.item.kind === 'story_text' && (
         <div
           style={{
@@ -187,7 +205,7 @@ export function PageSheet({
           </p>
           <p
             style={{
-              fontSize: Math.max(4.5, 0.135 * scale),
+              fontSize: Math.max(4.5, 0.14 * scale),
               marginTop: Math.max(4, 0.18 * scale),
             }}
             className="text-slate-700 leading-relaxed whitespace-pre-wrap overflow-hidden"
@@ -197,7 +215,7 @@ export function PageSheet({
         </div>
       )}
 
-      {/* Optional Blank Backing Sheet */}
+      {/* Blank Backing Sheet */}
       {page.item.kind === 'backing' && (
         <div
           style={{
@@ -207,27 +225,10 @@ export function PageSheet({
             right: safeRightPx,
           }}
           className="absolute flex flex-col items-center justify-center text-center px-4"
-        >
-          {config.backingStyle === 'subtle_note' && !compact && (
-            <>
-              <p
-                style={{ fontSize: Math.max(7, 0.13 * scale) }}
-                className="font-medium text-slate-400"
-              >
-                Blank Reverse Page
-              </p>
-              <p
-                style={{ fontSize: Math.max(6, 0.1 * scale) }}
-                className="text-slate-400/90 mt-1 max-w-[75%] leading-relaxed"
-              >
-                Left blank on purpose so markers do not bleed through.
-              </p>
-            </>
-          )}
-        </div>
+        />
       )}
 
-      {/* Artwork / Empty Cutout Slot / SVG Activity Sheet */}
+      {/* Artwork / Empty Blueprint Slot / Activity Sheet */}
       {(page.item.kind === 'artwork' || page.item.kind === 'svg_activity') && (
         <>
           <div
@@ -265,10 +266,9 @@ export function PageSheet({
                 <span className="text-[7px] font-mono text-slate-400">EMPTY</span>
               </div>
             ) : (
-              /* Clean Cutout Blueprint Slot with exact dimensions */
               <div className="w-full h-full flex flex-col items-center justify-center text-center bg-slate-50/55 border border-dashed border-slate-300/90 px-4">
                 <ImagePlus
-                  style={{ width: Math.max(18, 0.42 * scale), height: Math.max(18, 0.42 * scale) }}
+                  style={{ width: Math.max(18, 0.4 * scale), height: Math.max(18, 0.4 * scale) }}
                   className="text-slate-400 mb-2"
                   aria-hidden="true"
                 />
@@ -276,19 +276,25 @@ export function PageSheet({
                   style={{ fontSize: Math.max(9, Math.min(13, 0.16 * scale)) }}
                   className="font-semibold text-slate-800"
                 >
-                  {page.item.isTearOut ? 'Empty Cutout Page' : 'Empty Artwork Page'}
+                  {showCutoutFrame
+                    ? 'Empty Cutout Page'
+                    : config.formatType === 'kids_story'
+                    ? 'Empty Story Illustration'
+                    : 'Empty Page Slot'}
                 </p>
                 <p
                   style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
                   className="font-mono text-blue-700 font-semibold tabular-nums mt-1"
                 >
-                  {frameWIn.toFixed(3)}&quot; W × {frameHIn.toFixed(3)}&quot; H
+                  {isFullBleed
+                    ? `${metrics.pdfWidth.toFixed(3)}" × ${metrics.pdfHeight.toFixed(3)}" (Full Bleed)`
+                    : `${frameWIn.toFixed(3)}" × ${frameHIn.toFixed(3)}"`}
                 </p>
                 <p
                   style={{ fontSize: Math.max(7.5, Math.min(10.5, 0.115 * scale)) }}
-                  className="text-slate-500 mt-1 max-w-[210px] leading-snug"
+                  className="text-slate-500 mt-1 max-w-[215px] leading-snug"
                 >
-                  Import an image to auto-format inside this exact {config.binding} safe area.
+                  Import an image to format directly for your KDP {config.binding} ({metrics.trimWidth}×{metrics.trimHeight}&quot;).
                 </p>
                 {onRequestUpload && (
                   <button
@@ -336,16 +342,20 @@ export function PageSheet({
                 bottom: bottomPx + 0.06 * scale,
                 left: tearLeftPx + 0.12 * scale,
                 right: tearRightPx + 0.12 * scale,
-                fontSize: Math.max(5.5, 0.098 * scale),
+                fontSize: Math.max(6, config.formatType === 'kids_story' ? 0.145 * scale : 0.098 * scale),
               }}
-              className="absolute text-center text-slate-500 truncate pointer-events-none"
+              className={`absolute text-center truncate pointer-events-none ${
+                config.formatType === 'kids_story'
+                  ? 'font-medium text-slate-900 bg-white/85 px-2 py-0.5 rounded-xs'
+                  : 'text-slate-500'
+              }`}
             >
               {page.item.caption}
             </div>
           )}
 
-          {/* Printable Cutout Dashed Line */}
-          {page.item.isTearOut && (config.showCutLine || guides.tearOut) && (
+          {/* Printable Cutout Dashed Line — STRICTLY ONLY on Kids Cutout Book */}
+          {showCutoutFrame && (config.showCutLine || guides.tearOut) && (
             <div
               style={{
                 top: topPx,
@@ -361,15 +371,12 @@ export function PageSheet({
               }`}
             >
               {!compact && guides.dimensions && (
-                <>
-                  {/* Cutout Width Label centered on top dashed line */}
-                  <span
-                    style={{ fontSize: Math.max(8, Math.min(10, 0.125 * scale)) }}
-                    className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold text-slate-800 whitespace-nowrap border border-slate-200 rounded-xs tabular-nums"
-                  >
-                    Cutout {frameWIn.toFixed(2)}&quot; × {frameHIn.toFixed(2)}&quot;
-                  </span>
-                </>
+                <span
+                  style={{ fontSize: Math.max(8, Math.min(10, 0.125 * scale)) }}
+                  className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold text-slate-800 whitespace-nowrap border border-slate-200 rounded-xs tabular-nums"
+                >
+                  Cutout {frameWIn.toFixed(2)}&quot; × {frameHIn.toFixed(2)}&quot;
+                </span>
               )}
             </div>
           )}
@@ -385,7 +392,7 @@ export function PageSheet({
             right: safeRightPx,
             fontSize: Math.max(5, 0.12 * scale),
           }}
-          className="absolute text-center font-mono text-slate-500 tabular-nums pointer-events-none"
+          className="absolute text-center font-mono text-slate-600 tabular-nums pointer-events-none"
         >
           {page.pageNumber}
         </div>
@@ -437,7 +444,7 @@ export function PageSheet({
         </div>
       )}
 
-      {/* Safe Margin Outline */}
+      {/* Live Safe Margin Outline */}
       {guides.safeMargin && (
         <div
           style={{
@@ -447,7 +454,16 @@ export function PageSheet({
             right: safeRightPx,
           }}
           className="absolute border border-dashed border-sky-600 pointer-events-none"
-        />
+        >
+          {!compact && !showCutoutFrame && guides.dimensions && (
+            <span
+              style={{ fontSize: Math.max(8, Math.min(10, 0.125 * scale)) }}
+              className="absolute -top-2.5 left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold text-sky-800 whitespace-nowrap border border-sky-200 rounded-xs tabular-nums"
+            >
+              Safe {metrics.safeWidth.toFixed(2)}&quot; × {metrics.safeHeight.toFixed(2)}&quot;
+            </span>
+          )}
+        </div>
       )}
 
       {/* Quiet Spine Shadow */}

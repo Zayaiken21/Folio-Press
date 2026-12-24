@@ -8,7 +8,14 @@ import { ProofCanvas } from './components/ProofCanvas';
 import { TearOutGallery } from './components/TearOutGallery';
 import { TopBar, type StudioView } from './components/TopBar';
 import {
+  BOOK_FORMAT_PRESETS,
+  DEFAULT_BOOK_CONFIG,
   computeKdpMetrics,
+  getAvailablePapers,
+  getAvailableTrims,
+  getMaxPages,
+  getMinPages,
+  getTrimPreset,
   runComplianceChecks,
   type BindingType,
   type BookConfig,
@@ -75,15 +82,14 @@ export default function App() {
   const singleInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetPageIdRef = useRef<string | null>(null);
 
-  // Active draft (fall back safely if deleted)
-  const activeDraft = useMemo(() => {
-    return drafts.find((d) => d.id === activeDraftId) ?? drafts[0];
+  const activeDraft: BookDraft | null = useMemo(() => {
+    if (drafts.length === 0) return null;
+    return drafts.find((d) => d.id === activeDraftId) ?? drafts[0] ?? null;
   }, [drafts, activeDraftId]);
 
-  const config = activeDraft.config;
-  const pages = activeDraft.pages;
+  const config = activeDraft ? activeDraft.config : DEFAULT_BOOK_CONFIG;
+  const pages = activeDraft ? activeDraft.pages : [];
 
-  // Persist entire device library as JSON in localStorage
   useEffect(() => {
     const res = saveDeviceLibrary(drafts);
     if (!res.ok && res.error) {
@@ -98,6 +104,7 @@ export default function App() {
   }, [notice]);
 
   const updateActiveDraft = (updater: (draft: BookDraft) => BookDraft) => {
+    if (!activeDraft) return;
     setDrafts((prev) =>
       prev.map((d) =>
         d.id === activeDraft.id
@@ -131,6 +138,80 @@ export default function App() {
     updateActiveDraft((d) => ({ ...d, config: { ...d.config, ...patch } }));
   };
 
+  const handleSwitchFormat = (formatType: BookFormatType) => {
+    const preset = BOOK_FORMAT_PRESETS[formatType].defaults;
+    const binding = config.binding;
+    const validTrims = getAvailableTrims(binding);
+    const desiredTrimId = preset.trimId ?? config.trimId;
+
+    let nextTrimId = desiredTrimId;
+    if (!validTrims.some((t) => t.id === nextTrimId)) {
+      if (desiredTrimId === '8.5x11') nextTrimId = '8.25x11';
+      else if (desiredTrimId === '8.5x8.5') nextTrimId = '7x10';
+      else nextTrimId = validTrims[0]?.id ?? '6x9';
+    }
+
+    const validPapers = getAvailablePapers(binding, nextTrimId);
+    const desiredPaper = preset.paperType ?? config.paperType;
+    const nextPaper = validPapers.includes(desiredPaper)
+      ? desiredPaper
+      : validPapers.includes('premium_color')
+      ? 'premium_color'
+      : validPapers[0];
+
+    const minP = getMinPages(binding, nextPaper);
+    const maxP = getMaxPages(binding, nextPaper, nextTrimId, config.customTrimWidth, config.customTrimHeight);
+    const nextPageCount = Math.min(maxP, Math.max(minP, config.targetPageCount));
+    const nextHasBleed = Boolean(preset.hasBleed);
+
+    updateActiveDraft((d) => ({
+      ...d,
+      config: {
+        ...d.config,
+        ...preset,
+        binding,
+        trimId: nextTrimId,
+        paperType: nextPaper,
+        targetPageCount: nextPageCount,
+      },
+      pages: d.pages.map((page) => {
+        const wasCutoutCaption = page.caption === 'Color & cut along the dashed line.';
+        if (formatType === 'kids_cutout') {
+          const canCut = page.kind === 'artwork' || page.kind === 'svg_activity';
+          return {
+            ...page,
+            isTearOut: canCut,
+            scaleMode: 'contain',
+            showHeaderText: canCut || page.kind === 'story_text',
+          };
+        }
+        if (formatType === 'kids_story') {
+          return {
+            ...page,
+            isTearOut: false,
+            scaleMode: page.kind === 'artwork' && nextHasBleed ? 'cover_bleed' : 'contain',
+            showHeaderText: false,
+            caption: wasCutoutCaption ? '' : page.caption,
+          };
+        }
+        return {
+          ...page,
+          isTearOut: false,
+          scaleMode: 'contain',
+          showHeaderText: page.kind === 'story_text',
+          caption: wasCutoutCaption ? '' : page.caption,
+        };
+      }),
+    }));
+
+    setSelectedPageIndex(0);
+    const trimLabel = getTrimPreset(nextTrimId).label;
+    setNotice({
+      kind: 'success',
+      text: `Reformatted to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
+    });
+  };
+
   const handleUpdatePage = (id: string, patch: Partial<BookPageItem>) => {
     updateActiveDraft((d) => ({
       ...d,
@@ -160,7 +241,6 @@ export default function App() {
     if (!newItems.length) return;
 
     updateActiveDraft((d) => {
-      // If there's a single empty starter cutout placeholder with no image, replace it smoothly
       const onlyEmptyStarter =
         d.pages.length === 1 &&
         d.pages[0].kind === 'artwork' &&
@@ -201,9 +281,11 @@ export default function App() {
       imageOffsetY: 0,
       imageRotation: 0,
     });
+    const fitW = config.formatType === 'kids_cutout' ? metrics.tearOutFrameWidth : metrics.safeWidth;
+    const fitH = config.formatType === 'kids_cutout' ? metrics.tearOutFrameHeight : metrics.safeHeight;
     setNotice({
       kind: 'success',
-      text: `Image fitted to ${metrics.tearOutFrameWidth.toFixed(2)} × ${metrics.tearOutFrameHeight.toFixed(2)} in.`,
+      text: `Image fitted to ${fitW.toFixed(2)} × ${fitH.toFixed(2)} in.`,
     });
   };
 
@@ -217,7 +299,7 @@ export default function App() {
       imageUrl: undefined,
       imageNaturalWidth: undefined,
       imageNaturalHeight: undefined,
-      category: 'Empty Cutout Slot',
+      category: config.formatType === 'kids_cutout' ? 'Empty Cutout Slot' : 'Empty Artwork Page',
       imageScale: 1,
       imageOffsetX: 0,
       imageOffsetY: 0,
@@ -272,8 +354,8 @@ export default function App() {
       caption: tpl.caption,
       category: tpl.category,
       svgTemplateId: tpl.id,
-      isTearOut: true,
-      showHeaderText: true,
+      isTearOut: config.formatType === 'kids_cutout',
+      showHeaderText: config.formatType === 'kids_cutout',
     });
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newItem] }));
     setNotice({ kind: 'success', text: `Added "${tpl.title}".` });
@@ -338,7 +420,7 @@ export default function App() {
       );
     }
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, ...extra] }));
-    setNotice({ kind: 'success', text: `Added ${extra.length} blank formatted slots.` });
+    setNotice({ kind: 'success', text: `Added ${extra.length} blank formatted pages.` });
   };
 
   const handleCreateNewStory = (opts: {
@@ -371,22 +453,41 @@ export default function App() {
     setNotice({ kind: 'success', text: `Duplicated "${src.config.title}".` });
   };
 
+  const handleRenameDraft = (id: string, title: string) => {
+    const cleaned = title.trim();
+    if (!cleaned) return;
+    setDrafts((prev) =>
+      prev.map((d) =>
+        d.id === id
+          ? { ...d, updatedAt: Date.now(), config: { ...d.config, title: cleaned } }
+          : d
+      )
+    );
+    setNotice({ kind: 'success', text: `Renamed book to "${cleaned}".` });
+  };
+
   const handleDeleteDraft = (id: string) => {
     setDrafts((prev) => {
       const remaining = prev.filter((d) => d.id !== id);
       if (remaining.length === 0) {
-        const fresh = createNewDraft({
-          title: 'My Kids Cutout Book',
-          formatType: 'kids_cutout',
-          includeStarterPage: true,
-        });
-        setActiveDraftId(fresh.id);
-        return [fresh];
+        setActiveDraftId('');
+        setSelectedPageIndex(0);
+        return [];
       }
-      if (id === activeDraftId) setActiveDraftId(remaining[0].id);
+      if (id === activeDraftId) {
+        setActiveDraftId(remaining[0].id);
+        setSelectedPageIndex(0);
+      }
       return remaining;
     });
-    setNotice({ kind: 'success', text: 'Draft deleted from this browser.' });
+    setNotice({ kind: 'success', text: 'Draft permanently removed from this browser.' });
+  };
+
+  const handleDeleteAllDrafts = () => {
+    setDrafts([]);
+    setActiveDraftId('');
+    setSelectedPageIndex(0);
+    setNotice({ kind: 'success', text: 'All drafts removed from this browser.' });
   };
 
   const handleImportJsonDraft = (draft: BookDraft) => {
@@ -404,6 +505,8 @@ export default function App() {
       handleUpdateConfig({ paperType: 'premium_color' });
     } else if (action === 'raise_pages') {
       handleUpdateConfig({ targetPageCount: metrics.minPages });
+    } else if (action === 'clamp_pages') {
+      handleUpdateConfig({ targetPageCount: metrics.maxPages });
     } else if (action === 'clamp_custom_trim') {
       handleUpdateConfig({
         customTrimWidth: Math.min(8.5, Math.max(4, config.customTrimWidth)),
@@ -450,7 +553,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f4f5f7] text-slate-900">
-      {/* Shared hidden file inputs for bulk import & single-page replacement */}
       <input
         ref={bulkInputRef}
         type="file"
@@ -470,13 +572,13 @@ export default function App() {
       <TopBar
         activeView={activeView}
         onChangeView={setActiveView}
-        onExportPdf={() => exportDraftPdf(activeDraft, false)}
+        onExportPdf={() => activeDraft && exportDraftPdf(activeDraft, false)}
         isExporting={isExporting}
         exportProgress={exportProgress}
         draftCount={drafts.length}
+        canExport={Boolean(activeDraft && activeDraft.pages.length > 0)}
       />
 
-      {/* Mobile navigation strip */}
       <div className="md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1 overflow-x-auto">
         {MOBILE_TABS.map((tab) => (
           <button
@@ -492,108 +594,142 @@ export default function App() {
         ))}
       </div>
 
-      {activeView === 'studio' && (
-        <div className="flex-1 flex flex-col lg:flex-row">
-          <InspectorSidebar
-            config={config}
-            metrics={metrics}
-            activePage={activeMasterPage}
-            onUpdateConfig={handleUpdateConfig}
-            onUpdatePage={handleUpdatePage}
-            onUploadForPage={triggerPageUpload}
-            onBulkUpload={() => bulkInputRef.current?.click()}
-            onClearPageImage={handleClearPageImage}
-            onDeletePage={handleDeletePage}
-            onNewStory={() => setIsNewStoryOpen(true)}
-            totalMasterPages={pages.length}
-          />
-          <ProofCanvas
-            config={config}
-            metrics={metrics}
-            sequence={sequence}
-            selectedPageIndex={selectedPageIndex}
-            onSelectPageIndex={setSelectedPageIndex}
-            onDropImageFiles={importFilesAsNewPages}
-            onTriggerBulkUpload={() => bulkInputRef.current?.click()}
-            onTriggerPageUpload={triggerPageUpload}
-            onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
-          />
-        </div>
-      )}
+      {activeView !== 'drafts' && !activeDraft ? (
+        <main className="flex-1 flex items-center justify-center p-8">
+          <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center space-y-4">
+            <h1 className="font-display text-xl font-bold text-slate-900">
+              No active book draft
+            </h1>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Your previous draft was deleted. Start a fresh book with your own title, format, and KDP specs, or open an exported JSON backup.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsNewStoryOpen(true)}
+                className="px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+              >
+                New Story
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('drafts')}
+                className="px-4 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+              >
+                Open Drafts
+              </button>
+            </div>
+          </div>
+        </main>
+      ) : (
+        <>
+          {activeView === 'studio' && activeDraft && (
+            <div className="flex-1 flex flex-col lg:flex-row">
+              <InspectorSidebar
+                config={config}
+                metrics={metrics}
+                activePage={activeMasterPage}
+                onUpdateConfig={handleUpdateConfig}
+                onSwitchFormat={handleSwitchFormat}
+                onUpdatePage={handleUpdatePage}
+                onUploadForPage={triggerPageUpload}
+                onBulkUpload={() => bulkInputRef.current?.click()}
+                onClearPageImage={handleClearPageImage}
+                onDeletePage={handleDeletePage}
+                onNewStory={() => setIsNewStoryOpen(true)}
+                totalMasterPages={pages.length}
+              />
+              <ProofCanvas
+                config={config}
+                metrics={metrics}
+                sequence={sequence}
+                selectedPageIndex={selectedPageIndex}
+                onSelectPageIndex={setSelectedPageIndex}
+                onDropImageFiles={importFilesAsNewPages}
+                onTriggerBulkUpload={() => bulkInputRef.current?.click()}
+                onTriggerPageUpload={triggerPageUpload}
+                onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
+              />
+            </div>
+          )}
 
-      {activeView === 'pages' && (
-        <div className="flex-1">
-          <TearOutGallery
-            pages={pages}
-            config={config}
-            metrics={metrics}
-            renderedPageCount={sequence.length}
-            onTriggerBulkUpload={() => bulkInputRef.current?.click()}
-            onTriggerPageUpload={triggerPageUpload}
-            onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
-            onAddStoryTextPage={handleAddStoryTextPage}
-            onAddTitlePage={handleAddTitlePage}
-            onAddActivityPage={handleAddActivityPage}
-            onUpdatePage={handleUpdatePage}
-            onClearPageImage={handleClearPageImage}
-            onMovePage={handleMovePage}
-            onDuplicatePage={handleDuplicatePage}
-            onDeletePage={handleDeletePage}
-            onClearAllPages={handleClearAllPages}
-            onFillToMinimum={handleFillToMinimum}
-            onJumpToPageInStudio={(pageId) => {
-              const idx = sequence.findIndex((p) => p.item.id === pageId);
-              if (idx >= 0) setSelectedPageIndex(idx);
-              setActiveView('studio');
-            }}
-          />
-        </div>
-      )}
+          {activeView === 'pages' && activeDraft && (
+            <div className="flex-1">
+              <TearOutGallery
+                pages={pages}
+                config={config}
+                metrics={metrics}
+                renderedPageCount={sequence.length}
+                onTriggerBulkUpload={() => bulkInputRef.current?.click()}
+                onTriggerPageUpload={triggerPageUpload}
+                onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
+                onAddStoryTextPage={handleAddStoryTextPage}
+                onAddTitlePage={handleAddTitlePage}
+                onAddActivityPage={handleAddActivityPage}
+                onUpdatePage={handleUpdatePage}
+                onClearPageImage={handleClearPageImage}
+                onMovePage={handleMovePage}
+                onDuplicatePage={handleDuplicatePage}
+                onDeletePage={handleDeletePage}
+                onClearAllPages={handleClearAllPages}
+                onFillToMinimum={handleFillToMinimum}
+                onJumpToPageInStudio={(pageId) => {
+                  const idx = sequence.findIndex((p) => p.item.id === pageId);
+                  if (idx >= 0) setSelectedPageIndex(idx);
+                  setActiveView('studio');
+                }}
+              />
+            </div>
+          )}
 
-      {activeView === 'specs' && (
-        <div className="flex-1">
-          <CoverAndSpecsView
-            config={config}
-            metrics={metrics}
-            renderedPageCount={sequence.length}
-            onUpdateConfig={handleUpdateConfig}
-          />
-        </div>
+          {activeView === 'specs' && activeDraft && (
+            <div className="flex-1">
+              <CoverAndSpecsView
+                config={config}
+                metrics={metrics}
+                renderedPageCount={sequence.length}
+                onUpdateConfig={handleUpdateConfig}
+              />
+            </div>
+          )}
+
+          {activeView === 'checklist' && activeDraft && (
+            <div className="flex-1">
+              <ChecklistView
+                config={config}
+                metrics={metrics}
+                checks={checks}
+                renderedPageCount={sequence.length}
+                isExporting={isExporting}
+                onUpdateConfig={handleUpdateConfig}
+                onApplyFix={handleApplyFix}
+                onExportClean={() => exportDraftPdf(activeDraft, false)}
+                onExportWithGuides={() => exportDraftPdf(activeDraft, true)}
+                onDownloadJson={() => downloadDraftAsJson(activeDraft)}
+              />
+            </div>
+          )}
+        </>
       )}
 
       {activeView === 'drafts' && (
         <div className="flex-1">
           <DraftsView
             drafts={drafts}
-            activeDraftId={activeDraft.id}
+            activeDraftId={activeDraft?.id ?? ''}
             onOpenDraft={(id) => {
               setActiveDraftId(id);
               setSelectedPageIndex(0);
               setActiveView('studio');
             }}
             onNewStory={() => setIsNewStoryOpen(true)}
+            onRenameDraft={handleRenameDraft}
             onDuplicateDraft={handleDuplicateDraft}
             onDeleteDraft={handleDeleteDraft}
+            onDeleteAllDrafts={handleDeleteAllDrafts}
             onImportJsonDraft={handleImportJsonDraft}
             onDownloadDraftPdf={(d) => exportDraftPdf(d, false)}
             isExporting={isExporting}
-          />
-        </div>
-      )}
-
-      {activeView === 'checklist' && (
-        <div className="flex-1">
-          <ChecklistView
-            config={config}
-            metrics={metrics}
-            checks={checks}
-            renderedPageCount={sequence.length}
-            isExporting={isExporting}
-            onUpdateConfig={handleUpdateConfig}
-            onApplyFix={handleApplyFix}
-            onExportClean={() => exportDraftPdf(activeDraft, false)}
-            onExportWithGuides={() => exportDraftPdf(activeDraft, true)}
-            onDownloadJson={() => downloadDraftAsJson(activeDraft)}
           />
         </div>
       )}

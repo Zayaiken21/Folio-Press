@@ -64,6 +64,10 @@ export function TearOutGallery({
   const [confirmClear, setConfirmClear] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const deficit = metrics.minPages - renderedPageCount;
+  const isCutoutMode = config.formatType === 'kids_cutout';
+  const activeAreaW = isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth;
+  const activeAreaH = isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight;
+  const activeGutter = isCutoutMode ? metrics.tearOutGutterEdge : metrics.effectiveInsideMargin;
 
   return (
     <main className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-8">
@@ -73,16 +77,20 @@ export function TearOutGallery({
           <h1 className="font-display text-2xl md:text-3xl font-bold text-slate-900 tracking-tight flex items-center">
             Pages &amp; Image Import
             <InfoTip
-              title="Every Page Gets Content"
-              description="By default, every sheet in this list holds an active page — no forced blank backs unless you enable Blank Reverse Sheets in Book Setup. Import your own images and every page auto-formats to your exact cutout size."
+              title={isCutoutMode ? 'Every Page Gets Content' : 'Auto-Formatted KDP Pages'}
+              description={
+                isCutoutMode
+                  ? 'Every sheet in this list holds an active page — no forced blank backs unless you enable Blank Reverse Sheets in Book Setup. Import your own images and every page auto-formats to your exact cutout size.'
+                  : 'Every imported image or text page automatically snaps to your official Amazon KDP trim size, bleed, and mirrored inside gutter margins.'
+              }
             />
           </h1>
           <p className="text-sm text-slate-600 mt-1.5 max-w-2xl leading-relaxed">
-            Cutout safe area for your {config.binding} edition:{' '}
+            {isCutoutMode ? 'Cutout safe area' : 'Live safe area'} for your {config.binding} edition:{' '}
             <span className="font-mono font-semibold text-blue-700 tabular-nums">
-              {metrics.tearOutFrameWidth.toFixed(3)}&quot; W × {metrics.tearOutFrameHeight.toFixed(3)}&quot; H
+              {activeAreaW.toFixed(3)}&quot; W × {activeAreaH.toFixed(3)}&quot; H
             </span>{' '}
-            ({metrics.tearOutGutterEdge.toFixed(3)}&quot; from spine · {metrics.outsideMargin.toFixed(3)}&quot; outer/top/bottom).
+            ({activeGutter.toFixed(3)}&quot; {isCutoutMode ? 'from spine' : 'inside gutter'} · {metrics.outsideMargin.toFixed(3)}&quot; outer/top/bottom).
           </p>
         </div>
 
@@ -143,13 +151,15 @@ export function TearOutGallery({
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setShowTemplates((v) => !v)}
-            className="text-xs font-medium text-slate-600 hover:text-slate-900 underline-offset-2 hover:underline"
-          >
-            {showTemplates ? 'Hide printable starters' : 'Optional printable activity starters'}
-          </button>
+          {isCutoutMode && (
+            <button
+              type="button"
+              onClick={() => setShowTemplates((v) => !v)}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 underline-offset-2 hover:underline"
+            >
+              {showTemplates ? 'Hide printable starters' : 'Optional printable activity starters'}
+            </button>
+          )}
 
           {pages.length > 0 && (
             confirmClear ? (
@@ -186,7 +196,7 @@ export function TearOutGallery({
       </div>
 
       {/* Collapsible Optional Activity Starters */}
-      {showTemplates && (
+      {isCutoutMode && showTemplates && (
         <section className="bg-white border border-slate-200 rounded-md p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold text-slate-900">
@@ -219,7 +229,7 @@ export function TearOutGallery({
           <p className="text-sm font-semibold text-slate-900">No pages in this draft yet</p>
           <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
             Import your own PNG, JPG, or WebP images and each one will automatically become a properly sized{' '}
-            <span className="font-mono">{metrics.tearOutFrameWidth.toFixed(2)} × {metrics.tearOutFrameHeight.toFixed(2)}&quot;</span>{' '}
+            <span className="font-mono">{activeAreaW.toFixed(2)} × {activeAreaH.toFixed(2)}&quot;</span>{' '}
             page.
           </p>
           <button
@@ -236,8 +246,8 @@ export function TearOutGallery({
           {pages.map((page, index) => {
             const dpi = estimateImageDpi(
               page,
-              page.isTearOut ? metrics.tearOutFrameWidth : metrics.safeWidth,
-              page.isTearOut ? metrics.tearOutFrameHeight : metrics.safeHeight
+              isCutoutMode && page.isTearOut ? metrics.tearOutFrameWidth : metrics.safeWidth,
+              isCutoutMode && page.isTearOut ? metrics.tearOutFrameHeight : metrics.safeHeight
             );
 
             return (
@@ -345,24 +355,28 @@ export function TearOutGallery({
                         className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded text-slate-700"
                       >
                         <option value="contain">Fit Safe</option>
-                        <option value="cover_frame">Fill Cutout</option>
-                        <option value="cover_bleed">Full Bleed</option>
+                        <option value="cover_frame">{isCutoutMode ? 'Fill Cutout' : 'Fill Safe Area'}</option>
+                        <option value="cover_bleed">
+                          {config.hasBleed ? 'Full Bleed' : 'Full Bleed (turn on Bleed)'}
+                        </option>
                       </select>
                     </>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => onUpdatePage(page.id, { isTearOut: !page.isTearOut })}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border whitespace-nowrap ${
-                      page.isTearOut
-                        ? 'border-slate-900 bg-slate-900 text-white'
-                        : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Scissors className="w-3 h-3" aria-hidden="true" />
-                    {page.isTearOut ? 'Cutout' : 'Standard'}
-                  </button>
+                  {isCutoutMode && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePage(page.id, { isTearOut: !page.isTearOut })}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border whitespace-nowrap ${
+                        page.isTearOut
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Scissors className="w-3 h-3" aria-hidden="true" />
+                      {page.isTearOut ? 'Cutout' : 'Standard'}
+                    </button>
+                  )}
 
                   <div className="flex items-center gap-1">
                     <button

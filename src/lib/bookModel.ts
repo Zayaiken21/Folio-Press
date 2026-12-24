@@ -1,6 +1,10 @@
 import {
   BOOK_FORMAT_PRESETS,
   DEFAULT_BOOK_CONFIG,
+  getAvailablePapers,
+  getAvailableTrims,
+  getMaxPages,
+  getMinPages,
   type BookConfig,
   type BookFormatType,
 } from './kdpSpecs';
@@ -152,21 +156,38 @@ export function createNewDraft(options: {
   const preset = BOOK_FORMAT_PRESETS[options.formatType].defaults;
   const binding = options.binding ?? preset.binding ?? 'paperback';
   const now = Date.now();
+
+  const validTrims = getAvailableTrims(binding);
+  const desiredTrimId = preset.trimId ?? DEFAULT_BOOK_CONFIG.trimId;
+  const nextTrimId = validTrims.some((t) => t.id === desiredTrimId)
+    ? desiredTrimId
+    : desiredTrimId === '8.5x11'
+    ? '8.25x11'
+    : desiredTrimId === '8.5x8.5'
+    ? '7x10'
+    : validTrims[0]?.id ?? '6x9';
+
+  const validPapers = getAvailablePapers(binding, nextTrimId);
+  const desiredPaper = preset.paperType ?? DEFAULT_BOOK_CONFIG.paperType;
+  const nextPaper = validPapers.includes(desiredPaper)
+    ? desiredPaper
+    : validPapers.includes('premium_color')
+    ? 'premium_color'
+    : validPapers[0];
+
+  const minP = getMinPages(binding, nextPaper);
+  const maxP = getMaxPages(binding, nextPaper, nextTrimId);
+
   const baseConfig: BookConfig = {
     ...DEFAULT_BOOK_CONFIG,
     ...preset,
     title: options.title.trim() || `Untitled ${BOOK_FORMAT_PRESETS[options.formatType].label}`,
     author: (options.author ?? '').trim(),
     binding,
-    targetPageCount: binding === 'hardcover' ? 75 : 24,
+    trimId: nextTrimId,
+    paperType: nextPaper,
+    targetPageCount: Math.min(maxP, Math.max(minP, binding === 'hardcover' ? 75 : 24)),
   };
-  // Automatically adjust trim if user picked hardcover on an incompatible preset
-  if (binding === 'hardcover' && (baseConfig.trimId === '8.5x11' || baseConfig.trimId === '8.5x8.5')) {
-    baseConfig.trimId = '8.25x11';
-  }
-  if (binding === 'hardcover' && baseConfig.paperType === 'standard_color') {
-    baseConfig.paperType = 'premium_color';
-  }
 
   const pages =
     options.includeStarterPage === false
@@ -185,7 +206,7 @@ export function createNewDraft(options: {
 export function loadDeviceLibrary(): BookDraft[] {
   try {
     const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
-    if (!raw) {
+    if (raw === null) {
       return [
         createNewDraft({
           title: 'My Kids Cutout Book',
@@ -195,27 +216,13 @@ export function loadDeviceLibrary(): BookDraft[] {
         }),
       ];
     }
-    const parsed = JSON.parse(raw) as BookDraft[];
-    if (!Array.isArray(parsed) || parsed.length === 0) {
-      return [
-        createNewDraft({
-          title: 'My Kids Cutout Book',
-          formatType: 'kids_cutout',
-          binding: 'paperback',
-          includeStarterPage: true,
-        }),
-      ];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
     }
-    return parsed;
+    return parsed as BookDraft[];
   } catch {
-    return [
-      createNewDraft({
-        title: 'My Kids Cutout Book',
-        formatType: 'kids_cutout',
-        binding: 'paperback',
-        includeStarterPage: true,
-      }),
-    ];
+    return [];
   }
 }
 
