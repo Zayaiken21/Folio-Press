@@ -31,6 +31,8 @@ export type FontFamilyId = 'serif' | 'sans' | 'mono';
 
 export type TextAlignMode = 'left' | 'center' | 'right';
 
+export type IndexStyle = 'contents' | 'index' | 'glossary';
+
 export interface PageTypography {
   fontFamily: FontFamilyId;
   titleSizePt?: number;
@@ -137,6 +139,8 @@ export interface BookConfig {
   // Book-wide default typography for interior pages and cover wrap
   defaultFontFamily?: FontFamilyId;
   coverFontFamily?: FontFamilyId;
+  // Default front-matter Index / Table of Contents / Glossary style (placed right after Page 1)
+  indexStyle?: IndexStyle;
 }
 
 export interface KdpMetrics {
@@ -252,6 +256,7 @@ export const BOOK_FORMAT_PRESETS: Record<
       singleSidedTearOut: false,
       defaultBackDesign: 'blank',
       defaultFontFamily: 'sans',
+      indexStyle: 'contents',
       customOutsideMargin: 0.5,
       customTopMargin: 0.5,
       customBottomMargin: 0.5,
@@ -276,6 +281,7 @@ export const BOOK_FORMAT_PRESETS: Record<
       singleSidedTearOut: false,
       defaultBackDesign: 'blank',
       defaultFontFamily: 'serif',
+      indexStyle: 'contents',
       customOutsideMargin: 0.5,
       customTopMargin: 0.625,
       customBottomMargin: 0.625,

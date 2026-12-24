@@ -252,6 +252,15 @@ export function ProofCanvas({
   const getActivityBadge = (page: RenderedSpreadPage) => {
     const front = isFrontSide(page);
     if (isReservedBarcodeLeaf(page)) return 'Back · Reserved Barcode Leaf';
+    if (page.item.kind === 'index') {
+      const styleName =
+        page.item.indexStyle === 'glossary'
+          ? 'Glossary'
+          : page.item.indexStyle === 'index'
+          ? 'Index'
+          : 'Contents';
+      return `${front ? 'Front' : 'Back'} · ${styleName}`;
+    }
     if (page.item.kind === 'backing') {
       if (page.item.bodyText?.trim()) return `Back · ${page.item.title?.trim() || 'Dedication'}`;
       if (page.item.backImageUrl || (page.item.backDesign && page.item.backDesign !== 'blank')) {
@@ -581,6 +590,7 @@ export function ProofCanvas({
                     metrics={metrics}
                     guides={guides}
                     widthPx={sheetWidthPx}
+                    sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
                     onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
                     onClick={() =>
@@ -629,6 +639,7 @@ export function ProofCanvas({
                     metrics={metrics}
                     guides={guides}
                     widthPx={sheetWidthPx}
+                    sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
                     onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
                     onClick={() =>
@@ -676,6 +687,7 @@ export function ProofCanvas({
                   metrics={metrics}
                   guides={guides}
                   widthPx={sheetWidthPx}
+                  sequence={sequence}
                   isLastPage={isReservedBarcodeLeaf(currentPage)}
                   onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
                 />
@@ -741,6 +753,7 @@ export function ProofCanvas({
                 }}
                 widthPx={48}
                 compact
+                sequence={sequence}
                 isSelected={isSelected}
               />
               <span

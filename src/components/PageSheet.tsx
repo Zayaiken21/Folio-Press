@@ -4,9 +4,11 @@ import type { BookConfig, CutLineWeight, KdpMetrics } from '../lib/kdpSpecs';
 import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
+  computeIndexEntries,
   computePageBoxIn,
   formatAuthorByline,
   getCssFontFamily,
+  getDefaultIndexHeading,
   isReservedBarcodeLeaf,
   resolvePageTypography,
   resolveTitlePageArtUrl,
@@ -35,6 +37,7 @@ interface PageSheetProps {
   onClick?: () => void;
   onRequestUpload?: () => void;
   compact?: boolean;
+  sequence?: RenderedSpreadPage[];
 }
 
 const WEIGHT_SCALE_IN: Record<CutLineWeight, number> = {
@@ -79,6 +82,7 @@ export function PageSheet({
   onClick,
   onRequestUpload,
   compact = false,
+  sequence = [],
 }: PageSheetProps) {
   const [imgError, setImgError] = useState(false);
 
@@ -311,6 +315,113 @@ export function PageSheet({
             >
               {formatAuthorByline(config.author)}
             </p>
+          </div>
+        );
+      })()}
+
+      {/* Index / Table of Contents / Glossary Page (auto-calculates live PDF page ranges) */}
+      {page.item.kind === 'index' && (() => {
+        const entries = computeIndexEntries(sequence);
+        const heading = (page.item.title || getDefaultIndexHeading(page.item.indexStyle)).trim();
+        const isGlossary = page.item.indexStyle === 'glossary';
+        const showSubtitle =
+          !compact && (page.item.caption?.trim() || (isGlossary ? 'Key chapters, stories, and terms' : ''));
+        return (
+          <div
+            style={{
+              top: topPx,
+              bottom: bottomPx,
+              left: safeLeftPx,
+              right: safeRightPx,
+              padding: Math.max(6, 0.24 * scale),
+              fontFamily: cssFont,
+            }}
+            className="absolute flex flex-col overflow-hidden"
+          >
+            <div
+              style={{
+                paddingBottom: Math.max(2, 0.1 * scale),
+                marginBottom: Math.max(3, 0.16 * scale),
+              }}
+              className="border-b border-slate-300 shrink-0"
+            >
+              <p
+                style={{
+                  fontSize: ptToPx(Math.min(typo.titleSizePt, 24)),
+                  color: typo.textColor,
+                  textAlign: compact ? 'center' : typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left',
+                  fontStyle: typo.isItalic ? 'italic' : 'normal',
+                }}
+                className="font-bold leading-tight tracking-tight"
+              >
+                {heading}
+              </p>
+              {showSubtitle && (
+                <p
+                  style={{
+                    fontSize: ptToPx(Math.max(8, typo.bodySizePt - 1.5)),
+                    textAlign: typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left',
+                  }}
+                  className="text-slate-500 mt-0.5 leading-snug"
+                >
+                  {showSubtitle}
+                </p>
+              )}
+            </div>
+
+            {compact ? (
+              <div className="flex flex-col gap-[3px] mt-1">
+                {Array.from({ length: Math.min(5, Math.max(3, entries.length)) }).map((_, idx) => (
+                  <div key={idx} className="flex items-center gap-1">
+                    <div className="flex-1 h-[1.5px] bg-slate-400/80" />
+                    <div className="w-2 h-[1.5px] bg-slate-600/80" />
+                  </div>
+                ))}
+              </div>
+            ) : entries.length === 0 ? (
+              <p
+                style={{ fontSize: ptToPx(10) }}
+                className="text-slate-400 italic mt-4 text-center"
+              >
+                Add story or chapter pages to build this {heading.toLowerCase()} automatically.
+              </p>
+            ) : (
+              <ul
+                className="flex-1 overflow-hidden"
+                style={{ display: 'flex', flexDirection: 'column', gap: Math.max(3, 0.1 * scale) }}
+              >
+                {entries.map((entry) => (
+                  <li key={entry.pageId} className="flex flex-col">
+                    <div
+                      style={{
+                        fontSize: ptToPx(Math.max(8.5, Math.min(13, typo.bodySizePt))),
+                        color: typo.textColor,
+                        fontWeight: typo.isBold ? 700 : 500,
+                        fontStyle: typo.isItalic ? 'italic' : 'normal',
+                      }}
+                      className="flex items-baseline gap-1.5 leading-snug"
+                    >
+                      <span className="truncate max-w-[68%]">{entry.title}</span>
+                      <span
+                        aria-hidden="true"
+                        className="flex-1 border-b border-dotted border-slate-400/90 min-w-[10px] translate-y-[-2px]"
+                      />
+                      <span className="font-mono text-[0.9em] text-slate-700 tabular-nums shrink-0 whitespace-nowrap">
+                        {entry.rangeLabel}
+                      </span>
+                    </div>
+                    {isGlossary && entry.note && (
+                      <p
+                        style={{ fontSize: ptToPx(Math.max(7.5, typo.bodySizePt - 2)) }}
+                        className="text-slate-500 leading-snug pl-2 mt-0.5 line-clamp-2"
+                      >
+                        {entry.note}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         );
       })()}
@@ -892,7 +1003,7 @@ export function PageSheet({
       )}
 
       {/* Optional Running Page Number (strictly inside KDP safe margin, synced 1:1 with PDF) */}
-      {config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'backing' && (
+      {config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'index' && page.item.kind !== 'backing' && (
         <div
           style={{
             bottom: pageNumBottomPx,

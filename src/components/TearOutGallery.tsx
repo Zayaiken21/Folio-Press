@@ -5,6 +5,7 @@ import {
   BookOpen,
   FileText,
   ImagePlus,
+  ListOrdered,
   Palette,
   Pencil,
   Redo2,
@@ -42,6 +43,7 @@ interface TearOutGalleryProps {
   onAddSvgTemplatePage: (templateId: ActivityTemplateId) => void;
   onAddStoryTextPage: () => void;
   onAddTitlePage: () => void;
+  onAddOrOpenIndex?: () => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
   onClearPageImage: (id: string) => void;
   onMovePage: (id: string, dir: -1 | 1) => void;
@@ -69,6 +71,7 @@ export function TearOutGallery({
   onAddSvgTemplatePage,
   onAddStoryTextPage,
   onAddTitlePage,
+  onAddOrOpenIndex,
   onUpdatePage,
   onClearPageImage,
   onMovePage,
@@ -210,6 +213,17 @@ export function TearOutGallery({
           >
             Title
           </button>
+
+          {onAddOrOpenIndex && (
+            <button
+              type="button"
+              onClick={onAddOrOpenIndex}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+            >
+              <ListOrdered className="w-3.5 h-3.5" aria-hidden="true" />
+              {interior.some((p) => p.kind === 'index') ? 'Index / Glossary' : '+ Index'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -435,6 +449,12 @@ export function TearOutGallery({
                         <span className="text-[9px] font-mono text-slate-500 text-center px-1 leading-tight">
                           {page.kind === 'title'
                             ? 'TITLE'
+                            : page.kind === 'index'
+                            ? page.indexStyle === 'glossary'
+                              ? 'GLOSSARY'
+                              : page.indexStyle === 'index'
+                              ? 'INDEX'
+                              : 'CONTENTS'
                             : page.kind === 'story_text'
                             ? 'TEXT'
                             : page.kind === 'svg_activity'
@@ -476,6 +496,12 @@ export function TearOutGallery({
                           >
                             {page.kind === 'title'
                               ? 'Title'
+                              : page.kind === 'index'
+                              ? page.indexStyle === 'glossary'
+                                ? 'Glossary'
+                                : page.indexStyle === 'index'
+                                ? 'Index'
+                                : 'Contents'
                               : page.kind === 'story_text'
                               ? config.formatType === 'kids_story'
                                 ? 'Story Page'
@@ -492,6 +518,11 @@ export function TearOutGallery({
                                 : 'Cutout (no line on back)'
                               : page.category}
                           </span>
+                          {page.isChapterStart && page.kind !== 'title' && page.kind !== 'index' && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200/80">
+                              Chapter Start
+                            </span>
+                          )}
                           {dpi !== null && (
                             <span
                               className={`font-mono tabular-nums ${

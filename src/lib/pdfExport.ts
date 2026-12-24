@@ -10,9 +10,11 @@ import {
 import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
+  computeIndexEntries,
   computePageBoxIn,
   formatAuthorByline,
   getCssFontFamily,
+  getDefaultIndexHeading,
   isReservedBarcodeLeaf,
   resolvePageTypography,
   resolveTitlePageArtUrl,
@@ -712,6 +714,126 @@ export async function exportKdpPdf(
           ctx.fillText(al, cx, ay);
           ay += ptToPx(14, scale);
         }
+      }
+
+      pdf.addImage(
+        canvas.toDataURL('image/jpeg', 0.94),
+        'JPEG',
+        leftMargin,
+        metrics.topMargin,
+        safeW,
+        safeH,
+        undefined,
+        'FAST'
+      );
+    } else if (page.item.kind === 'index') {
+      // Baked 300 DPI Index / Table of Contents / Glossary page with exact live PDF page ranges
+      const safeW = metrics.pdfWidth - leftMargin - rightMargin;
+      const safeH = metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin;
+      const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(safeW, safeH, 300);
+      const entries = computeIndexEntries(sequence);
+      const heading = (page.item.title || getDefaultIndexHeading(page.item.indexStyle)).trim();
+      const isGlossary = page.item.indexStyle === 'glossary';
+
+      const padX = 0.24 * scale;
+      const contentW = Math.max(0.8 * scale, widthPx - padX * 2);
+      const maxBottomPx = heightPx - 0.16 * scale;
+      let cursorY = 0.2 * scale;
+
+      const headAlign: 'left' | 'center' | 'right' =
+        typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left';
+      const headX =
+        headAlign === 'center' ? widthPx / 2 : headAlign === 'right' ? padX + contentW : padX;
+
+      ctx.textBaseline = 'top';
+      ctx.textAlign = headAlign;
+      const titlePx = ptToPx(Math.min(typo.titleSizePt, 24), scale);
+      ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${titlePx}px ${cssFont}`;
+      ctx.fillStyle = typo.textColor;
+      const headLines = wrapCanvasText(ctx, heading, contentW);
+      for (const hl of headLines) {
+        ctx.fillText(hl, headX, cursorY);
+        cursorY += titlePx * 1.2;
+      }
+
+      const subtitle = (page.item.caption?.trim() || (isGlossary ? 'Key chapters, stories, and terms' : '')).trim();
+      if (subtitle) {
+        const sPx = ptToPx(Math.max(8, typo.bodySizePt - 1.5), scale);
+        ctx.font = `400 ${sPx}px ${cssFont}`;
+        ctx.fillStyle = '#64748b';
+        for (const sl of wrapCanvasText(ctx, subtitle, contentW)) {
+          ctx.fillText(sl, headX, cursorY);
+          cursorY += sPx * 1.28;
+        }
+      }
+
+      cursorY += 0.08 * scale;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = Math.max(1.2, 0.012 * scale);
+      ctx.beginPath();
+      ctx.moveTo(padX, cursorY);
+      ctx.lineTo(padX + contentW, cursorY);
+      ctx.stroke();
+      cursorY += 0.2 * scale;
+
+      const rowFontPx = ptToPx(Math.max(8.5, Math.min(13, typo.bodySizePt)), scale);
+      const numFontPx = rowFontPx * 0.9;
+      const noteFontPx = ptToPx(Math.max(7.5, typo.bodySizePt - 2), scale);
+      const rowGap = 0.1 * scale;
+
+      for (const entry of entries) {
+        if (cursorY + rowFontPx > maxBottomPx) break;
+
+        ctx.font = `500 ${numFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        const rangeW = ctx.measureText(entry.rangeLabel).width;
+        const maxTitleW = Math.max(0.5 * scale, contentW - rangeW - 0.25 * scale);
+
+        ctx.font = `${bodyItalic} ${typo.isBold ? '700' : '500'} ${rowFontPx}px ${cssFont}`;
+        let displayTitle = entry.title;
+        while (displayTitle.length > 3 && ctx.measureText(displayTitle).width > maxTitleW) {
+          displayTitle = `${displayTitle.slice(0, -2)}…`;
+        }
+        const titleW = ctx.measureText(displayTitle).width;
+
+        ctx.fillStyle = typo.textColor;
+        ctx.textAlign = 'left';
+        ctx.fillText(displayTitle, padX, cursorY);
+
+        ctx.font = `500 ${numFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillStyle = '#334155';
+        ctx.textAlign = 'right';
+        ctx.fillText(entry.rangeLabel, padX + contentW, cursorY + (rowFontPx - numFontPx) * 0.35);
+
+        // Crisp dotted leader between title and page range
+        const leaderStart = padX + titleW + 0.08 * scale;
+        const leaderEnd = padX + contentW - rangeW - 0.08 * scale;
+        if (leaderEnd > leaderStart + 0.08 * scale) {
+          ctx.save();
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = Math.max(1, 0.01 * scale);
+          ctx.setLineDash([0.025 * scale, 0.045 * scale]);
+          ctx.beginPath();
+          const ly = cursorY + rowFontPx * 0.85;
+          ctx.moveTo(leaderStart, ly);
+          ctx.lineTo(leaderEnd, ly);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        cursorY += rowFontPx * 1.25;
+
+        if (isGlossary && entry.note && cursorY + noteFontPx <= maxBottomPx) {
+          ctx.font = `400 ${noteFontPx}px ${cssFont}`;
+          ctx.fillStyle = '#64748b';
+          ctx.textAlign = 'left';
+          const nLines = wrapCanvasText(ctx, entry.note, contentW - 0.14 * scale).slice(0, 2);
+          for (const nl of nLines) {
+            if (cursorY + noteFontPx > maxBottomPx) break;
+            ctx.fillText(nl, padX + 0.1 * scale, cursorY);
+            cursorY += noteFontPx * 1.25;
+          }
+        }
+        cursorY += rowGap;
       }
 
       pdf.addImage(

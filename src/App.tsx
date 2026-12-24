@@ -23,6 +23,7 @@ import {
   type BookFormatType,
   type ComplianceCheck,
   type CoverDesignerState,
+  type IndexStyle,
 } from './lib/kdpSpecs';
 import {
   SVG_ACTIVITY_LIBRARY,
@@ -33,6 +34,8 @@ import {
   createNewDraft,
   createStarterPagesForFormat,
   downloadDraftAsJson,
+  getDefaultIndexHeading,
+  insertOrUpdateIndexPage,
   isStarterPlaceholderPage,
   loadDeviceLibrary,
   makeDefaultPage,
@@ -1050,6 +1053,35 @@ export default function App() {
     setSelectedPageIndex(0);
   };
 
+  const handleToggleIndexPage = (style: IndexStyle | null) => {
+    if (!activeDraft) return;
+    if (style === null) {
+      updateActiveDraft((d) => ({
+        ...d,
+        pages: d.pages.filter((p) => p.kind !== 'index'),
+      }));
+      setNotice({ kind: 'success', text: 'Removed Index / Glossary page.' });
+      return;
+    }
+    const nextPages = insertOrUpdateIndexPage(activeDraft.pages, style);
+    updateActiveDraft((d) => ({
+      ...d,
+      config: { ...d.config, indexStyle: style },
+      pages: insertOrUpdateIndexPage(d.pages, style),
+    }));
+    const idxPageIndex = buildRenderedSequence(
+      nextPages,
+      config.singleSidedTearOut,
+      config.readingDirection,
+      config.defaultBackDesign
+    ).findIndex((s) => s.item.kind === 'index');
+    if (idxPageIndex >= 0) setSelectedPageIndex(idxPageIndex);
+    setNotice({
+      kind: 'success',
+      text: `${getDefaultIndexHeading(style)} placed on Page 2 right after Title Page.`,
+    });
+  };
+
   const handleMovePage = (id: string, dir: -1 | 1) => {
     updateActiveDraft((d) => {
       const idx = d.pages.findIndex((p) => p.id === id);
@@ -1450,6 +1482,8 @@ export default function App() {
                 onApplyFullBleedAll={handleApplyFullBleedAll}
                 totalMasterPages={pages.length}
                 tabOverride={sidebarTabOverride}
+                sequence={sequence}
+                onToggleIndexPage={handleToggleIndexPage}
               />
               <ProofCanvas
                 config={config}
@@ -1489,6 +1523,17 @@ export default function App() {
                 onAddSvgTemplatePage={handleAddSvgTemplatePage}
                 onAddStoryTextPage={handleAddStoryTextPage}
                 onAddTitlePage={handleAddTitlePage}
+                onAddOrOpenIndex={() => {
+                  const existing = pages.find((p) => p.kind === 'index');
+                  if (!existing) {
+                    handleToggleIndexPage(config.indexStyle ?? 'contents');
+                  } else {
+                    const idx = sequence.findIndex((p) => p.item.id === existing.id);
+                    if (idx >= 0) setSelectedPageIndex(idx);
+                  }
+                  setActiveView('studio');
+                  setSidebarTabOverride((prev) => ({ tab: 'page', seq: (prev?.seq ?? 0) + 1 }));
+                }}
                 onUpdatePage={handleUpdatePage}
                 onClearPageImage={handleClearPageImage}
                 onMovePage={handleMovePage}

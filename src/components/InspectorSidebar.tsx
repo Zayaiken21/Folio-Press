@@ -12,6 +12,7 @@ import {
   EyeOff,
   ImagePlus,
   Italic,
+  ListOrdered,
   Pencil,
   Plus,
   RotateCcw,
@@ -20,6 +21,7 @@ import {
   Trash2,
   Type,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   BOOK_FORMAT_PRESETS,
@@ -38,6 +40,7 @@ import {
   type CutLineStyle,
   type CutLineWeight,
   type FontFamilyId,
+  type IndexStyle,
   type KdpMetrics,
   type PaperType,
   type ReadingDirection,
@@ -47,13 +50,18 @@ import {
 import {
   BACK_DESIGN_OPTIONS,
   FONT_FAMILY_OPTIONS,
+  INDEX_STYLE_OPTIONS,
   TEXT_COLOR_SWATCHES,
+  computeIndexEntries,
   estimateImageDpi,
+  getDefaultIndexHeading,
+  getEligibleChapterPages,
   resolvePageTypography,
   resolveTitlePageArtUrl,
   type ActivityType,
   type BookPageItem,
   type ImageFitMode,
+  type RenderedSpreadPage,
 } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 
@@ -76,6 +84,8 @@ interface InspectorSidebarProps {
   onApplyFullBleedAll?: () => void;
   totalMasterPages: number;
   tabOverride?: { tab: 'book' | 'page'; seq: number } | null;
+  sequence?: RenderedSpreadPage[];
+  onToggleIndexPage?: (style: IndexStyle | null) => void;
 }
 
 export function InspectorSidebar({
@@ -97,10 +107,74 @@ export function InspectorSidebar({
   onApplyFullBleedAll,
   totalMasterPages,
   tabOverride,
+  sequence = [],
+  onToggleIndexPage,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'book' | 'page'>('book');
   const [editingBookTitle, setEditingBookTitle] = useState(false);
   const isCutoutFormat = config.formatType === 'kids_cutout';
+
+  const indexPageInBook = sequence.find((s) => s.item.kind === 'index')?.item ?? null;
+  const computedIndexEntries = computeIndexEntries(sequence);
+  const eligibleChapterPages = getEligibleChapterPages(sequence);
+
+  const renderChapterPicker = () => (
+    <div className="space-y-2">
+      <div>
+        <label className="block text-[10.5px] font-medium text-slate-600 mb-1">
+          Start a New Chapter on Page
+        </label>
+        <select
+          aria-label="Pick next chapter start page"
+          value=""
+          onChange={(e) => {
+            const pageId = e.target.value;
+            if (!pageId) return;
+            const target = eligibleChapterPages.find((p) => p.pageId === pageId);
+            if (!target) return;
+            onUpdatePage(pageId, { isChapterStart: !target.isChapterStart });
+          }}
+          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
+        >
+          <option value="">Choose a page to start / remove chapter…</option>
+          {eligibleChapterPages.map((ep) => (
+            <option key={ep.pageId} value={ep.pageId}>
+              {ep.isChapterStart ? '✓ ' : ''}pg {ep.pageNumber} — {ep.title}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {computedIndexEntries.length > 0 && (
+        <ul className="space-y-1">
+          {computedIndexEntries.map((entry) => (
+            <li
+              key={entry.pageId}
+              className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white border border-slate-200/90 text-[11px]"
+            >
+              <span className="truncate text-slate-800 font-medium">{entry.title}</span>
+              <span className="inline-flex items-center gap-1.5 shrink-0">
+                <span className="font-mono text-[10px] text-blue-700/85 tabular-nums">
+                  {entry.rangeLabel}
+                </span>
+                {entry.isExplicit && (
+                  <button
+                    type="button"
+                    aria-label={`Remove ${entry.title} as chapter start`}
+                    title="Remove chapter marker"
+                    onClick={() => onUpdatePage(entry.pageId, { isChapterStart: false })}
+                    className="text-slate-400 hover:text-red-600"
+                  >
+                    <X className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 
   useEffect(() => {
     if (tabOverride) {
@@ -881,6 +955,39 @@ export function InspectorSidebar({
                   ))}
                 </select>
               </div>
+
+              {onToggleIndexPage && (
+                <div className="pt-2.5 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center">
+                    <ListOrdered className="w-3.5 h-3.5 text-slate-500 mr-1.5" aria-hidden="true" />
+                    <label htmlFor="book-index-style" className="text-[11px] font-medium text-slate-700">
+                      Index / Glossary (Page 2)
+                    </label>
+                    <InfoTip
+                      title="Auto Chapter Index, Contents & Glossary"
+                      description="Placed automatically right after your Title Page (Page 2). Calculates exact page ranges like pg 3–9 whenever chapters move, using one dropdown to pick chapter starts."
+                    />
+                  </div>
+                  <select
+                    id="book-index-style"
+                    value={indexPageInBook ? indexPageInBook.indexStyle ?? 'contents' : 'none'}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      onToggleIndexPage(val === 'none' ? null : (val as IndexStyle));
+                    }}
+                    className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
+                  >
+                    <option value="none">No Index Page</option>
+                    {INDEX_STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {indexPageInBook && renderChapterPicker()}
+                </div>
+              )}
             </section>
 
             <hr className="border-slate-100" />
@@ -1081,6 +1188,37 @@ export function InspectorSidebar({
                 </div>
               );
             })()}
+
+            {/* Index / Contents / Glossary Full Editor */}
+            {activePage.kind === 'index' && (
+              <div className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-md p-3">
+                <div>
+                  <label className="block text-[10.5px] font-medium text-slate-600 mb-1">
+                    Page Type
+                  </label>
+                  <select
+                    aria-label="Index page type"
+                    value={activePage.indexStyle ?? 'contents'}
+                    onChange={(e) => {
+                      const nextStyle = e.target.value as IndexStyle;
+                      onUpdatePage(activePage.id, {
+                        indexStyle: nextStyle,
+                        title: getDefaultIndexHeading(nextStyle),
+                      });
+                    }}
+                    className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
+                  >
+                    {INDEX_STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {renderChapterPicker()}
+              </div>
+            )}
 
             {activePage.kind === 'artwork' && (
               <div className="space-y-3">
@@ -1382,6 +1520,36 @@ export function InspectorSidebar({
                   <p className="text-[10.5px] text-slate-500 leading-snug">
                     Covers live in Book Specs. Cutout lines appear on FRONT pages (including interior p.1–2 and coloring sheets) when enabled — never on BACK pages.
                   </p>
+                </div>
+              )}
+
+              {activePage.kind !== 'title' && activePage.kind !== 'index' && activePage.kind !== 'backing' && (
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-slate-800">
+                      Starts a new chapter in Index
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(activePage.isChapterStart)}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { isChapterStart: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-blue-700 rounded"
+                    />
+                  </label>
+                  {indexPageInBook?.indexStyle === 'glossary' && activePage.isChapterStart && (
+                    <input
+                      type="text"
+                      aria-label="Glossary note for chapter"
+                      placeholder="Short glossary description..."
+                      value={activePage.glossaryNote || ''}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { glossaryNote: e.target.value })
+                      }
+                      className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded-md"
+                    />
+                  )}
                 </div>
               )}
 

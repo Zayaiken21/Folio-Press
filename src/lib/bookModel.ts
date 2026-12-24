@@ -10,11 +10,12 @@ import {
   type BookConfig,
   type BookFormatType,
   type FontFamilyId,
+  type IndexStyle,
   type KdpMetrics,
   type PageTypography,
 } from './kdpSpecs';
 
-export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
+export type PageKind = 'title' | 'index' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
 
 export type ActivityTemplateId =
   | 'scissor_waves'
@@ -31,7 +32,7 @@ export type ImageFitMode = 'contain' | 'cover_frame' | 'blend_trim' | 'cover_ble
 
 export type PageRole = 'front_cover' | 'back_cover' | 'interior';
 
-export type ActivityType = 'cutout' | 'coloring' | 'cutout_and_color' | 'activity' | 'story' | 'title';
+export type ActivityType = 'cutout' | 'coloring' | 'cutout_and_color' | 'activity' | 'story' | 'title' | 'index';
 
 export interface BookPageItem {
   id: string;
@@ -76,6 +77,10 @@ export interface BookPageItem {
   storyImageNaturalHeight?: number;
   // When true on a title page, hides the mirrored Front Cover artwork (unless cleared)
   hideTitleArt?: boolean;
+  // Index / Contents / Glossary configuration & chapter marker
+  indexStyle?: IndexStyle;
+  isChapterStart?: boolean;
+  glossaryNote?: string;
 }
 
 export const FONT_FAMILY_OPTIONS: Array<{
@@ -163,6 +168,146 @@ export function resolveTitlePageArtUrl(
   return frontOverride || config.coverImageUrl || undefined;
 }
 
+export interface ComputedIndexEntry {
+  pageId: string;
+  title: string;
+  startPage: number;
+  endPage: number;
+  rangeLabel: string;
+  note: string;
+  isExplicit: boolean;
+}
+
+export const INDEX_STYLE_OPTIONS: Array<{
+  id: IndexStyle;
+  label: string;
+  heading: string;
+}> = [
+  { id: 'contents', label: 'Table of Contents', heading: 'Contents' },
+  { id: 'index', label: 'Index', heading: 'Index' },
+  { id: 'glossary', label: 'Glossary', heading: 'Glossary' },
+];
+
+export function getDefaultIndexHeading(style?: IndexStyle): string {
+  return INDEX_STYLE_OPTIONS.find((o) => o.id === (style ?? 'contents'))?.heading ?? 'Contents';
+}
+
+export function getEligibleChapterPages(sequence: RenderedSpreadPage[]): Array<{
+  pageId: string;
+  pageNumber: number;
+  title: string;
+  isChapterStart: boolean;
+}> {
+  const seen = new Set<string>();
+  const out: Array<{ pageId: string; pageNumber: number; title: string; isChapterStart: boolean }> = [];
+  for (const s of sequence) {
+    if (s.isAutoInsertedBacking) continue;
+    if (s.item.kind === 'title' || s.item.kind === 'index' || s.item.kind === 'backing') continue;
+    if (seen.has(s.item.id)) continue;
+    seen.add(s.item.id);
+    out.push({
+      pageId: s.item.id,
+      pageNumber: s.pageNumber,
+      title: (s.item.title || `Page ${s.pageNumber}`).trim(),
+      isChapterStart: Boolean(s.item.isChapterStart),
+    });
+  }
+  return out;
+}
+
+const CHAPTER_TITLE_REGEX = /^(chapter|ch\.?|part|section|story|act|prologue|epilogue|unit|lesson|introduction|intro|conclusion)\b/i;
+
+/**
+ * Computes live chapter/section page ranges straight from the rendered PDF page sequence.
+ * Example: Chapter 1 on p.3, Chapter 2 on p.10, last content page p.14 -> "pg 3–9", "pg 10–14".
+ */
+export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedIndexEntry[] {
+  const contentPages = sequence.filter(
+    (s) =>
+      !s.isAutoInsertedBacking &&
+      s.item.kind !== 'title' &&
+      s.item.kind !== 'index' &&
+      s.item.kind !== 'backing'
+  );
+  if (contentPages.length === 0) return [];
+
+  const explicitStarts = contentPages.filter((s) => s.item.isChapterStart);
+  const isExplicit = explicitStarts.length > 0;
+  let starts = explicitStarts;
+
+  if (!isExplicit) {
+    const regexMatches = contentPages.filter((s) => CHAPTER_TITLE_REGEX.test((s.item.title || '').trim()));
+    starts = regexMatches.length > 0 ? regexMatches : [contentPages[0]];
+  }
+
+  // Deduplicate by item.id preserving page order
+  const dedupedStarts: RenderedSpreadPage[] = [];
+  const seenIds = new Set<string>();
+  for (const s of starts) {
+    if (seenIds.has(s.item.id)) continue;
+    seenIds.add(s.item.id);
+    dedupedStarts.push(s);
+  }
+
+  const lastContentPageNum = contentPages[contentPages.length - 1].pageNumber;
+
+  return dedupedStarts.map((startEntry, idx) => {
+    const startPage = startEntry.pageNumber;
+    const nextStart = dedupedStarts[idx + 1];
+    const rawEnd = nextStart ? nextStart.pageNumber - 1 : lastContentPageNum;
+    const endPage = Math.max(startPage, rawEnd);
+    const rangeLabel = startPage === endPage ? `pg ${startPage}` : `pg ${startPage}–${endPage}`;
+    return {
+      pageId: startEntry.item.id,
+      title: (startEntry.item.title || `Section ${idx + 1}`).trim(),
+      startPage,
+      endPage,
+      rangeLabel,
+      note: (startEntry.item.glossaryNote || startEntry.item.caption || '').trim(),
+      isExplicit,
+    };
+  });
+}
+
+/**
+ * Inserts an Index / Contents / Glossary page cleanly right after Page 1 (Title Page).
+ * If one already exists, keeps it and updates its style.
+ */
+export function insertOrUpdateIndexPage(
+  pages: BookPageItem[],
+  style: IndexStyle
+): BookPageItem[] {
+  const existingIdx = pages.findIndex((p) => p.kind === 'index');
+  if (existingIdx >= 0) {
+    const copy = [...pages];
+    copy[existingIdx] = {
+      ...copy[existingIdx],
+      indexStyle: style,
+      title: getDefaultIndexHeading(style),
+    };
+    return copy;
+  }
+  const indexPage = makeDefaultPage({
+    id: `page-index-${Date.now()}`,
+    kind: 'index',
+    role: 'interior',
+    activityType: 'index',
+    indexStyle: style,
+    title: getDefaultIndexHeading(style),
+    caption: '',
+    category: 'Front Matter',
+    isTearOut: false,
+    isFrontPage: true,
+    scaleMode: 'contain',
+    showHeaderText: false,
+  });
+  const titleIdx = pages.findIndex((p) => p.kind === 'title');
+  const insertAt = titleIdx >= 0 ? titleIdx + 1 : 0;
+  const copy = [...pages];
+  copy.splice(insertAt, 0, indexPage);
+  return copy;
+}
+
 export function resolvePageTypography(
   page: BookPageItem,
   config: BookConfig
@@ -172,9 +317,9 @@ export function resolvePageTypography(
   const t = page.typography;
   return {
     fontFamily: t?.fontFamily ?? fallbackFamily,
-    titleSizePt: t?.titleSizePt ?? (page.kind === 'title' ? 26 : page.kind === 'story_text' ? 20 : 10),
-    bodySizePt: t?.bodySizePt ?? (page.kind === 'story_text' ? 11.5 : page.kind === 'backing' ? 13.5 : 9),
-    textAlign: t?.textAlign ?? (page.kind === 'story_text' ? 'left' : 'center'),
+    titleSizePt: t?.titleSizePt ?? (page.kind === 'title' ? 26 : page.kind === 'index' ? 22 : page.kind === 'story_text' ? 20 : 10),
+    bodySizePt: t?.bodySizePt ?? (page.kind === 'story_text' ? 11.5 : page.kind === 'index' ? 11 : page.kind === 'backing' ? 13.5 : 9),
+    textAlign: t?.textAlign ?? (page.kind === 'story_text' ? 'left' : page.kind === 'index' ? 'left' : 'center'),
     textColor: t?.textColor ?? '#0f172a',
     isBold: t?.isBold ?? false,
     isItalic: t?.isItalic ?? false,
@@ -378,7 +523,12 @@ export function shouldShowCutoutLine(
 ): boolean {
   if (config.formatType !== 'kids_cutout') return false;
   if (page.item.role === 'front_cover' || page.item.role === 'back_cover') return false;
-  if (page.item.kind === 'backing' || page.item.kind === 'title' || page.item.kind === 'story_text') {
+  if (
+    page.item.kind === 'backing' ||
+    page.item.kind === 'title' ||
+    page.item.kind === 'index' ||
+    page.item.kind === 'story_text'
+  ) {
     return false;
   }
   if (page.item.isFrontPage) return false;
@@ -403,6 +553,7 @@ export function computePageBoxIn(
   const isFrontSide = isPageOnFrontSide(page.side, config.readingDirection);
   const isFrontOpeningPage =
     page.item.kind === 'title' ||
+    page.item.kind === 'index' ||
     Boolean(page.item.isFrontPage) ||
     page.item.role === 'front_cover' ||
     page.item.role === 'back_cover';
@@ -447,7 +598,10 @@ export function computePageBoxIn(
 
   // Reserve space strictly inside the safe area for running page numbers so numbers never overlap artwork or sit outside margins
   const showsPageNumber =
-    config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'backing';
+    config.showPageNumbers &&
+    page.item.kind !== 'title' &&
+    page.item.kind !== 'index' &&
+    page.item.kind !== 'backing';
   const pageNumberReserve = showsPageNumber ? 0.24 : 0;
   const pageNumberY = Math.min(
     metrics.pdfHeight - minBottom - 0.06,
@@ -741,6 +895,9 @@ export function isStarterPlaceholderPage(page: BookPageItem): boolean {
   if (page.kind === 'title') {
     return page.id.startsWith('page-title-');
   }
+  if (page.kind === 'index') {
+    return page.id.startsWith('page-index-');
+  }
   const trimmedBody = (page.bodyText ?? '').trim();
   if (page.kind === 'story_text') {
     return (
@@ -821,14 +978,29 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         showHeaderText: false,
       }),
       makeDefaultPage({
-        id: `page-story-1-${now + 1}`,
+        id: `page-index-${now + 1}`,
+        kind: 'index',
+        role: 'interior',
+        activityType: 'index',
+        indexStyle: 'contents',
+        title: 'Contents',
+        caption: '',
+        category: 'Front Matter',
+        isTearOut: false,
+        isFrontPage: true,
+        scaleMode: 'contain',
+        showHeaderText: false,
+      }),
+      makeDefaultPage({
+        id: `page-story-1-${now + 2}`,
         kind: 'story_text',
         role: 'interior',
         activityType: 'story',
-        title: 'Page 1',
+        title: 'Chapter 1',
         caption: '',
-        bodyText: 'Once upon a time, a bright new adventure began. Open the Story Editor to format fonts and add illustrations right alongside your words.',
+        bodyText: STARTER_STORY_TEXT,
         category: 'Story Page',
+        isChapterStart: true,
         isTearOut: false,
         scaleMode: 'contain',
         showHeaderText: true,
@@ -852,14 +1024,29 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
       showHeaderText: false,
     }),
     makeDefaultPage({
-      id: `page-ch-1-${now + 1}`,
+      id: `page-index-${now + 1}`,
+      kind: 'index',
+      role: 'interior',
+      activityType: 'index',
+      indexStyle: 'contents',
+      title: 'Contents',
+      caption: '',
+      category: 'Front Matter',
+      isTearOut: false,
+      isFrontPage: true,
+      scaleMode: 'contain',
+      showHeaderText: false,
+    }),
+    makeDefaultPage({
+      id: `page-ch-1-${now + 2}`,
       kind: 'story_text',
       role: 'interior',
       activityType: 'story',
       title: 'Chapter 1',
       caption: '',
-      bodyText: 'Start typing your chapter text here. Open the Story Editor for full writing controls, custom fonts, text colors, and inline images that match your Amazon KDP PDF 1:1.',
+      bodyText: STARTER_REGULAR_TEXT,
       category: 'Text Page',
+      isChapterStart: true,
       isTearOut: false,
       scaleMode: 'contain',
       showHeaderText: true,

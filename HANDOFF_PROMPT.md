@@ -51,6 +51,7 @@ You are continuing engineering on **FolioPress — KDP Book Formatting Studio**,
 - Mirrored Front Cover artwork automatically onto interior Title Pages across every book format (`kids_cutout`, `kids_story`, `regular`) using shared `resolveTitlePageArtUrl()`, rendered 1:1 in both `PageSheet.tsx` and 300 DPI baked `pdfExport.ts` with per-page override & hide/show controls.
 - Made every page type (`title`, `artwork`, `svg_activity`, `practice`, `story_text`, `backing`) directly editable from both `InspectorSidebar.tsx` and `TearOutGallery.tsx` (with synced Book Title/Subtitle/Author + Title Art upload/override/hide controls and direct jump-to-`Selected Page` editing).
 - Softened all dimension readouts (`Safe`, `Gutter`, `HANG FRAME`, `CUT OUT BOOK`, top metrics strip, `KDP Dimensions` sidebar box, Cover Wrap overlays, and Gallery subtitle) while keeping every readout in its exact original position.
+- Added auto-calculated **Contents / Index / Glossary** page (`kind: 'index'`, placed automatically on Page 2 right after Title Page for Story & Regular books) computing live rendered PDF page ranges (e.g., `pg 3–9`) in both `PageSheet.tsx` and 300 DPI baked `pdfExport.ts`, controlled by a single **Start a New Chapter on Page** dropdown (no duplicate buttons).
 
 ## Suggested Next Enhancements (Pick Up Here)
 - Add optional printable hanging-hole guide mark sizing toggle (round hole punch vs. pin dot) for `kids_cutout` hang frames.
