@@ -67,6 +67,7 @@ export interface BookConfig {
   showScissorIcon: boolean;
   showCornerMarks: boolean;
   showHeaderLabels: boolean;
+  coverImageUrl?: string;
 }
 
 export interface KdpMetrics {

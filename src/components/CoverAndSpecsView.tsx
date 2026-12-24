@@ -1,4 +1,4 @@
-import { Download } from 'lucide-react';
+import { Download, Upload } from 'lucide-react';
 import {
   GUTTER_TABLE,
   computeKdpMetrics,
@@ -20,6 +20,7 @@ interface CoverAndSpecsViewProps {
   backHeading?: string;
   backText?: string;
   isExporting?: boolean;
+  onUploadCoverImage?: () => void;
   onDownloadCoverPdf?: () => void;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
 }
@@ -32,6 +33,7 @@ export function CoverAndSpecsView({
   backHeading,
   backText,
   isExporting = false,
+  onUploadCoverImage,
   onDownloadCoverPdf,
   onUpdateConfig,
 }: CoverAndSpecsViewProps) {
@@ -164,6 +166,16 @@ export function CoverAndSpecsView({
               {' · '}
               Spine: {metrics.spineWidth.toFixed(3)} in
             </p>
+            {onUploadCoverImage && (
+              <button
+                type="button"
+                onClick={onUploadCoverImage}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-slate-300 rounded-md whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                Cover Art
+              </button>
+            )}
             {onDownloadCoverPdf && (
               <button
                 type="button"

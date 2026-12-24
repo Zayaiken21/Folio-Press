@@ -23,6 +23,7 @@ import {
   type ComplianceCheck,
 } from './lib/kdpSpecs';
 import {
+  DEFAULT_COLOR_COVER_URL,
   buildCompleteManuscriptSequence,
   buildRenderedSequence,
   createNewDraft,
@@ -79,6 +80,7 @@ export default function App() {
 
   const bulkInputRef = useRef<HTMLInputElement>(null);
   const singleInputRef = useRef<HTMLInputElement>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetPageIdRef = useRef<string | null>(null);
 
   const activeDraft: BookDraft | null = useMemo(() => {
@@ -290,6 +292,19 @@ export default function App() {
     setNotice({
       kind: 'success',
       text: `Image fitted to ${fitW.toFixed(2)} × ${fitH.toFixed(2)} in.`,
+    });
+  };
+
+  const handleCoverInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const parsed = await readImageFile(file);
+    if (!parsed) return;
+    handleUpdateConfig({ coverImageUrl: parsed.dataUrl });
+    setNotice({
+      kind: 'success',
+      text: 'Updated full-color front cover artwork.',
     });
   };
 
@@ -541,13 +556,16 @@ export default function App() {
     const minP = getMinPages(draft.config.binding, draft.config.paperType);
     const fullSeq = buildCompleteManuscriptSequence(draft.pages, draft.config, minP);
     const m = computeKdpMetrics(draft.config, fullSeq.length);
-    const firstArt = draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
+    const coverArtUrl =
+      draft.config.coverImageUrl ||
+      (draft.config.formatType === 'kids_cutout' ? DEFAULT_COLOR_COVER_URL : undefined) ||
+      draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
     const backOwner = draft.pages.find((p) => p.backText?.trim());
     setIsExporting(true);
     setExportProgress('Building cover...');
     try {
       await exportKdpCoverWrapPdf(draft.config, m, {
-        frontImageUrl: firstArt,
+        frontImageUrl: coverArtUrl,
         backHeading: backOwner?.backHeading || 'About This Book',
         backText: backOwner?.backText || draft.config.subtitle,
         pageCountOverride: fullSeq.length,
@@ -582,6 +600,13 @@ export default function App() {
         type="file"
         accept="image/png,image/jpeg,image/webp"
         onChange={handleSingleInputChange}
+        className="sr-only"
+      />
+      <input
+        ref={coverInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleCoverInputChange}
         className="sr-only"
       />
 
@@ -703,10 +728,15 @@ export default function App() {
                 config={config}
                 metrics={metrics}
                 renderedPageCount={sequence.length}
-                frontImageUrl={pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl}
+                frontImageUrl={
+                  config.coverImageUrl ||
+                  (config.formatType === 'kids_cutout' ? DEFAULT_COLOR_COVER_URL : undefined) ||
+                  pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl
+                }
                 backHeading={pages.find((p) => p.backText?.trim())?.backHeading}
                 backText={pages.find((p) => p.backText?.trim())?.backText}
                 isExporting={isExporting}
+                onUploadCoverImage={() => coverInputRef.current?.click()}
                 onDownloadCoverPdf={() => exportCoverWrapPdf(activeDraft)}
                 onUpdateConfig={handleUpdateConfig}
               />

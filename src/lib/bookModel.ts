@@ -9,6 +9,9 @@ import {
   type BookFormatType,
 } from './kdpSpecs';
 import firstCutoutGodUrl from '../assets/images/first_cutout_god_1798136434715.jpg';
+import coverCreationColorUrl from '../assets/images/cover_creation_color_1798137711201.jpg';
+
+export const DEFAULT_COLOR_COVER_URL = coverCreationColorUrl;
 
 export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
 
