@@ -1,5 +1,5 @@
 import { GState, jsPDF } from 'jspdf';
-import type { BookConfig, KdpMetrics } from './kdpSpecs';
+import type { BookConfig, CutLineStyle, CutLineWeight, KdpMetrics } from './kdpSpecs';
 import {
   buildActivitySvgMarkup,
   type RenderedSpreadPage,
@@ -8,6 +8,109 @@ import {
 export interface PdfExportOptions {
   includeGuides: boolean;
   onProgress?: (current: number, total: number) => void;
+}
+
+const WEIGHT_IN: Record<CutLineWeight, number> = {
+  fine: 0.008,
+  standard: 0.015,
+  bold: 0.025,
+};
+
+function getDashPattern(style: CutLineStyle, weight: CutLineWeight): number[] {
+  const mult = weight === 'bold' ? 1.2 : weight === 'fine' ? 0.85 : 1;
+  if (style === 'dotted') return [0.018 * mult, 0.048 * mult];
+  if (style === 'dashed') return [0.09 * mult, 0.055 * mult];
+  // Precision alternating long-short tear perforation
+  return [0.115 * mult, 0.045 * mult, 0.02 * mult, 0.045 * mult];
+}
+
+/**
+ * Draws a crisp, resolution-independent vector scissor glyph centered at (cx, cy)
+ * oriented vertically so the blades point straight along the cut line.
+ */
+function drawVectorScissors(
+  pdf: jsPDF,
+  cx: number,
+  cy: number,
+  sizeIn: number,
+  pointingDown = true
+): void {
+  const s = sizeIn;
+  const dir = pointingDown ? 1 : -1;
+
+  // Clean white knockout halo so the icon stays razor-sharp against any edge
+  pdf.setFillColor(255, 255, 255);
+  pdf.circle(cx, cy, s * 0.62, 'F');
+
+  pdf.setDrawColor(15, 23, 42);
+  pdf.setFillColor(15, 23, 42);
+  pdf.setLineWidth(Math.max(0.009, s * 0.075));
+  pdf.setLineDashPattern([], 0);
+
+  // Two angled finger-loop handles
+  const loopY = cy - dir * s * 0.28;
+  const loopRx = s * 0.145;
+  const loopRy = s * 0.175;
+  pdf.ellipse(cx - s * 0.19, loopY, loopRx, loopRy, 'S');
+  pdf.ellipse(cx + s * 0.19, loopY, loopRx, loopRy, 'S');
+
+  // Crossed scissor blades converging at pivot and extending down the cut line
+  const pivotY = cy + dir * s * 0.02;
+  const tipY = cy + dir * s * 0.44;
+  pdf.line(cx - s * 0.12, loopY + dir * s * 0.15, cx + s * 0.085, tipY);
+  pdf.line(cx + s * 0.12, loopY + dir * s * 0.15, cx - s * 0.085, tipY);
+
+  // Inner subtle highlight pivot pin
+  pdf.setFillColor(255, 255, 255);
+  pdf.circle(cx, pivotY, s * 0.036, 'F');
+  pdf.setDrawColor(15, 23, 42);
+  pdf.circle(cx, pivotY, s * 0.036, 'S');
+}
+
+function drawCutChevron(
+  pdf: jsPDF,
+  cx: number,
+  cy: number,
+  halfW: number,
+  height: number,
+  pointingDown = true
+): void {
+  const dir = pointingDown ? 1 : -1;
+  pdf.setFillColor(30, 41, 59);
+  pdf.triangle(
+    cx - halfW,
+    cy - dir * (height / 2),
+    cx + halfW,
+    cy - dir * (height / 2),
+    cx,
+    cy + dir * (height / 2),
+    'F'
+  );
+}
+
+function drawCornerTicks(
+  pdf: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  len = 0.15
+): void {
+  pdf.setDrawColor(100, 116, 139);
+  pdf.setLineWidth(0.008);
+  pdf.setLineDashPattern([], 0);
+  // Top-left
+  pdf.line(x, y, x + len, y);
+  pdf.line(x, y, x, y + len);
+  // Top-right
+  pdf.line(x + w - len, y, x + w, y);
+  pdf.line(x + w, y, x + w, y + len);
+  // Bottom-left
+  pdf.line(x, y + h, x + len, y + h);
+  pdf.line(x, y + h - len, x, y + h);
+  // Bottom-right
+  pdf.line(x + w - len, y + h, x + w, y + h);
+  pdf.line(x + w, y + h - len, x + w, y + h);
 }
 
 async function loadImageTransformed(
@@ -36,7 +139,7 @@ async function loadImageTransformed(
       ctx.rotate((rot * Math.PI) / 180);
       ctx.drawImage(img, -srcW / 2, -srcH / 2, srcW, srcH);
       resolve({
-        dataUrl: canvas.toDataURL('image/jpeg', 0.92),
+        dataUrl: canvas.toDataURL('image/jpeg', 0.94),
         width: canvas.width,
         height: canvas.height,
       });
@@ -94,7 +197,21 @@ export async function exportKdpPdf(
     compress: true,
   });
 
+  pdf.setProperties({
+    title: config.title || 'KDP Book Interior',
+    author: config.author || 'FolioPress Author',
+    subject: `Amazon KDP ${config.binding} (${metrics.trimWidth}x${metrics.trimHeight} in${config.hasBleed ? ' + Bleed' : ''})`,
+    creator: 'FolioPress KDP Studio',
+  });
+
   const total = sequence.length;
+  const cutLineMode = config.cutLineMode ?? 'single_edge';
+  const cutLineSide = config.cutLineSide ?? 'flip_edge';
+  const cutLineStyle = config.cutLineStyle ?? 'perforated';
+  const cutLineWeight = config.cutLineWeight ?? 'standard';
+  const showScissorIcon = config.showScissorIcon ?? true;
+  const showCornerMarks = config.showCornerMarks ?? false;
+  const showHeaderLabels = config.showHeaderLabels ?? false;
 
   for (let i = 0; i < total; i++) {
     if (i > 0) {
@@ -121,13 +238,21 @@ export async function exportKdpPdf(
     const frameW = Math.max(0.5, metrics.pdfWidth - (showCutoutFrame ? tearLeft + tearRight : leftMargin + rightMargin));
     const frameH = Math.max(0.5, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin);
 
+    // Pure white page background
     pdf.setFillColor(255, 255, 255);
     pdf.rect(0, 0, metrics.pdfWidth, metrics.pdfHeight, 'F');
 
     if (page.item.kind === 'title') {
-      pdf.setDrawColor(15, 23, 42);
-      pdf.setLineWidth(0.015);
-      pdf.rect(leftMargin + 0.15, metrics.topMargin + 0.2, metrics.pdfWidth - leftMargin - rightMargin - 0.3, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin - 0.4);
+      if (config.formatType !== 'regular') {
+        pdf.setDrawColor(15, 23, 42);
+        pdf.setLineWidth(0.015);
+        pdf.rect(
+          leftMargin + 0.15,
+          metrics.topMargin + 0.2,
+          metrics.pdfWidth - leftMargin - rightMargin - 0.3,
+          metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin - 0.4
+        );
+      }
 
       const cx = leftMargin + (metrics.pdfWidth - leftMargin - rightMargin) / 2;
       pdf.setTextColor(15, 23, 42);
@@ -144,7 +269,7 @@ export async function exportKdpPdf(
         pdf.text(subLines, cx, metrics.pdfHeight * 0.48, { align: 'center' });
       }
 
-      if (config.formatType !== 'regular') {
+      if (config.formatType === 'kids_cutout') {
         const boxW = Math.min(4.4, frameW - 0.8);
         const boxX = cx - boxW / 2;
         const boxY = metrics.pdfHeight * 0.6;
@@ -181,22 +306,32 @@ export async function exportKdpPdf(
       const bodyLines = pdf.splitTextToSize(page.item.bodyText || '', frameW - 0.2);
       pdf.text(bodyLines, frameX + 0.1, frameY + 0.98);
     } else if (page.item.kind === 'backing') {
-      // Intentionally clean blank reverse sheet
+      // Intentionally clean blank reverse sheet for one-sided cutout printing
     } else {
-      const showHeader = config.showTearOutCaption && page.item.showHeaderText && showCutoutFrame;
-      const hasCutoutCaption = showCutoutFrame && config.showTearOutCaption && Boolean(page.item.caption);
-      const hasStoryCaption = config.formatType === 'kids_story' && Boolean(page.item.caption);
-      const headerReserve = showHeader ? 0.4 : 0.08;
-      const footerReserve = hasCutoutCaption ? 0.34 : 0.08;
+      const renderHeader = showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
+      const renderCutoutCaption = showCutoutFrame && showHeaderLabels && Boolean(page.item.caption?.trim());
+      const hasStoryCaption = config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
+
+      const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
+      const cutOnRightEdge =
+        cutLineSide === 'flip_edge' ? isRecto : !isRecto;
+
+      const edgePaddingLeft = isSingleEdge && !cutOnRightEdge ? 0.22 : 0.08;
+      const edgePaddingRight = isSingleEdge && cutOnRightEdge ? 0.22 : 0.08;
+      const headerReserve = renderHeader ? 0.42 : 0.06;
+      const footerReserve = renderCutoutCaption ? 0.38 : 0.06;
 
       const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
-      const boxX = isFullBleed ? 0 : frameX + (showCutoutFrame ? 0.1 : 0);
+      const boxX = isFullBleed ? 0 : frameX + (showCutoutFrame ? edgePaddingLeft : 0);
       const boxY = isFullBleed ? 0 : frameY + (showCutoutFrame ? headerReserve : 0);
-      const boxW = isFullBleed ? metrics.pdfWidth : frameW - (showCutoutFrame ? 0.2 : 0);
+      const boxW = isFullBleed
+        ? metrics.pdfWidth
+        : Math.max(0.5, frameW - (showCutoutFrame ? edgePaddingLeft + edgePaddingRight : 0));
       const boxH = isFullBleed
         ? metrics.pdfHeight
-        : frameH - (showCutoutFrame ? headerReserve + footerReserve : 0);
+        : Math.max(0.5, frameH - (showCutoutFrame ? headerReserve + footerReserve : 0));
 
+      // 1. Place artwork inside clean clip rect
       if (page.item.kind === 'artwork' && page.item.imageUrl) {
         try {
           const loaded = await loadImageTransformed(page.item.imageUrl, page.item.imageRotation || 0);
@@ -231,7 +366,6 @@ export async function exportKdpPdf(
           const drawX = boxX + (boxW - drawW) / 2 + offX;
           const drawY = boxY + (boxH - drawH) / 2 + offY;
 
-          // Clip strictly to the target box so zoomed/panned images stay cleanly framed
           pdf.saveGraphicsState();
           pdf.rect(boxX, boxY, boxW, boxH, null);
           pdf.clip();
@@ -264,33 +398,99 @@ export async function exportKdpPdf(
         pdf.addImage(pngData, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
       }
 
-      if (showCutoutFrame && config.showCutLine) {
-        pdf.setDrawColor(71, 85, 105);
-        pdf.setLineWidth(0.014);
-        const dash = config.cutLineStyle === 'dotted' ? [0.03, 0.05] : [0.1, 0.07];
-        pdf.setLineDashPattern(dash, 0);
-        pdf.rect(frameX, frameY, frameW, frameH);
-        pdf.setLineDashPattern([], 0);
+      // 2. Optional precision corner registration marks around artwork box
+      if (showCutoutFrame && showCornerMarks && !isFullBleed) {
+        drawCornerTicks(pdf, boxX, boxY, boxW, boxH, 0.14);
       }
 
-      if (showHeader) {
-        pdf.setTextColor(51, 65, 85);
+      // 3. Advanced vector cut-line system
+      if (showCutoutFrame && config.showCutLine && cutLineMode !== 'none') {
+        const strokeW = WEIGHT_IN[cutLineWeight];
+        const dash = getDashPattern(cutLineStyle, cutLineWeight);
+
+        if (cutLineMode === 'single_edge') {
+          const lineX = cutOnRightEdge ? frameX + frameW : frameX;
+          const lineTop = Math.max(0.14, bleed + 0.1);
+          const lineBottom = metrics.pdfHeight - Math.max(0.14, bleed + 0.1);
+
+          // Main vertical precision perforation path
+          pdf.setDrawColor(30, 41, 59);
+          pdf.setLineWidth(strokeW);
+          pdf.setLineDashPattern(dash, 0);
+          pdf.line(lineX, lineTop, lineX, lineBottom);
+          pdf.setLineDashPattern([], 0);
+
+          // Subtle horizontal stop-bars at top & bottom trim clearance
+          pdf.setDrawColor(148, 163, 184);
+          pdf.setLineWidth(0.008);
+          pdf.line(lineX - 0.06, lineTop, lineX + 0.06, lineTop);
+          pdf.line(lineX - 0.06, lineBottom, lineX + 0.06, lineBottom);
+
+          // Scissor icon + start arrow near upper path
+          if (showScissorIcon) {
+            const scissorY = lineTop + 0.48;
+            drawVectorScissors(pdf, lineX, scissorY, 0.34, true);
+            drawCutChevron(pdf, lineX, scissorY + 0.28, 0.045, 0.065, true);
+            drawCutChevron(pdf, lineX, lineBottom - 0.18, 0.04, 0.06, true);
+          }
+
+          // Refined vertical micro-label dead-centered on the perforation line
+          const labelY = metrics.pdfHeight / 2;
+          pdf.setFont('helvetica', 'bold');
+          pdf.setFontSize(5.5);
+          const labelText = cutLineSide === 'flip_edge' ? 'CUT  HERE' : 'TEAR  HERE';
+          const textW = pdf.getTextWidth(labelText);
+          const gapH = textW + 0.28;
+          pdf.setFillColor(255, 255, 255);
+          pdf.rect(lineX - 0.06, labelY - gapH / 2, 0.12, gapH, 'F');
+          pdf.setTextColor(71, 85, 105);
+          pdf.text(
+            labelText,
+            lineX,
+            cutOnRightEdge ? labelY - textW / 2 : labelY + textW / 2,
+            {
+              baseline: 'middle',
+              angle: cutOnRightEdge ? 270 : 90,
+            }
+          );
+        } else if (cutLineMode === 'frame') {
+          pdf.setDrawColor(30, 41, 59);
+          pdf.setLineWidth(strokeW);
+          pdf.setLineDashPattern(dash, 0);
+          pdf.rect(frameX, frameY, frameW, frameH);
+          pdf.setLineDashPattern([], 0);
+
+          if (showScissorIcon) {
+            const scissorX = cutOnRightEdge ? frameX + frameW : frameX;
+            drawVectorScissors(pdf, scissorX, frameY + 0.48, 0.32, true);
+            drawCutChevron(pdf, scissorX, frameY + 0.76, 0.04, 0.06, true);
+          }
+        }
+      }
+
+      // 4. Optional clean editorial header & caption (only when enabled)
+      if (renderHeader) {
+        pdf.setTextColor(15, 23, 42);
         pdf.setFont('helvetica', 'bold');
-        pdf.setFontSize(10);
-        pdf.text(page.item.title, frameX + 0.14, frameY + 0.24);
-        pdf.setFont('helvetica', 'normal');
-        pdf.setFontSize(7.5);
-        pdf.setTextColor(100, 116, 139);
-        pdf.text('Cut on dashed line', frameX + frameW - 0.14, frameY + 0.24, { align: 'right' });
+        pdf.setFontSize(9.5);
+        pdf.text(page.item.title.trim(), boxX + 0.04, frameY + 0.22);
+        pdf.setDrawColor(226, 232, 240);
+        pdf.setLineWidth(0.008);
+        pdf.setLineDashPattern([], 0);
+        pdf.line(boxX + 0.04, frameY + 0.31, boxX + boxW - 0.04, frameY + 0.31);
       }
 
-      if (hasCutoutCaption) {
+      if (renderCutoutCaption) {
+        pdf.setDrawColor(226, 232, 240);
+        pdf.setLineWidth(0.008);
+        pdf.setLineDashPattern([], 0);
+        pdf.line(boxX + 0.04, frameY + frameH - 0.3, boxX + boxW - 0.04, frameY + frameH - 0.3);
         pdf.setFont('helvetica', 'normal');
-        pdf.setFontSize(8);
-        pdf.setTextColor(100, 116, 139);
-        pdf.text(page.item.caption, frameX + frameW / 2, frameY + frameH - 0.12, {
+        pdf.setFontSize(8.5);
+        pdf.setTextColor(71, 85, 105);
+        pdf.text(page.item.caption.trim(), boxX + boxW / 2, frameY + frameH - 0.12, {
           align: 'center',
-          maxWidth: frameW - 0.3,
+          maxWidth: boxW - 0.2,
         });
       } else if (hasStoryCaption) {
         pdf.setFont('helvetica', 'normal');
@@ -306,7 +506,7 @@ export async function exportKdpPdf(
         const pillX = frameX + (frameW - pillW) / 2;
         const pillY = frameY + frameH - pillH - 0.12;
         pdf.setFillColor(255, 255, 255);
-        pdf.setGState(new GState({ opacity: 0.88 }));
+        pdf.setGState(new GState({ opacity: 0.9 }));
         pdf.roundedRect(pillX, pillY, pillW, pillH, 0.06, 0.06, 'F');
         pdf.setGState(new GState({ opacity: 1 }));
         pdf.setTextColor(15, 23, 42);
@@ -358,7 +558,7 @@ export async function exportKdpPdf(
       pdf.setFontSize(6.5);
       pdf.setTextColor(2, 132, 199);
       pdf.text(
-        `PROOF p.${page.pageNumber} (${page.side.toUpperCase()}) | ${config.binding.toUpperCase()} | ${showCutoutFrame ? 'CUTOUT' : 'SAFE'} ${frameW.toFixed(3)}x${frameH.toFixed(3)}in | GUTTER ${metrics.effectiveInsideMargin.toFixed(3)}in`,
+        `PROOF p.${page.pageNumber} (${page.side.toUpperCase()}) | ${config.binding.toUpperCase()} | ${showCutoutFrame ? `CUT:${cutLineMode.toUpperCase()}/${cutLineSide.toUpperCase()}` : 'SAFE'} ${frameW.toFixed(3)}x${frameH.toFixed(3)}in | GUTTER ${metrics.effectiveInsideMargin.toFixed(3)}in`,
         metrics.pdfWidth / 2,
         metrics.pdfHeight - 0.09,
         { align: 'center' }

@@ -86,12 +86,12 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
       makeDefaultPage({
         id: `page-cutout-1-${Date.now()}`,
         kind: 'artwork',
-        title: 'Page 1 — Cutout Sheet',
-        caption: 'Color & cut along the dashed line.',
+        title: 'Page 1',
+        caption: '',
         category: 'Empty Cutout Slot',
         isTearOut: true,
         scaleMode: 'contain',
-        showHeaderText: true,
+        showHeaderText: false,
       }),
     ];
   }
@@ -220,7 +220,13 @@ export function loadDeviceLibrary(): BookDraft[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return parsed as BookDraft[];
+    return (parsed as BookDraft[]).map((d) => ({
+      ...d,
+      config: {
+        ...DEFAULT_BOOK_CONFIG,
+        ...d.config,
+      },
+    }));
   } catch {
     return [];
   }

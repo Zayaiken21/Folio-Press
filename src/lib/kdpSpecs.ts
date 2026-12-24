@@ -13,6 +13,11 @@ export type CoverFinish = 'matte' | 'glossy';
 
 export type ReadingDirection = 'ltr' | 'rtl';
 
+export type CutLineMode = 'single_edge' | 'frame' | 'none';
+export type CutLineSide = 'flip_edge' | 'spine_edge';
+export type CutLineStyle = 'perforated' | 'dashed' | 'dotted';
+export type CutLineWeight = 'fine' | 'standard' | 'bold';
+
 export interface TrimPreset {
   id: string;
   label: string;
@@ -55,7 +60,13 @@ export interface BookConfig {
   customTopMargin: number;
   customBottomMargin: number;
   backingStyle: 'blank' | 'subtle_note';
-  cutLineStyle: 'dashed' | 'dotted';
+  cutLineMode: CutLineMode;
+  cutLineSide: CutLineSide;
+  cutLineStyle: CutLineStyle;
+  cutLineWeight: CutLineWeight;
+  showScissorIcon: boolean;
+  showCornerMarks: boolean;
+  showHeaderLabels: boolean;
 }
 
 export interface KdpMetrics {
@@ -133,6 +144,13 @@ export const BOOK_FORMAT_PRESETS: Record<
       hasBleed: false,
       tearOutClearance: 0.25,
       showCutLine: true,
+      cutLineMode: 'single_edge',
+      cutLineSide: 'flip_edge',
+      cutLineStyle: 'perforated',
+      cutLineWeight: 'standard',
+      showScissorIcon: true,
+      showCornerMarks: true,
+      showHeaderLabels: false,
       showTearOutCaption: true,
       showPageNumbers: false,
       singleSidedTearOut: true,
@@ -528,7 +546,13 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   customTopMargin: 0.375,
   customBottomMargin: 0.375,
   backingStyle: 'blank',
-  cutLineStyle: 'dashed',
+  cutLineMode: 'single_edge',
+  cutLineSide: 'flip_edge',
+  cutLineStyle: 'perforated',
+  cutLineWeight: 'standard',
+  showScissorIcon: true,
+  showCornerMarks: true,
+  showHeaderLabels: false,
 };
 
 export function getAvailableTrims(binding: BindingType): TrimPreset[] {

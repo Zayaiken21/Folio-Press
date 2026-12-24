@@ -225,14 +225,14 @@ export default function App() {
       newItems.push(
         makeDefaultPage({
           title: parsed.cleanName || 'Imported Page',
-          caption: config.formatType === 'kids_cutout' ? 'Color & cut along the dashed line.' : '',
+          caption: '',
           category: 'Imported Image',
           imageUrl: parsed.dataUrl,
           imageNaturalWidth: parsed.width,
           imageNaturalHeight: parsed.height,
           isTearOut: config.formatType === 'kids_cutout',
           scaleMode: config.formatType === 'kids_story' && config.hasBleed ? 'cover_bleed' : 'contain',
-          showHeaderText: config.formatType === 'kids_cutout',
+          showHeaderText: false,
         })
       );
     }
@@ -308,11 +308,11 @@ export default function App() {
   const handleAddEmptyCutoutPage = () => {
     const newPage = makeDefaultPage({
       title: `Page ${pages.length + 1}`,
-      caption: config.formatType === 'kids_cutout' ? 'Color & cut along the dashed line.' : '',
+      caption: '',
       category: config.formatType === 'kids_cutout' ? 'Empty Cutout Slot' : 'Empty Artwork Page',
       isTearOut: config.formatType === 'kids_cutout',
       scaleMode: config.formatType === 'kids_story' && config.hasBleed ? 'cover_bleed' : 'contain',
-      showHeaderText: config.formatType === 'kids_cutout',
+      showHeaderText: false,
     });
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newPage] }));
     setSelectedPageIndex(sequence.length);
@@ -378,10 +378,10 @@ export default function App() {
       extra.push(
         makeDefaultPage({
           title: `Page ${pages.length + i + 1}`,
-          caption: config.formatType === 'kids_cutout' ? 'Color & cut along the dashed line.' : '',
+          caption: '',
           category: config.formatType === 'kids_cutout' ? 'Empty Cutout Slot' : 'Empty Artwork Page',
           isTearOut: config.formatType === 'kids_cutout',
-          showHeaderText: config.formatType === 'kids_cutout',
+          showHeaderText: false,
         })
       );
     }

@@ -16,6 +16,10 @@ import {
   type BookConfig,
   type BookFormatType,
   type CoverFinish,
+  type CutLineMode,
+  type CutLineSide,
+  type CutLineStyle,
+  type CutLineWeight,
   type KdpMetrics,
   type PaperType,
   type ReadingDirection,
@@ -512,13 +516,13 @@ export function InspectorSidebar({
               </div>
 
               {isCutoutFormat && (
-                <>
+                <div className="space-y-3">
                   <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
                     <span className="flex items-center">
-                      <span className="font-medium text-slate-900">Dashed scissor line</span>
+                      <span className="font-medium text-slate-900">Print cut guide</span>
                       <InfoTip
-                        title="Printable Cut Line"
-                        description="Prints a dashed rectangle around each cutout page so kids know where to cut safely."
+                        title="Precision Cut Guide"
+                        description="Prints a vector perforation line right on your PDF. Switch between a single vertical edge line (recommended), a 4-side frame, or Off."
                       />
                     </span>
                     <input
@@ -526,6 +530,140 @@ export function InspectorSidebar({
                       checked={config.showCutLine}
                       onChange={(e) => onUpdateConfig({ showCutLine: e.target.checked })}
                       className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
+                    />
+                  </label>
+
+                  {config.showCutLine && (
+                    <>
+                      <div>
+                        <span className="block text-[11px] font-medium text-slate-600 mb-1">
+                          Cut Line Layout
+                        </span>
+                        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-md">
+                          {([
+                            ['single_edge', '1-Side'],
+                            ['frame', '4-Side'],
+                            ['none', 'Off'],
+                          ] as Array<[CutLineMode, string]>).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => onUpdateConfig({ cutLineMode: mode })}
+                              className={`py-1 text-[11px] font-semibold rounded transition-colors ${
+                                (config.cutLineMode ?? 'single_edge') === mode
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {(config.cutLineMode ?? 'single_edge') === 'single_edge' && (
+                        <div>
+                          <div className="flex items-center mb-1">
+                            <span className="text-[11px] font-medium text-slate-600">
+                              Cut Line Edge
+                            </span>
+                            <InfoTip
+                              title="Which Side Gets the Cut Line"
+                              description="Flip Edge puts the single line on the outer side you flip the page from. Spine Edge places it near the binding so one straight snip releases the whole sheet."
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
+                            {([
+                              ['flip_edge', 'Flip Edge'],
+                              ['spine_edge', 'Spine Edge'],
+                            ] as Array<[CutLineSide, string]>).map(([side, label]) => (
+                              <button
+                                key={side}
+                                type="button"
+                                onClick={() => onUpdateConfig({ cutLineSide: side })}
+                                className={`py-1 text-[11px] font-semibold rounded transition-colors ${
+                                  (config.cutLineSide ?? 'flip_edge') === side
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                            Line Pattern
+                          </label>
+                          <select
+                            value={config.cutLineStyle ?? 'perforated'}
+                            onChange={(e) =>
+                              onUpdateConfig({ cutLineStyle: e.target.value as CutLineStyle })
+                            }
+                            className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                          >
+                            <option value="perforated">Perforated</option>
+                            <option value="dashed">Dashed</option>
+                            <option value="dotted">Dotted</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                            Line Weight
+                          </label>
+                          <select
+                            value={config.cutLineWeight ?? 'standard'}
+                            onChange={(e) =>
+                              onUpdateConfig({ cutLineWeight: e.target.value as CutLineWeight })
+                            }
+                            className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                          >
+                            <option value="fine">Fine</option>
+                            <option value="standard">Standard</option>
+                            <option value="bold">Bold (Kids)</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center justify-between text-xs text-slate-700">
+                        <span className="font-medium text-slate-900">Vector scissor icon &amp; arrows</span>
+                        <input
+                          type="checkbox"
+                          checked={config.showScissorIcon ?? true}
+                          onChange={(e) => onUpdateConfig({ showScissorIcon: e.target.checked })}
+                          className="w-4 h-4 accent-blue-700 rounded"
+                        />
+                      </label>
+
+                      <label className="flex items-center justify-between text-xs text-slate-700">
+                        <span className="font-medium text-slate-900">Corner crop ticks</span>
+                        <input
+                          type="checkbox"
+                          checked={config.showCornerMarks ?? false}
+                          onChange={(e) => onUpdateConfig({ showCornerMarks: e.target.checked })}
+                          className="w-4 h-4 accent-blue-700 rounded"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  <label className="flex items-center justify-between text-xs text-slate-700">
+                    <span className="flex items-center">
+                      <span className="font-medium text-slate-900">Print page title &amp; caption</span>
+                      <InfoTip
+                        title="Clean Artwork Mode"
+                        description="Leave OFF so generic labels like Page 1 stay off your exported PDF. Turn ON when you want clean hairline-ruled titles and instructions printed above/below artwork."
+                      />
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={config.showHeaderLabels ?? false}
+                      onChange={(e) => onUpdateConfig({ showHeaderLabels: e.target.checked })}
+                      className="w-4 h-4 accent-blue-700 rounded"
                     />
                   </label>
 
@@ -555,7 +693,7 @@ export function InspectorSidebar({
                       className="w-full accent-blue-700"
                     />
                   </div>
-                </>
+                </div>
               )}
 
               <div>

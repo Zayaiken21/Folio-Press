@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ImagePlus, Scissors } from 'lucide-react';
-import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
+import { ImagePlus } from 'lucide-react';
+import type { BookConfig, CutLineWeight, KdpMetrics } from '../lib/kdpSpecs';
 import {
   buildActivitySvgMarkup,
   type RenderedSpreadPage,
@@ -27,6 +27,32 @@ interface PageSheetProps {
   compact?: boolean;
 }
 
+const WEIGHT_SCALE_IN: Record<CutLineWeight, number> = {
+  fine: 0.01,
+  standard: 0.018,
+  bold: 0.03,
+};
+
+function VectorScissorsSvg({ sizePx }: { sizePx: number }) {
+  return (
+    <svg
+      width={sizePx}
+      height={sizePx}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="block"
+    >
+      <circle cx="12" cy="12" r="11" fill="#ffffff" />
+      <ellipse cx="7.4" cy="6.4" rx="3.1" ry="3.6" stroke="#0f172a" strokeWidth="1.7" />
+      <ellipse cx="16.6" cy="6.4" rx="3.1" ry="3.6" stroke="#0f172a" strokeWidth="1.7" />
+      <line x1="9.2" y1="9.4" x2="14.2" y2="21.2" stroke="#0f172a" strokeWidth="1.9" strokeLinecap="round" />
+      <line x1="14.8" y1="9.4" x2="9.8" y2="21.2" stroke="#0f172a" strokeWidth="1.9" strokeLinecap="round" />
+      <circle cx="12" cy="12.6" r="1.05" fill="#ffffff" stroke="#0f172a" strokeWidth="1.2" />
+    </svg>
+  );
+}
+
 export function PageSheet({
   page,
   config,
@@ -42,6 +68,13 @@ export function PageSheet({
 
   const isCutoutMode = config.formatType === 'kids_cutout';
   const showCutoutFrame = isCutoutMode && page.item.isTearOut;
+  const cutLineMode = config.cutLineMode ?? 'single_edge';
+  const cutLineSide = config.cutLineSide ?? 'flip_edge';
+  const cutLineStyle = config.cutLineStyle ?? 'perforated';
+  const cutLineWeight = config.cutLineWeight ?? 'standard';
+  const showScissorIcon = config.showScissorIcon ?? true;
+  const showCornerMarks = config.showCornerMarks ?? false;
+  const showHeaderLabels = config.showHeaderLabels ?? false;
 
   const scale = widthPx / metrics.pdfWidth; // px per inch
   const heightPx = metrics.pdfHeight * scale;
@@ -75,6 +108,9 @@ export function PageSheet({
   const frameWIn = showCutoutFrame ? metrics.tearOutFrameWidth : metrics.safeWidth;
   const frameHIn = showCutoutFrame ? metrics.tearOutFrameHeight : metrics.safeHeight;
 
+  const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
+  const cutOnRightEdge = cutLineSide === 'flip_edge' ? isRecto : !isRecto;
+
   const svgMarkup = useMemo(() => {
     if (page.item.kind !== 'svg_activity' || !page.item.svgTemplateId) return null;
     return buildActivitySvgMarkup(page.item.svgTemplateId);
@@ -87,16 +123,31 @@ export function PageSheet({
     ? { left: 0, width: insideGutterPx }
     : { right: 0, width: insideGutterPx };
 
-  const showHeader = !compact && showCutoutFrame && config.showTearOutCaption && page.item.showHeaderText;
-  const showFooter =
-    !compact && Boolean(page.item.caption) && (showCutoutFrame ? config.showTearOutCaption : config.formatType === 'kids_story');
-  const dimHeaderOffsetPx = !compact && showCutoutFrame && guides.dimensions ? Math.max(18, 0.34 * scale) : 0;
-  const headerReservePx = showHeader ? dimHeaderOffsetPx + Math.max(16, 0.32 * scale) : dimHeaderOffsetPx + 0.08 * scale;
-  const footerReservePx = showFooter ? Math.max(16, 0.32 * scale) : 0.08 * scale;
+  const renderHeader = !compact && showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
+  const renderCutoutCaption = !compact && showCutoutFrame && showHeaderLabels && Boolean(page.item.caption?.trim());
+  const renderStoryCaption = !compact && config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
+
+  const headerReservePx = renderHeader ? Math.max(18, 0.36 * scale) : 0.06 * scale;
+  const footerReservePx = renderCutoutCaption ? Math.max(16, 0.34 * scale) : 0.06 * scale;
+  const artPadLeftPx = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.22 * scale : 0.08 * scale) : 0;
+  const artPadRightPx = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.22 * scale : 0.08 * scale) : 0;
 
   const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
   const imgFitClass =
     page.item.scaleMode === 'contain' ? 'object-contain' : 'object-cover';
+
+  const strokePx = Math.max(1, WEIGHT_SCALE_IN[cutLineWeight] * scale);
+  const dashArray =
+    cutLineStyle === 'dotted'
+      ? `${Math.max(1, strokePx)} ${Math.max(3, 0.048 * scale)}`
+      : cutLineStyle === 'dashed'
+      ? `${Math.max(4, 0.09 * scale)} ${Math.max(3, 0.055 * scale)}`
+      : `${Math.max(6, 0.115 * scale)} ${Math.max(2.5, 0.045 * scale)} ${Math.max(1.5, 0.02 * scale)} ${Math.max(2.5, 0.045 * scale)}`;
+
+  const cutLineX = cutOnRightEdge ? widthPx - tearRightPx : tearLeftPx;
+  const cutLineTop = Math.max(6, (metrics.bleedAmount + 0.1) * scale);
+  const cutLineBottom = heightPx - Math.max(6, (metrics.bleedAmount + 0.1) * scale);
+  const scissorSizePx = Math.max(14, Math.min(28, 0.36 * scale));
 
   return (
     <div
@@ -246,10 +297,10 @@ export function PageSheet({
               isFullBleed
                 ? { inset: 0 }
                 : {
-                    top: topPx + headerReservePx,
-                    bottom: bottomPx + footerReservePx,
-                    left: tearLeftPx + (compact ? 1 : 0.08 * scale),
-                    right: tearRightPx + (compact ? 1 : 0.08 * scale),
+                    top: topPx + (showCutoutFrame ? headerReservePx : 0),
+                    bottom: bottomPx + (showCutoutFrame ? footerReservePx : 0),
+                    left: tearLeftPx + (compact ? 1 : artPadLeftPx),
+                    right: tearRightPx + (compact ? 1 : artPadRightPx),
                   }
             }
             className="absolute flex items-center justify-center overflow-hidden bg-white"
@@ -276,14 +327,14 @@ export function PageSheet({
                 <span className="text-[7px] font-mono text-slate-400">EMPTY</span>
               </div>
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center text-center bg-slate-50/55 border border-dashed border-slate-300/90 px-4">
+              <div className="w-full h-full flex flex-col items-center justify-center text-center bg-slate-50/45 border border-dashed border-slate-300/80 px-4">
                 <ImagePlus
-                  style={{ width: Math.max(18, 0.4 * scale), height: Math.max(18, 0.4 * scale) }}
+                  style={{ width: Math.max(18, 0.38 * scale), height: Math.max(18, 0.38 * scale) }}
                   className="text-slate-400 mb-2"
                   aria-hidden="true"
                 />
                 <p
-                  style={{ fontSize: Math.max(9, Math.min(13, 0.16 * scale)) }}
+                  style={{ fontSize: Math.max(9, Math.min(13, 0.155 * scale)) }}
                   className="font-semibold text-slate-800"
                 >
                   {showCutoutFrame
@@ -293,7 +344,7 @@ export function PageSheet({
                     : 'Empty Page Slot'}
                 </p>
                 <p
-                  style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
+                  style={{ fontSize: Math.max(8, Math.min(11, 0.12 * scale)) }}
                   className="font-mono text-blue-700 font-semibold tabular-nums mt-1"
                 >
                   {isFullBleed
@@ -301,7 +352,7 @@ export function PageSheet({
                     : `${frameWIn.toFixed(3)}" × ${frameHIn.toFixed(3)}"`}
                 </p>
                 <p
-                  style={{ fontSize: Math.max(7.5, Math.min(10.5, 0.115 * scale)) }}
+                  style={{ fontSize: Math.max(7.5, Math.min(10.5, 0.11 * scale)) }}
                   className="text-slate-500 mt-1 max-w-[215px] leading-snug"
                 >
                   Import an image to format directly for your KDP {config.binding} ({metrics.trimWidth}×{metrics.trimHeight}&quot;).
@@ -322,73 +373,146 @@ export function PageSheet({
             )}
           </div>
 
-          {showHeader && (
+          {/* Optional Corner Registration Ticks */}
+          {!compact && showCutoutFrame && showCornerMarks && !isFullBleed && (
             <div
               style={{
-                top: topPx + dimHeaderOffsetPx + 0.04 * scale,
-                left: tearLeftPx + 0.12 * scale,
-                right: tearRightPx + 0.12 * scale,
-                fontSize: Math.max(7, 0.125 * scale),
+                top: topPx + headerReservePx,
+                bottom: bottomPx + footerReservePx,
+                left: tearLeftPx + artPadLeftPx,
+                right: tearRightPx + artPadRightPx,
               }}
-              className="absolute flex items-center justify-between gap-2 text-slate-700 pointer-events-none"
+              className="absolute pointer-events-none"
             >
-              <span className="font-semibold truncate">{page.item.title}</span>
-              <span
-                style={{ fontSize: Math.max(5.5, 0.095 * scale) }}
-                className="inline-flex items-center gap-1 text-slate-500 whitespace-nowrap shrink-0"
-              >
-                <Scissors
-                  style={{ width: Math.max(8, 0.12 * scale), height: Math.max(8, 0.12 * scale) }}
-                  aria-hidden="true"
-                />
-                Cut on dashed line
-              </span>
+              <span className="absolute top-0 left-0 w-2.5 h-2.5 border-t border-l border-slate-500" />
+              <span className="absolute top-0 right-0 w-2.5 h-2.5 border-t border-r border-slate-500" />
+              <span className="absolute bottom-0 left-0 w-2.5 h-2.5 border-b border-l border-slate-500" />
+              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 border-b border-r border-slate-500" />
             </div>
           )}
 
-          {showFooter && (
+          {/* Optional Clean Editorial Title / Caption */}
+          {renderHeader && (
+            <div
+              style={{
+                top: topPx + 0.04 * scale,
+                left: tearLeftPx + artPadLeftPx + 2,
+                right: tearRightPx + artPadRightPx + 2,
+                fontSize: Math.max(7, 0.13 * scale),
+              }}
+              className="absolute pb-0.5 border-b border-slate-200 text-slate-900 font-semibold truncate pointer-events-none"
+            >
+              {page.item.title}
+            </div>
+          )}
+
+          {(renderCutoutCaption || renderStoryCaption) && (
             <div
               style={{
                 bottom: bottomPx + 0.06 * scale,
-                left: tearLeftPx + 0.12 * scale,
-                right: tearRightPx + 0.12 * scale,
-                fontSize: Math.max(6, config.formatType === 'kids_story' ? 0.145 * scale : 0.098 * scale),
+                left: tearLeftPx + artPadLeftPx + 2,
+                right: tearRightPx + artPadRightPx + 2,
+                fontSize: Math.max(6, config.formatType === 'kids_story' ? 0.145 * scale : 0.105 * scale),
               }}
               className={`absolute text-center truncate pointer-events-none ${
-                config.formatType === 'kids_story'
-                  ? 'font-medium text-slate-900 bg-white/85 px-2 py-0.5 rounded-xs'
-                  : 'text-slate-500'
+                renderStoryCaption
+                  ? 'font-medium text-slate-900 bg-white/90 px-2 py-0.5 rounded-xs'
+                  : 'pt-0.5 border-t border-slate-200 text-slate-600'
               }`}
             >
               {page.item.caption}
             </div>
           )}
 
-          {/* Printable Cutout Dashed Line — STRICTLY ONLY on Kids Cutout Book */}
-          {showCutoutFrame && (config.showCutLine || guides.tearOut) && (
-            <div
-              style={{
-                top: topPx,
-                bottom: bottomPx,
-                left: tearLeftPx,
-                right: tearRightPx,
-                borderStyle: config.cutLineStyle,
-              }}
-              className={`absolute pointer-events-none ${
-                compact ? 'border' : 'border-[1.5px]'
-              } ${
-                config.showCutLine ? 'border-slate-700' : 'border-slate-400/70'
-              }`}
-            >
-              {!compact && guides.dimensions && (
-                <span
-                  style={{ fontSize: Math.max(7.5, Math.min(10, 0.12 * scale)) }}
-                  className="absolute top-1 left-1/2 -translate-x-1/2 bg-white/95 px-1.5 py-0.5 font-mono font-semibold text-slate-800 whitespace-nowrap border border-slate-200 rounded-xs tabular-nums"
+          {/* Advanced Precision Vector Cut Line (matches PDF 1:1) */}
+          {showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge' && (
+            <div className="absolute inset-0 pointer-events-none">
+              <svg width={widthPx} height={heightPx} className="block">
+                <line
+                  x1={cutLineX}
+                  y1={cutLineTop}
+                  x2={cutLineX}
+                  y2={cutLineBottom}
+                  stroke="#1e293b"
+                  strokeWidth={strokePx}
+                  strokeDasharray={dashArray}
+                />
+                {/* Top & bottom termination ticks */}
+                <line x1={cutLineX - 4} y1={cutLineTop} x2={cutLineX + 4} y2={cutLineTop} stroke="#94a3b8" strokeWidth={1} />
+                <line x1={cutLineX - 4} y1={cutLineBottom} x2={cutLineX + 4} y2={cutLineBottom} stroke="#94a3b8" strokeWidth={1} />
+                {!compact && showScissorIcon && (
+                  <>
+                    <polygon
+                      points={`${cutLineX - 3.5},${cutLineTop + 0.72 * scale} ${cutLineX + 3.5},${cutLineTop + 0.72 * scale} ${cutLineX},${cutLineTop + 0.8 * scale}`}
+                      fill="#1e293b"
+                    />
+                    <polygon
+                      points={`${cutLineX - 3.2},${cutLineBottom - 0.22 * scale} ${cutLineX + 3.2},${cutLineBottom - 0.22 * scale} ${cutLineX},${cutLineBottom - 0.14 * scale}`}
+                      fill="#1e293b"
+                    />
+                  </>
+                )}
+              </svg>
+
+              {!compact && showScissorIcon && (
+                <div
+                  style={{
+                    left: cutLineX - scissorSizePx / 2,
+                    top: cutLineTop + 0.48 * scale - scissorSizePx / 2,
+                  }}
+                  className="absolute"
                 >
-                  Cutout {frameWIn.toFixed(2)}&quot; × {frameHIn.toFixed(2)}&quot;
+                  <VectorScissorsSvg sizePx={scissorSizePx} />
+                </div>
+              )}
+
+              {!compact && (
+                <span
+                  style={{
+                    left: cutLineX,
+                    top: heightPx / 2,
+                    fontSize: Math.max(6, Math.min(8, 0.095 * scale)),
+                  }}
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 bg-white px-1.5 py-0.5 font-mono font-bold tracking-widest text-slate-600 whitespace-nowrap ${
+                    cutOnRightEdge ? 'rotate-90' : '-rotate-90'
+                  }`}
+                >
+                  {cutLineSide === 'flip_edge' ? 'CUT HERE' : 'TEAR HERE'}
                 </span>
               )}
             </div>
+          )}
+
+          {showCutoutFrame && config.showCutLine && cutLineMode === 'frame' && (
+            <>
+              <svg
+                width={widthPx}
+                height={heightPx}
+                className="absolute inset-0 pointer-events-none block"
+              >
+                <rect
+                  x={tearLeftPx}
+                  y={topPx}
+                  width={Math.max(1, widthPx - tearLeftPx - tearRightPx)}
+                  height={Math.max(1, heightPx - topPx - bottomPx)}
+                  fill="none"
+                  stroke="#1e293b"
+                  strokeWidth={strokePx}
+                  strokeDasharray={dashArray}
+                />
+              </svg>
+              {!compact && showScissorIcon && (
+                <div
+                  style={{
+                    left: cutLineX - scissorSizePx / 2,
+                    top: topPx + 0.48 * scale - scissorSizePx / 2,
+                  }}
+                  className="absolute pointer-events-none"
+                >
+                  <VectorScissorsSvg sizePx={scissorSizePx} />
+                </div>
+              )}
+            </>
           )}
         </>
       )}
@@ -463,7 +587,7 @@ export function PageSheet({
             left: safeLeftPx,
             right: safeRightPx,
           }}
-          className="absolute border border-dashed border-sky-600 pointer-events-none"
+          className="absolute border border-dashed border-sky-600/75 pointer-events-none"
         >
           {!compact && !showCutoutFrame && guides.dimensions && (
             <span
