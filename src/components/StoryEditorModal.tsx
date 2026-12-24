@@ -393,7 +393,6 @@ export function StoryEditorModal({
                 gutter: true,
                 tearOut: false,
                 dimensions: false,
-                barcode: false,
               }}
               widthPx={previewW}
             />

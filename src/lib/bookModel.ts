@@ -2,7 +2,8 @@ import {
   BOOK_FORMAT_PRESETS,
   DEFAULT_BOOK_CONFIG,
   getAvailablePapers,
-  getAvailableTrims,
+  getExpectedManuscriptPageCount,
+  getFallbackTrimForBinding,
   getMaxPages,
   getMinPages,
   type BackDesignId,
@@ -296,12 +297,24 @@ export interface PageBoxIn {
   cutOnRightEdge: boolean;
   leftMargin: number;
   rightMargin: number;
+  minLeft: number;
+  minRight: number;
+  minTop: number;
+  minBottom: number;
   tearLeft: number;
   tearRight: number;
   frameX: number;
   frameY: number;
   frameW: number;
   frameH: number;
+  cutLineX: number;
+  cutLineTop: number;
+  cutLineBottom: number;
+  scissorSize: number;
+  scissorY: number;
+  perfStartY: number;
+  pageNumberReserve: number;
+  pageNumberY: number;
   boxX: number;
   boxY: number;
   boxW: number;
@@ -367,6 +380,11 @@ export function computePageBoxIn(
 
   const leftMargin = isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin;
   const rightMargin = isRecto ? metrics.outsideMargin : metrics.effectiveInsideMargin;
+  const minLeft = isRecto ? metrics.effectiveInsideMargin : metrics.minOuterMargin;
+  const minRight = isRecto ? metrics.minOuterMargin : metrics.effectiveInsideMargin;
+  const minTop = metrics.minOuterMargin;
+  const minBottom = metrics.minOuterMargin;
+
   const tearLeft = isRecto ? metrics.tearOutGutterEdge : metrics.outsideMargin;
   const tearRight = isRecto ? metrics.outsideMargin : metrics.tearOutGutterEdge;
 
@@ -380,6 +398,30 @@ export function computePageBoxIn(
 
   const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
   const cutOnRightEdge = cutLineSide === 'flip_edge' ? isRecto : !isRecto;
+  const showScissorIcon = config.showScissorIcon ?? true;
+
+  // Shared cut-line & scissor geometry clamped strictly inside KDP safe bounds (1:1 preview + PDF)
+  const scissorSize = 0.18;
+  const haloR = scissorSize * 0.64;
+  const rawCutLineX = cutOnRightEdge ? frameX + frameW : frameX;
+  const minSafeLineX = minLeft + haloR + 0.03;
+  const maxSafeLineX = metrics.pdfWidth - minRight - haloR - 0.03;
+  const cutLineX = Math.max(minSafeLineX, Math.min(maxSafeLineX, rawCutLineX));
+  const cutLineTop = Math.max(minTop + 0.03, frameY);
+  const cutLineBottom = Math.min(metrics.pdfHeight - minBottom - 0.03, frameY + frameH);
+  const scissorY = cutLineTop + haloR + 0.02;
+  const perfStartY = showScissorIcon
+    ? Math.min(cutLineBottom - 0.2, scissorY + scissorSize * 0.48)
+    : cutLineTop;
+
+  // Reserve space strictly inside the safe area for running page numbers so numbers never overlap artwork or sit outside margins
+  const showsPageNumber =
+    config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'backing';
+  const pageNumberReserve = showsPageNumber ? 0.24 : 0;
+  const pageNumberY = Math.min(
+    metrics.pdfHeight - minBottom - 0.06,
+    frameY + frameH - 0.06
+  );
 
   const renderHeader =
     allowHeaders && showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
@@ -388,10 +430,13 @@ export function computePageBoxIn(
   const hasStoryCaption =
     allowHeaders && config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
 
-  const edgePaddingLeft = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.24 : 0.08) : 0;
-  const edgePaddingRight = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.24 : 0.08) : 0;
+  const edgePaddingLeft = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.26 : 0.08) : 0;
+  const edgePaddingRight = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.26 : 0.08) : 0;
   const headerReserve = showCutoutFrame ? (renderHeader ? 0.42 : 0.06) : 0;
-  const footerReserve = showCutoutFrame ? (renderCutoutCaption ? 0.38 : 0.06) : 0;
+  const footerReserve = Math.max(
+    showCutoutFrame ? (renderCutoutCaption ? 0.38 : 0.06) : 0,
+    pageNumberReserve
+  );
 
   const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
   // Blend-trim stays strictly inside safe margins (never expands beyond KDP required margins!)
@@ -415,12 +460,24 @@ export function computePageBoxIn(
     cutOnRightEdge,
     leftMargin,
     rightMargin,
+    minLeft,
+    minRight,
+    minTop,
+    minBottom,
     tearLeft,
     tearRight,
     frameX,
     frameY,
     frameW,
     frameH,
+    cutLineX,
+    cutLineTop,
+    cutLineBottom,
+    scissorSize,
+    scissorY,
+    perfStartY,
+    pageNumberReserve,
+    pageNumberY,
     boxX,
     boxY,
     boxW,
@@ -699,15 +756,8 @@ export function createNewDraft(options: {
   const binding = options.binding ?? preset.binding ?? 'paperback';
   const now = Date.now();
 
-  const validTrims = getAvailableTrims(binding);
   const desiredTrimId = preset.trimId ?? DEFAULT_BOOK_CONFIG.trimId;
-  const nextTrimId = validTrims.some((t) => t.id === desiredTrimId)
-    ? desiredTrimId
-    : desiredTrimId === '8.5x11'
-    ? '8.25x11'
-    : desiredTrimId === '8.5x8.5'
-    ? '7x10'
-    : validTrims[0]?.id ?? '6x9';
+  const nextTrimId = getFallbackTrimForBinding(desiredTrimId, binding);
 
   const validPapers = getAvailablePapers(binding, nextTrimId);
   const desiredPaper = preset.paperType ?? DEFAULT_BOOK_CONFIG.paperType;
@@ -1216,8 +1266,6 @@ export function buildCompleteManuscriptSequence(
     config.readingDirection,
     config.defaultBackDesign
   );
-  const effectiveMin = Math.max(minPages, config.lockCoverSize ? config.targetPageCount : minPages);
-  const targetEvenMin = effectiveMin % 2 === 0 ? effectiveMin : effectiveMin + 1;
   // Always ensure at least 1 dedicated trailing blank barcode leaf (and even total count)
   const lastItem = base.length > 0 ? base[base.length - 1].item : null;
   const lastIsBlankBacking =
@@ -1227,8 +1275,9 @@ export function buildCompleteManuscriptSequence(
     !lastItem!.backImageUrl &&
     (!lastItem!.backDesign || lastItem!.backDesign === 'blank');
   const minWithBarcode = lastIsBlankBacking ? base.length : base.length + 1;
-  const evenWithBarcode = minWithBarcode % 2 === 0 ? minWithBarcode : minWithBarcode + 1;
-  const targetTotal = Math.max(targetEvenMin, evenWithBarcode);
+  const effectiveTarget = getExpectedManuscriptPageCount(config, minWithBarcode);
+  const targetEvenMin = minPages % 2 === 0 ? minPages : minPages + 1;
+  const targetTotal = Math.max(targetEvenMin, effectiveTarget);
 
   const out: RenderedSpreadPage[] = [...base];
   const isCutout = config.formatType === 'kids_cutout';
@@ -1281,6 +1330,26 @@ export function buildCompleteManuscriptSequence(
         isAutoInsertedBacking: true,
       });
       practiceIdx++;
+    } else if (!isCutout) {
+      // KDP rejects >4 mid / >10 trailing blank pages — pad non-cutout books with clean lined "Notes" pages
+      // instead of stacking blank leaves before the single reserved barcode page at the end.
+      out.push({
+        item: makeDefaultPage({
+          id: `ms-notes-${nextNum}`,
+          kind: 'practice',
+          role: 'interior',
+          activityType: 'activity',
+          title: 'Notes',
+          caption: '',
+          category: 'Notes Page',
+          isTearOut: false,
+          scaleMode: 'contain',
+          showHeaderText: false,
+        }),
+        pageNumber: nextNum,
+        side: makeSide(nextNum),
+        isAutoInsertedBacking: true,
+      });
     } else {
       out.push({
         item: makeDefaultPage({
@@ -1300,4 +1369,35 @@ export function buildCompleteManuscriptSequence(
   }
 
   return out;
+}
+
+/**
+ * Checks whether a rendered manuscript sequence contains consecutive truly blank pages
+ * exceeding Amazon KDP guidelines (max 4 consecutive mid-book, max 10 consecutive trailing).
+ */
+export function countMaxConsecutiveBlankPages(sequence: RenderedSpreadPage[]): {
+  maxMidConsecutive: number;
+  trailingBlankCount: number;
+} {
+  const isTrulyBlank = (p: RenderedSpreadPage): boolean => {
+    const item = p.item;
+    if (item.kind !== 'backing') return false;
+    const hasText = Boolean(item.bodyText?.trim());
+    const hasImg = Boolean(item.backImageUrl);
+    const hasPattern = Boolean(item.backDesign && item.backDesign !== 'blank' && item.backDesign !== 'custom_image');
+    return !hasText && !hasImg && !hasPattern;
+  };
+
+  let maxMidConsecutive = 0;
+  let currentRun = 0;
+  for (let i = 0; i < sequence.length; i++) {
+    if (isTrulyBlank(sequence[i])) {
+      currentRun++;
+    } else {
+      if (currentRun > maxMidConsecutive) maxMidConsecutive = currentRun;
+      currentRun = 0;
+    }
+  }
+  const trailingBlankCount = currentRun;
+  return { maxMidConsecutive, trailingBlankCount };
 }

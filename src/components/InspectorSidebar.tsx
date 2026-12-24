@@ -22,8 +22,11 @@ import {
 import {
   BOOK_FORMAT_PRESETS,
   PAPER_SPECS,
+  TRIM_GROUP_LABELS,
   getAvailablePapers,
   getAvailableTrims,
+  getTrimPreset,
+  resolveCompatibleBookConfig,
   type BackDesignId,
   type BindingType,
   type BookConfig,
@@ -38,6 +41,7 @@ import {
   type PaperType,
   type ReadingDirection,
   type TextAlignMode,
+  type TrimCategoryGroup,
 } from '../lib/kdpSpecs';
 import {
   BACK_DESIGN_OPTIONS,
@@ -96,55 +100,24 @@ export function InspectorSidebar({
   const availableTrims = getAvailableTrims(config.binding);
   const availablePapers = getAvailablePapers(config.binding, config.trimId);
 
+  const selectedTrim = getTrimPreset(config.trimId);
+  const trimGroupOrder: TrimCategoryGroup[] = [
+    'regular_stories',
+    'kids_illustrated',
+    'workbooks_large',
+    'custom',
+  ];
+
   const handleBindingSwitch = (binding: BindingType) => {
-    const patch: Partial<BookConfig> = { binding };
-    const nextTrims = getAvailableTrims(binding);
-    const stillValidTrim = nextTrims.some((t) => t.id === config.trimId);
-    if (!stillValidTrim) {
-      if (config.trimId === '8.5x11' || config.trimId === '8x10' || config.trimId === '8.27x11.69' || config.trimId === 'custom') {
-        patch.trimId = '8.25x11';
-      } else if (config.trimId === '8.5x8.5' || config.trimId === '8.25x8.25' || config.trimId === '7.5x9.25') {
-        patch.trimId = '7x10';
-      } else if (config.trimId === '5x8' || config.trimId === '5.06x7.81' || config.trimId === '5.25x8') {
-        patch.trimId = '5.5x8.5';
-      } else {
-        patch.trimId = '6x9';
-      }
-    }
-
-    const nextTrimId = patch.trimId ?? config.trimId;
-    const nextPapers = getAvailablePapers(binding, nextTrimId);
-    if (!nextPapers.includes(config.paperType)) {
-      patch.paperType = nextPapers.includes('premium_color')
-        ? 'premium_color'
-        : 'white_bw';
-    }
-
-    if (binding === 'hardcover' && config.targetPageCount < 75) {
-      patch.targetPageCount = 75;
-    }
-    if (binding === 'hardcover' && config.targetPageCount > 550) {
-      patch.targetPageCount = 550;
-    }
-    onUpdateConfig(patch);
+    onUpdateConfig(resolveCompatibleBookConfig(config, { binding }));
   };
 
   const handleTrimChange = (nextTrimId: string) => {
-    const patch: Partial<BookConfig> = { trimId: nextTrimId };
-    // Auto-switch off Standard Color if picking A4
-    if (nextTrimId === '8.27x11.69' && config.paperType === 'standard_color') {
-      patch.paperType = 'premium_color';
-    }
-    onUpdateConfig(patch);
+    onUpdateConfig(resolveCompatibleBookConfig(config, { trimId: nextTrimId }));
   };
 
   const handlePaperChange = (nextPaper: PaperType) => {
-    const patch: Partial<BookConfig> = { paperType: nextPaper };
-    // Standard Color on Paperback requires minimum 72 pages per KDP
-    if (config.binding === 'paperback' && nextPaper === 'standard_color' && config.targetPageCount < 72) {
-      patch.targetPageCount = 72;
-    }
-    onUpdateConfig(patch);
+    onUpdateConfig(resolveCompatibleBookConfig(config, { paperType: nextPaper }));
   };
 
   const activeDpi = activePage
@@ -338,12 +311,23 @@ export function InspectorSidebar({
                   onChange={(e) => handleTrimChange(e.target.value)}
                   className="w-full h-9 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-700"
                 >
-                  {availableTrims.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.label} · {preset.tier} — {preset.note}
-                    </option>
-                  ))}
+                  {trimGroupOrder.map((group) => {
+                    const groupItems = availableTrims.filter((t) => t.categoryGroup === group);
+                    if (groupItems.length === 0) return null;
+                    return (
+                      <optgroup key={group} label={TRIM_GROUP_LABELS[group]}>
+                        {groupItems.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label} — {preset.note}
+                          </option>
+                        ))}
+                      </optgroup>
+                    );
+                  })}
                 </select>
+                <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                  {selectedTrim.bestFor}
+                </p>
 
                 {config.trimId === 'custom' && config.binding === 'paperback' && (
                   <div className="mt-2 grid grid-cols-2 gap-2">
@@ -501,7 +485,7 @@ export function InspectorSidebar({
                     />
                   </span>
                   <span className="font-mono text-xs font-semibold text-blue-700 tabular-nums">
-                    {metrics.pageCount} pp
+                    {metrics.evenSpinePageCount} pp synced
                   </span>
                 </div>
                 <input

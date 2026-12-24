@@ -17,17 +17,19 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   GUTTER_TABLE,
   computeCoverGeometry,
   computeCoverImageBox,
   computeKdpMetrics,
-  getAvailablePapers,
-  getAvailableTrims,
+  getFallbackTrimForBinding,
   getMaxPages,
   getMinPages,
   getTrimPreset,
+  resolveCompatibleBookConfig,
   type BookConfig,
   type CoverDesignerState,
   type CoverElementLayout,
@@ -125,6 +127,7 @@ export function CoverAndSpecsView({
   const [showGuides, setShowGuides] = useState<boolean>(true);
   const [linkAboutLayers, setLinkAboutLayers] = useState<boolean>(true);
   const [snapAxis, setSnapAxis] = useState<{ side: PanelSide; x: boolean; y: boolean } | null>(null);
+  const [zoomPct, setZoomPct] = useState<number | null>(null); // null = Fit to container width (shows Back + Spine + Front on mobile!)
 
   const dragStateRef = useRef<{
     key: LayerKey;
@@ -477,69 +480,34 @@ export function CoverAndSpecsView({
   const activeHasImage =
     selectedLayer === 'frontImage' ? hasFrontImg : selectedLayer === 'backImage' ? hasBackImg : false;
 
-  const pbTrims = getAvailableTrims('paperback');
-  const pbTrimId = pbTrims.some((t) => t.id === config.trimId) ? config.trimId : '8.5x11';
-  const pbPapers = getAvailablePapers('paperback', pbTrimId);
-  const pbPaper = pbPapers.includes(config.paperType) ? config.paperType : pbPapers[0];
+  const pbConfig = resolveCompatibleBookConfig(config, {
+    binding: 'paperback',
+    trimId: getFallbackTrimForBinding(config.trimId, 'paperback'),
+  });
+  const pbTrimId = pbConfig.trimId;
+  const pbPaper = pbConfig.paperType;
   const pbMin = getMinPages('paperback', pbPaper);
-  const pbMax = getMaxPages('paperback', pbPaper, pbTrimId, config.customTrimWidth, config.customTrimHeight);
-  const pbMetrics = computeKdpMetrics(
-    {
-      ...config,
-      binding: 'paperback',
-      trimId: pbTrimId,
-      paperType: pbPaper,
-      targetPageCount: Math.min(pbMax, Math.max(pbMin, config.targetPageCount)),
-    },
-    renderedPageCount
-  );
+  const pbMax = getMaxPages('paperback', pbPaper, pbTrimId, pbConfig.customTrimWidth, pbConfig.customTrimHeight);
+  const pbMetrics = computeKdpMetrics(pbConfig, renderedPageCount);
 
-  const hcTrims = getAvailableTrims('hardcover');
-  const hcTrimId = hcTrims.some((t) => t.id === config.trimId)
-    ? config.trimId
-    : config.trimId === '8.5x11' || config.trimId === '8x10' || config.trimId === '8.27x11.69' || config.trimId === 'custom'
-    ? '8.25x11'
-    : config.trimId === '8.5x8.5' || config.trimId === '8.25x8.25' || config.trimId === '7.5x9.25' || config.trimId === '7.44x9.69'
-    ? '7x10'
-    : config.trimId === '5x8' || config.trimId === '5.06x7.81' || config.trimId === '5.25x8'
-    ? '5.5x8.5'
-    : '6x9';
-  const hcPapers = getAvailablePapers('hardcover', hcTrimId);
-  const hcPaper = hcPapers.includes(config.paperType)
-    ? config.paperType
-    : config.paperType === 'standard_color'
-    ? 'premium_color'
-    : 'white_bw';
+  const hcConfig = resolveCompatibleBookConfig(config, {
+    binding: 'hardcover',
+    trimId: getFallbackTrimForBinding(config.trimId, 'hardcover'),
+  });
+  const hcTrimId = hcConfig.trimId;
+  const hcPaper = hcConfig.paperType;
   const hcMin = getMinPages('hardcover', hcPaper);
   const hcMax = getMaxPages('hardcover', hcPaper, hcTrimId);
-  const hcMetrics = computeKdpMetrics(
-    {
-      ...config,
-      binding: 'hardcover',
-      trimId: hcTrimId,
-      paperType: hcPaper,
-      targetPageCount: Math.min(hcMax, Math.max(hcMin, config.targetPageCount)),
-    },
-    renderedPageCount
-  );
+  const hcMetrics = computeKdpMetrics(hcConfig, renderedPageCount);
 
   const handleSwitchBinding = (mode: 'paperback' | 'hardcover') => {
     if (mode === config.binding) return;
-    if (mode === 'hardcover') {
-      onUpdateConfig({
-        binding: 'hardcover',
-        trimId: hcTrimId,
-        paperType: hcPaper,
-        targetPageCount: Math.min(hcMax, Math.max(hcMin, config.targetPageCount)),
-      });
-    } else {
-      onUpdateConfig({
-        binding: 'paperback',
-        trimId: pbTrimId,
-        paperType: pbPaper,
-        targetPageCount: Math.min(pbMax, Math.max(pbMin, config.targetPageCount)),
-      });
-    }
+    onUpdateConfig(
+      resolveCompatibleBookConfig(config, {
+        binding: mode,
+        trimId: getFallbackTrimForBinding(config.trimId, mode),
+      })
+    );
   };
 
   const frontTitleFontPx = ptToPx(Math.min(34, Math.max(16, panelW * 3.2)) * frontTitleLayout.scale);
@@ -564,7 +532,7 @@ export function CoverAndSpecsView({
           </h1>
           <p className="text-sm text-slate-600 mt-1.5 max-w-2xl leading-relaxed">
             Auto-calculated for your{' '}
-            <strong className="font-semibold text-slate-900">{metrics.pageCount}-page</strong>{' '}
+            <strong className="font-semibold text-slate-900">{metrics.evenSpinePageCount}-page</strong>{' '}
             {config.binding === 'hardcover' ? 'Hardcover Case Laminate' : 'Paperback'} ·{' '}
             <span className="capitalize">{config.coverFinish}</span> finish ·{' '}
             {config.readingDirection === 'ltr' ? 'Left-to-Right' : 'Right-to-Left'}.
@@ -639,15 +607,62 @@ export function CoverAndSpecsView({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-md p-4 sm:p-6 md:p-8 space-y-5">
+        <div className="bg-white border border-slate-200 rounded-md p-3 sm:p-6 md:p-8 space-y-4">
+          {/* Compact Zoom Toolbar (Fit shows Back + Spine + Front side-by-side even on narrow phones) */}
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <p className="text-[11px] font-medium text-slate-500">
+              Back Cover · Spine · Front Cover ({wrapW.toFixed(3)} × {wrapH.toFixed(3)}&quot;)
+            </p>
+            <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-md">
+              <button
+                type="button"
+                aria-label="Zoom out cover wrap"
+                onClick={() =>
+                  setZoomPct((cur) => {
+                    if (cur === null) return 100;
+                    const next = Math.max(100, cur - 25);
+                    return next === 100 ? null : next;
+                  })
+                }
+                disabled={zoomPct === null}
+                className="p-1.5 text-slate-700 hover:bg-white disabled:opacity-35 rounded transition-colors"
+              >
+                <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomPct(null)}
+                className={`px-2 py-1 text-[11px] font-mono font-semibold rounded transition-colors whitespace-nowrap ${
+                  zoomPct === null ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {zoomPct === null ? 'Fit' : `${zoomPct}%`}
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom in cover wrap"
+                onClick={() =>
+                  setZoomPct((cur) => Math.min(250, (cur ?? 100) + 25))
+                }
+                disabled={zoomPct !== null && zoomPct >= 250}
+                className="p-1.5 text-slate-700 hover:bg-white disabled:opacity-35 rounded transition-colors"
+              >
+                <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
           {/* Interactive Cover Wrap Canvas (exact 1:1 absolute inch geometry with exportKdpCoverWrapPdf) */}
           <div className="overflow-x-auto pb-1">
             <div
               ref={wrapRef}
               style={{
                 aspectRatio: `${wrapW} / ${wrapH}`,
+                width: zoomPct === null ? '100%' : `${zoomPct}%`,
               }}
-              className="w-full min-w-[540px] max-w-4xl mx-auto relative bg-white shadow-[0_0_0_1px_rgba(248,113,113,0.9)] overflow-hidden select-none"
+              className={`${
+                zoomPct === null ? 'max-w-4xl mx-auto' : 'min-w-full'
+              } relative bg-white shadow-[0_0_0_1px_rgba(248,113,113,0.9)] overflow-hidden select-none`}
             >
               {/* Soft bleed-hatch background visible anywhere outside images */}
               <div className="absolute inset-0 bleed-hatch pointer-events-none" />
@@ -1101,7 +1116,7 @@ export function CoverAndSpecsView({
                     config.readingDirection === 'ltr' ? 'right-0' : 'left-0'
                   }`}
                 >
-                  2.0×1.2&quot; · 0.25&quot; margin
+                  2.0×1.2&quot; · 0.25&quot; from {config.binding === 'hardcover' ? 'hinge' : 'spine'} &amp; bottom
                 </span>
                 <KdpBarcodePreview variant="isbn" className="w-full h-full" />
               </div>

@@ -42,6 +42,12 @@ export interface PageTypography {
   lineHeight?: number;
 }
 
+export type TrimCategoryGroup =
+  | 'regular_stories'
+  | 'kids_illustrated'
+  | 'workbooks_large'
+  | 'custom';
+
 export interface TrimPreset {
   id: string;
   label: string;
@@ -50,7 +56,9 @@ export interface TrimPreset {
   paperbackSupported: boolean;
   hardcoverSupported: boolean;
   tier: 'Regular' | 'Large' | 'Custom';
+  categoryGroup: TrimCategoryGroup;
   note: string;
+  bestFor: string;
   maxPagesWhite: number;
   maxPagesCream: number;
   maxPagesStdColor: number; // 0 = not available for this trim
@@ -239,9 +247,9 @@ export const BOOK_FORMAT_PRESETS: Record<
     },
   },
   regular: {
-    label: 'Regular Style Book',
+    label: 'Regular Story & Trade Book (All Ages)',
     shortLabel: 'Regular',
-    summary: 'Classic KDP trade book layout (6×9 in, no bleed, no cut lines) with mirrored book margins and running page numbers.',
+    summary: 'Classic KDP trade book layout (6×9 in default, no bleed, no cut lines) for regular stories, novels, nonfiction, memoirs, and anyone of any age.',
     defaults: {
       formatType: 'regular',
       binding: 'paperback',
@@ -265,44 +273,18 @@ export const BOOK_FORMAT_PRESETS: Record<
  * trim catalog with real per-trim ink/paper page-count caps (help topic G202145060).
  */
 export const TRIM_PRESETS: TrimPreset[] = [
-  // Regular Trims (<= 6.12" W and <= 9" H)
+  // Regular Stories & Trade Books — All Ages (<= 6.12" W and <= 9" H)
   {
-    id: '5x8',
-    label: '5 × 8 in',
-    width: 5,
-    height: 8,
+    id: '6x9',
+    label: '6 × 9 in',
+    width: 6,
+    height: 9,
     paperbackSupported: true,
-    hardcoverSupported: false,
+    hardcoverSupported: true,
     tier: 'Regular',
-    note: 'Compact paperback',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '5.06x7.81',
-    label: '5.06 × 7.81 in',
-    width: 5.06,
-    height: 7.81,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Regular',
-    note: 'UK B-format',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '5.25x8',
-    label: '5.25 × 8 in',
-    width: 5.25,
-    height: 8,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Regular',
-    note: 'Digest paperback',
+    categoryGroup: 'regular_stories',
+    note: '★ Best for regular stories & books',
+    bestFor: 'Top KDP standard for regular stories, novels, nonfiction, memoirs & all-ages books (Paperback & Hardcover).',
     maxPagesWhite: 828,
     maxPagesCream: 776,
     maxPagesStdColor: 600,
@@ -316,149 +298,75 @@ export const TRIM_PRESETS: TrimPreset[] = [
     paperbackSupported: true,
     hardcoverSupported: true,
     tier: 'Regular',
-    note: 'Memoir & trade book',
+    categoryGroup: 'regular_stories',
+    note: 'Novels, memoirs & nonfiction',
+    bestFor: 'Popular classic trade size for fiction, memoirs, devotionals & poetry (Paperback & Hardcover).',
     maxPagesWhite: 828,
     maxPagesCream: 776,
     maxPagesStdColor: 600,
     maxPagesPremiumColor: 828,
   },
   {
-    id: '6x9',
-    label: '6 × 9 in',
-    width: 6,
-    height: 9,
+    id: '5x8',
+    label: '5 × 8 in',
+    width: 5,
+    height: 8,
     paperbackSupported: true,
-    hardcoverSupported: true,
+    hardcoverSupported: false,
     tier: 'Regular',
-    note: 'US trade standard',
+    categoryGroup: 'regular_stories',
+    note: 'Compact fiction & short stories',
+    bestFor: 'Cozy pocket-friendly paperback size for fiction, novellas, romance & short story collections.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '5.25x8',
+    label: '5.25 × 8 in',
+    width: 5.25,
+    height: 8,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Regular',
+    categoryGroup: 'regular_stories',
+    note: 'Digest fiction paperback',
+    bestFor: 'Classic digest novel trim for general fiction and everyday reading.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '5.06x7.81',
+    label: '5.06 × 7.81 in',
+    width: 5.06,
+    height: 7.81,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Regular',
+    categoryGroup: 'regular_stories',
+    note: 'UK B-format paperback',
+    bestFor: 'Standard UK trade paperback size for novels and regular nonfiction.',
     maxPagesWhite: 828,
     maxPagesCream: 776,
     maxPagesStdColor: 600,
     maxPagesPremiumColor: 828,
   },
 
-  // Large Trims (> 6.12" W or > 9" H)
+  // Kids Picture, Coloring & Cutout Books
   {
-    id: '6.14x9.21',
-    label: '6.14 × 9.21 in',
-    width: 6.14,
-    height: 9.21,
-    paperbackSupported: true,
-    hardcoverSupported: true,
-    tier: 'Large',
-    note: 'Royal format',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '6.69x9.61',
-    label: '6.69 × 9.61 in',
-    width: 6.69,
-    height: 9.61,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Large',
-    note: 'Pinch / comic',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '7x10',
-    label: '7 × 10 in',
-    width: 7,
-    height: 10,
-    paperbackSupported: true,
-    hardcoverSupported: true,
-    tier: 'Large',
-    note: 'Workbook & textbook',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '7.44x9.69',
-    label: '7.44 × 9.69 in',
-    width: 7.44,
-    height: 9.69,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Large',
-    note: 'Crown quarto',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '7.5x9.25',
-    label: '7.5 × 9.25 in',
-    width: 7.5,
-    height: 9.25,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Large',
-    note: 'Journal & workbook',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '8x10',
-    label: '8 × 10 in',
-    width: 8,
-    height: 10,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Large',
-    note: 'Cookbook & photo',
-    maxPagesWhite: 828,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 828,
-  },
-  {
-    id: '8.25x6',
-    label: '8.25 × 6 in',
-    width: 8.25,
-    height: 6,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Large',
-    note: 'Landscape book',
-    maxPagesWhite: 800,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 800,
-  },
-  {
-    id: '8.25x8.25',
-    label: '8.25 × 8.25 in',
-    width: 8.25,
-    height: 8.25,
-    paperbackSupported: true,
-    hardcoverSupported: false,
-    tier: 'Large',
-    note: 'Square book',
-    maxPagesWhite: 800,
-    maxPagesCream: 776,
-    maxPagesStdColor: 600,
-    maxPagesPremiumColor: 800,
-  },
-  {
-    id: '8.25x11',
-    label: '8.25 × 11 in',
-    width: 8.25,
+    id: '8.5x11',
+    label: '8.5 × 11 in',
+    width: 8.5,
     height: 11,
     paperbackSupported: true,
-    hardcoverSupported: true,
+    hardcoverSupported: false,
     tier: 'Large',
-    note: 'Largest hardcover trim',
+    categoryGroup: 'kids_illustrated',
+    note: 'US Letter · Cutout & coloring',
+    bestFor: 'Best for kids cutout books, coloring books, activity sheets & printable workbooks.',
     maxPagesWhite: 590,
     maxPagesCream: 590,
     maxPagesStdColor: 600,
@@ -472,21 +380,155 @@ export const TRIM_PRESETS: TrimPreset[] = [
     paperbackSupported: true,
     hardcoverSupported: false,
     tier: 'Large',
+    categoryGroup: 'kids_illustrated',
     note: 'Square kids picture book',
+    bestFor: 'Most popular square trim for full-bleed illustrated children’s picture books.',
     maxPagesWhite: 590,
     maxPagesCream: 590,
     maxPagesStdColor: 600,
     maxPagesPremiumColor: 590,
   },
   {
-    id: '8.5x11',
-    label: '8.5 × 11 in',
-    width: 8.5,
-    height: 11,
+    id: '8.25x8.25',
+    label: '8.25 × 8.25 in',
+    width: 8.25,
+    height: 8.25,
     paperbackSupported: true,
     hardcoverSupported: false,
     tier: 'Large',
-    note: 'US Letter / coloring',
+    categoryGroup: 'kids_illustrated',
+    note: 'Square illustrated book',
+    bestFor: 'Balanced square size for storybooks, gift books & art books.',
+    maxPagesWhite: 800,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 800,
+  },
+  {
+    id: '8.25x6',
+    label: '8.25 × 6 in',
+    width: 8.25,
+    height: 6,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Large',
+    categoryGroup: 'kids_illustrated',
+    note: 'Landscape picture book',
+    bestFor: 'Wide horizontal layout for scenic kids stories and illustrated spreads.',
+    maxPagesWhite: 800,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 800,
+  },
+
+  // Large Format, Workbooks, Comics & Hardcover Editions (> 6.12" W or > 9" H)
+  {
+    id: '6.14x9.21',
+    label: '6.14 × 9.21 in',
+    width: 6.14,
+    height: 9.21,
+    paperbackSupported: true,
+    hardcoverSupported: true,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Royal format (nonfiction & trade)',
+    bestFor: 'Slightly taller hardcover & paperback size for longer nonfiction and biographies.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '6.69x9.61',
+    label: '6.69 × 9.61 in',
+    width: 6.69,
+    height: 9.61,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Pinch / graphic novel',
+    bestFor: 'Popular size for graphic novels, manga, and illustrated chapter books.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '7x10',
+    label: '7 × 10 in',
+    width: 7,
+    height: 10,
+    paperbackSupported: true,
+    hardcoverSupported: true,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Workbook, manual & hardcover',
+    bestFor: 'Clean spacious trim for textbooks, manuals, guided journals & hardcover picture books.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '7.44x9.69',
+    label: '7.44 × 9.69 in',
+    width: 7.44,
+    height: 9.69,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Crown quarto',
+    bestFor: 'Wide paperback size for study guides, technical manuals & workbooks.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '7.5x9.25',
+    label: '7.5 × 9.25 in',
+    width: 7.5,
+    height: 9.25,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Journal & workbook',
+    bestFor: 'Great everyday size for planners, recipe books, and activity workbooks.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '8x10',
+    label: '8 × 10 in',
+    width: 8,
+    height: 10,
+    paperbackSupported: true,
+    hardcoverSupported: false,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Cookbook, photo & art',
+    bestFor: 'Spacious showcase trim for cookbooks, photography books, and art collections.',
+    maxPagesWhite: 828,
+    maxPagesCream: 776,
+    maxPagesStdColor: 600,
+    maxPagesPremiumColor: 828,
+  },
+  {
+    id: '8.25x11',
+    label: '8.25 × 11 in',
+    width: 8.25,
+    height: 11,
+    paperbackSupported: true,
+    hardcoverSupported: true,
+    tier: 'Large',
+    categoryGroup: 'workbooks_large',
+    note: 'Largest hardcover trim',
+    bestFor: 'Closest official KDP Hardcover equivalent to 8.5×11 US Letter.',
     maxPagesWhite: 590,
     maxPagesCream: 590,
     maxPagesStdColor: 600,
@@ -500,7 +542,9 @@ export const TRIM_PRESETS: TrimPreset[] = [
     paperbackSupported: true,
     hardcoverSupported: false,
     tier: 'Large',
+    categoryGroup: 'workbooks_large',
     note: 'A4 international',
+    bestFor: 'Standard international A4 workbook size (Standard Color not available on A4).',
     maxPagesWhite: 590,
     maxPagesCream: 590,
     maxPagesStdColor: 0, // Standard Color is NOT offered on A4
@@ -514,13 +558,22 @@ export const TRIM_PRESETS: TrimPreset[] = [
     paperbackSupported: true,
     hardcoverSupported: false,
     tier: 'Custom',
+    categoryGroup: 'custom',
     note: '4–8.5" W × 6–11.69" H',
+    bestFor: 'Custom paperback dimensions strictly within 4.00–8.50" wide × 6.00–11.69" tall.',
     maxPagesWhite: 828,
     maxPagesCream: 776,
     maxPagesStdColor: 600,
     maxPagesPremiumColor: 828,
   },
 ];
+
+export const TRIM_GROUP_LABELS: Record<TrimCategoryGroup, string> = {
+  regular_stories: 'Regular Stories & Trade Books (All Ages)',
+  kids_illustrated: 'Kids Picture, Coloring & Cutout Books',
+  workbooks_large: 'Workbooks, Comics & Large Format',
+  custom: 'Custom Size (Paperback Only)',
+};
 
 /**
  * Official Amazon KDP Ink & Paper multipliers (exact inches per page for spine calculation).
@@ -702,6 +755,91 @@ export function getMaxPages(
   }
 }
 
+export function getFallbackTrimForBinding(trimId: string, binding: BindingType): string {
+  const validTrims = getAvailableTrims(binding);
+  if (validTrims.some((t) => t.id === trimId)) return trimId;
+  if (binding === 'hardcover') {
+    if (
+      trimId === '8.5x11' ||
+      trimId === '8x10' ||
+      trimId === '8.27x11.69' ||
+      trimId === 'custom'
+    ) {
+      return '8.25x11';
+    }
+    if (
+      trimId === '8.5x8.5' ||
+      trimId === '8.25x8.25' ||
+      trimId === '7.5x9.25' ||
+      trimId === '7.44x9.69'
+    ) {
+      return '7x10';
+    }
+    if (trimId === '5x8' || trimId === '5.06x7.81' || trimId === '5.25x8') {
+      return '5.5x8.5';
+    }
+    return '6x9';
+  }
+  return validTrims[0]?.id ?? '6x9';
+}
+
+/**
+ * Single source of truth for merging any BookConfig change (binding, trim, paper, bleed, margins).
+ * Guarantees trim validity, paper compatibility, page-count clamping, and safe margin floors
+ * so no view can silently overwrite or desync dimensions.
+ */
+export function resolveCompatibleBookConfig(
+  current: BookConfig,
+  patch: Partial<BookConfig>
+): BookConfig {
+  const merged: BookConfig = { ...current, ...patch };
+  const binding = merged.binding;
+  const trimId = getFallbackTrimForBinding(merged.trimId, binding);
+  const validPapers = getAvailablePapers(binding, trimId);
+  const paperType = validPapers.includes(merged.paperType)
+    ? merged.paperType
+    : validPapers.includes('premium_color')
+    ? 'premium_color'
+    : validPapers[0];
+
+  const customTrimWidth = round4(Math.min(8.5, Math.max(4, Number(merged.customTrimWidth) || 6)));
+  const customTrimHeight = round4(Math.min(11.69, Math.max(6, Number(merged.customTrimHeight) || 9)));
+
+  const minPages = getMinPages(binding, paperType);
+  const maxPages = getMaxPages(binding, paperType, trimId, customTrimWidth, customTrimHeight);
+  const targetPageCount = Math.min(maxPages, Math.max(minPages, Math.round(merged.targetPageCount || minPages)));
+
+  const minOuter = merged.hasBleed ? 0.5625 : 0.5;
+  return {
+    ...merged,
+    binding,
+    trimId,
+    paperType,
+    customTrimWidth,
+    customTrimHeight,
+    targetPageCount,
+    customOutsideMargin: round4(Math.max(minOuter, Number(merged.customOutsideMargin) || minOuter)),
+    customTopMargin: round4(Math.max(minOuter, Number(merged.customTopMargin) || minOuter)),
+    customBottomMargin: round4(Math.max(minOuter, Number(merged.customBottomMargin) || minOuter)),
+  };
+}
+
+/**
+ * Single source of truth for the exact even page count that BOTH the Complete Manuscript PDF
+ * and the Cover Wrap spine calculation use.
+ */
+export function getExpectedManuscriptPageCount(
+  config: BookConfig,
+  renderedPageCount: number
+): number {
+  const minPages = getMinPages(config.binding, config.paperType);
+  const effectiveMin = Math.max(minPages, config.lockCoverSize !== false ? config.targetPageCount : minPages);
+  const targetEvenMin = effectiveMin % 2 === 0 ? effectiveMin : effectiveMin + 1;
+  const minWithBarcode = Math.max(1, renderedPageCount);
+  const evenWithBarcode = minWithBarcode % 2 === 0 ? minWithBarcode : minWithBarcode + 1;
+  return Math.max(targetEvenMin, evenWithBarcode);
+}
+
 export function computeKdpMetrics(config: BookConfig, renderedPageCount: number): KdpMetrics {
   const { width: trimWidth, height: trimHeight, preset } = getTrimDimensions(config);
   const paper = PAPER_SPECS[config.paperType];
@@ -744,29 +882,7 @@ export function computeKdpMetrics(config: BookConfig, renderedPageCount: number)
 
   let recommendedFallbackTrimId: string | null = null;
   if (!isTrimValidForBinding && config.binding === 'hardcover') {
-    if (
-      preset.id === '8.5x11' ||
-      preset.id === '8x10' ||
-      preset.id === '8.27x11.69' ||
-      preset.id === 'custom'
-    ) {
-      recommendedFallbackTrimId = '8.25x11';
-    } else if (
-      preset.id === '8.5x8.5' ||
-      preset.id === '8.25x8.25' ||
-      preset.id === '7.5x9.25' ||
-      preset.id === '7.44x9.69'
-    ) {
-      recommendedFallbackTrimId = '7x10';
-    } else if (
-      preset.id === '5x8' ||
-      preset.id === '5.06x7.81' ||
-      preset.id === '5.25x8'
-    ) {
-      recommendedFallbackTrimId = '5.5x8.5';
-    } else {
-      recommendedFallbackTrimId = '6x9';
-    }
+    recommendedFallbackTrimId = getFallbackTrimForBinding(preset.id, 'hardcover');
   }
 
   // Amazon KDP official Bleed adds 0.125" to top, bottom, and outside edge (never inside gutter)
@@ -981,8 +1097,15 @@ export function runComplianceChecks(
       : `No Bleed — PDF exports at ${metrics.pdfWidth.toFixed(3)} × ${metrics.pdfHeight.toFixed(3)} in`,
     status: 'pass',
     detail: config.hasBleed
-      ? 'Adds +0.125" on top, bottom, and outside edge (never inside spine). Minimum safe margin is 0.375".'
-      : 'Matches trim size exactly. Minimum safe outer/top/bottom margin is 0.25".',
+      ? 'Adds +0.125" on top, bottom, and outside edge (never inside spine). Safe floor keeps all text ≥ 0.5625" from PDF edge.'
+      : 'Matches trim size exactly. Safe floor keeps all text ≥ 0.500" from PDF edge.',
+  });
+
+  checks.push({
+    id: 'cover-sync',
+    title: `Cover & Manuscript locked at ${metrics.evenSpinePageCount} pp · Spine ${metrics.spineWidth.toFixed(3)}"`,
+    status: 'pass',
+    detail: `Cover Wrap PDF (${metrics.coverWrapWidth.toFixed(3)} × ${metrics.coverWrapHeight.toFixed(3)}") and Interior PDF (${metrics.pdfWidth.toFixed(3)} × ${metrics.pdfHeight.toFixed(3)}") share one live calculation. Leave "My cover has a barcode" unchecked on KDP.`,
   });
 
   return checks;

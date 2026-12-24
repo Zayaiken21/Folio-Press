@@ -13,11 +13,10 @@ import {
   BOOK_FORMAT_PRESETS,
   DEFAULT_BOOK_CONFIG,
   computeKdpMetrics,
-  getAvailablePapers,
-  getAvailableTrims,
   getMaxPages,
   getMinPages,
   getTrimPreset,
+  resolveCompatibleBookConfig,
   runComplianceChecks,
   type BindingType,
   type BookConfig,
@@ -30,6 +29,7 @@ import {
   buildCompleteManuscriptSequence,
   buildRenderedSequence,
   clearLegacyLocalStorageLibrary,
+  countMaxConsecutiveBlankPages,
   createNewDraft,
   downloadDraftAsJson,
   loadDeviceLibrary,
@@ -265,15 +265,32 @@ export default function App() {
     [pages, config.singleSidedTearOut, config.readingDirection, config.defaultBackDesign]
   );
 
+  const completeManuscriptSeq = useMemo(() => {
+    const minP = getMinPages(config.binding, config.paperType);
+    return buildCompleteManuscriptSequence(pages, config, minP);
+  }, [pages, config]);
+
   const metrics = useMemo(
-    () => computeKdpMetrics(config, sequence.length),
-    [config, sequence.length]
+    () => computeKdpMetrics(config, Math.max(sequence.length, completeManuscriptSeq.length)),
+    [config, sequence.length, completeManuscriptSeq.length]
   );
 
-  const checks = useMemo(
-    () => runComplianceChecks(config, metrics, sequence.length),
-    [config, metrics, sequence.length]
-  );
+  const checks = useMemo(() => {
+    const baseChecks = runComplianceChecks(config, metrics, sequence.length);
+    const { maxMidConsecutive, trailingBlankCount } = countMaxConsecutiveBlankPages(completeManuscriptSeq);
+    const blankIssue = maxMidConsecutive > 4 || trailingBlankCount > 10;
+    const blankCheck: ComplianceCheck = {
+      id: 'blank-pages',
+      title: blankIssue
+        ? `Too many consecutive blank pages (${maxMidConsecutive} mid · ${trailingBlankCount} end)`
+        : 'Consecutive blank pages within KDP limits',
+      status: blankIssue ? 'warning' : 'pass',
+      detail: blankIssue
+        ? 'KDP allows at most 4 consecutive blank pages mid-book and 10 at the end.'
+        : `Max ${maxMidConsecutive} consecutive blank mid-book · ${trailingBlankCount} trailing blank leaf(ves) including reserved barcode sheet.`,
+    };
+    return [...baseChecks, blankCheck];
+  }, [config, metrics, sequence.length, completeManuscriptSeq]);
 
   const activeSequencePage = sequence[Math.min(Math.max(selectedPageIndex, 0), Math.max(sequence.length - 1, 0))];
   const owningPageId = activeSequencePage
@@ -286,45 +303,23 @@ export default function App() {
     : pages[0] ?? null;
 
   const handleUpdateConfig = (patch: Partial<BookConfig>) => {
-    updateActiveDraft((d) => ({ ...d, config: { ...d.config, ...patch } }));
+    updateActiveDraft((d) => ({
+      ...d,
+      config: resolveCompatibleBookConfig(d.config, patch),
+    }));
   };
 
   const handleSwitchFormat = (formatType: BookFormatType) => {
     const preset = BOOK_FORMAT_PRESETS[formatType].defaults;
-    const binding = config.binding;
-    const validTrims = getAvailableTrims(binding);
-    const desiredTrimId = preset.trimId ?? config.trimId;
-
-    let nextTrimId = desiredTrimId;
-    if (!validTrims.some((t) => t.id === nextTrimId)) {
-      if (desiredTrimId === '8.5x11') nextTrimId = '8.25x11';
-      else if (desiredTrimId === '8.5x8.5') nextTrimId = '7x10';
-      else nextTrimId = validTrims[0]?.id ?? '6x9';
-    }
-
-    const validPapers = getAvailablePapers(binding, nextTrimId);
-    const desiredPaper = preset.paperType ?? config.paperType;
-    const nextPaper = validPapers.includes(desiredPaper)
-      ? desiredPaper
-      : validPapers.includes('premium_color')
-      ? 'premium_color'
-      : validPapers[0];
-
-    const minP = getMinPages(binding, nextPaper);
-    const maxP = getMaxPages(binding, nextPaper, nextTrimId, config.customTrimWidth, config.customTrimHeight);
-    const nextPageCount = Math.min(maxP, Math.max(minP, config.targetPageCount));
-    const nextHasBleed = Boolean(preset.hasBleed);
+    const resolved = resolveCompatibleBookConfig(config, {
+      ...preset,
+      binding: config.binding,
+    });
+    const nextHasBleed = Boolean(resolved.hasBleed);
 
     updateActiveDraft((d) => ({
       ...d,
-      config: {
-        ...d.config,
-        ...preset,
-        binding,
-        trimId: nextTrimId,
-        paperType: nextPaper,
-        targetPageCount: nextPageCount,
-      },
+      config: resolved,
       pages: d.pages.map((page) => {
         const wasCutoutCaption = page.caption === 'Color & cut along the dashed line.';
         if (formatType === 'kids_cutout') {
@@ -356,10 +351,10 @@ export default function App() {
     }));
 
     setSelectedPageIndex(0);
-    const trimLabel = getTrimPreset(nextTrimId).label;
+    const trimLabel = getTrimPreset(resolved.trimId).label;
     setNotice({
       kind: 'success',
-      text: `Reformatted to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
+      text: `Reformatted to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${resolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
     });
   };
 
@@ -1056,14 +1051,10 @@ export default function App() {
 
   const exportCoverWrapPdf = async (draft: BookDraft) => {
     if (isExporting) return;
-    const renderedSeq = buildRenderedSequence(
-      draft.pages,
-      draft.config.singleSidedTearOut,
-      draft.config.readingDirection,
-      draft.config.defaultBackDesign
-    );
-    // Use the exact locked KDP metrics shown in the UI so cover size NEVER shifts between preview and export
-    const m = computeKdpMetrics(draft.config, renderedSeq.length);
+    const minP = getMinPages(draft.config.binding, draft.config.paperType);
+    const fullSeq = buildCompleteManuscriptSequence(draft.pages, draft.config, minP);
+    // Use the exact locked KDP metrics matching the Complete Manuscript PDF so cover spine & interior ALWAYS agree 1:1
+    const m = computeKdpMetrics(draft.config, fullSeq.length);
     const frontUrlOverride = draft.config.coverDesigner?.frontImage?.url;
     const coverArtUrl =
       frontUrlOverride === ''
@@ -1147,11 +1138,15 @@ export default function App() {
       <TopBar
         activeView={activeView}
         onChangeView={setActiveView}
-        onExportPdf={() => activeDraft && exportDraftPdf(activeDraft, false)}
+        onExportCompleteManuscript={() => activeDraft && exportCompleteManuscriptPdf(activeDraft)}
+        onExportCoverWrap={() => activeDraft && exportCoverWrapPdf(activeDraft)}
+        onExportCurrentPages={() => activeDraft && exportDraftPdf(activeDraft, false)}
+        onExportProofGuides={() => activeDraft && exportDraftPdf(activeDraft, true)}
         isExporting={isExporting}
         exportProgress={exportProgress}
         draftCount={drafts.length}
         canExport={Boolean(activeDraft && activeDraft.pages.length > 0)}
+        expectedManuscriptPages={completeManuscriptSeq.length}
       />
 
       <div className="md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1 overflow-x-auto">
@@ -1321,6 +1316,7 @@ export default function App() {
                 metrics={metrics}
                 checks={checks}
                 renderedPageCount={sequence.length}
+                expectedManuscriptPages={completeManuscriptSeq.length}
                 isExporting={isExporting}
                 onUpdateConfig={handleUpdateConfig}
                 onApplyFix={handleApplyFix}

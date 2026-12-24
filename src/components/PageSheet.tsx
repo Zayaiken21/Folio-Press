@@ -20,7 +20,6 @@ export interface GuideVisibility {
   gutter: boolean;
   tearOut: boolean;
   dimensions: boolean;
-  barcode?: boolean;
 }
 
 interface PageSheetProps {
@@ -100,6 +99,13 @@ export function PageSheet({
     tearRight,
     frameW: frameWIn,
     frameH: frameHIn,
+    cutLineX: cutLineXIn,
+    cutLineTop: cutLineTopIn,
+    cutLineBottom: cutLineBottomIn,
+    scissorSize: scissorSizeIn,
+    scissorY: scissorYIn,
+    perfStartY: perfStartYIn,
+    pageNumberY: pageNumberYIn,
     boxX,
     boxY,
     boxW,
@@ -147,12 +153,13 @@ export function PageSheet({
       ? `${Math.max(4, 0.09 * scale)} ${Math.max(3, 0.055 * scale)}`
       : `${Math.max(6, 0.115 * scale)} ${Math.max(2.5, 0.045 * scale)} ${Math.max(1.5, 0.02 * scale)} ${Math.max(2.5, 0.045 * scale)}`;
 
-  const cutLineX = cutOnRightEdge ? widthPx - tearRightPx : tearLeftPx;
-  const cutLineTop = topPx;
-  const cutLineBottom = heightPx - bottomPx;
-  const scissorSizePx = Math.max(10, Math.min(18, 0.18 * scale));
-  const scissorCenterY = cutLineTop + scissorSizePx * 0.58;
-  const perfStartY = showScissorIcon ? Math.min(cutLineBottom - 8, scissorCenterY + scissorSizePx * 0.44) : cutLineTop;
+  const cutLineX = cutLineXIn * scale;
+  const cutLineTop = cutLineTopIn * scale;
+  const cutLineBottom = cutLineBottomIn * scale;
+  const scissorSizePx = Math.max(8, scissorSizeIn * scale);
+  const scissorCenterY = scissorYIn * scale;
+  const perfStartY = perfStartYIn * scale;
+  const pageNumBottomPx = Math.max(2, (metrics.pdfHeight - pageNumberYIn) * scale);
   const isRotatedQuarter = ((page.item.imageRotation || 0) % 180 + 180) % 180 === 90;
   const typo = resolvePageTypography(page.item, config);
   const cssFont = getCssFontFamily(typo.fontFamily);
@@ -490,26 +497,46 @@ export function PageSheet({
             className="absolute flex items-center justify-center overflow-hidden bg-white"
           >
             {page.item.kind === 'practice' ? (
-              <div className="w-full h-full border border-dashed border-slate-300 rounded-xs flex flex-col items-center justify-center p-4 text-center">
-                {!compact && (
-                  <>
-                    <p
-                      style={{ fontSize: ptToPx(12) }}
-                      className="font-serif font-semibold text-slate-700"
-                    >
-                      {page.item.title}
-                    </p>
-                    <p
-                      style={{ fontSize: ptToPx(9.5) }}
-                      className="text-slate-400 mt-1 max-w-[210px]"
-                    >
-                      {page.item.activityType === 'coloring'
-                        ? 'Open drawing & coloring space'
-                        : 'Draw, color & cut along the side line'}
-                    </p>
-                  </>
-                )}
-              </div>
+              !isCutoutMode ? (
+                <div className="w-full h-full flex flex-col px-[6%] pt-[4%] pb-[4%]">
+                  <p
+                    style={{
+                      fontSize: ptToPx(11),
+                      marginBottom: Math.max(4, 0.22 * scale),
+                      fontFamily: cssFont,
+                    }}
+                    className="font-semibold tracking-[0.18em] uppercase text-slate-500 text-center shrink-0"
+                  >
+                    {page.item.title || 'Notes'}
+                  </p>
+                  <div className="flex-1 flex flex-col justify-between py-1">
+                    {Array.from({ length: Math.max(6, Math.floor((boxH - 0.65) / 0.34)) }).map((_, idx) => (
+                      <div key={idx} className="w-full border-b border-slate-300/80" />
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className="w-full h-full border border-dashed border-slate-300 rounded-xs flex flex-col items-center justify-center p-4 text-center">
+                  {!compact && (
+                    <>
+                      <p
+                        style={{ fontSize: ptToPx(12) }}
+                        className="font-serif font-semibold text-slate-700"
+                      >
+                        {page.item.title}
+                      </p>
+                      <p
+                        style={{ fontSize: ptToPx(9.5) }}
+                        className="text-slate-400 mt-1 max-w-[210px]"
+                      >
+                        {page.item.activityType === 'coloring'
+                          ? 'Open drawing & coloring space'
+                          : 'Draw, color & cut along the side line'}
+                      </p>
+                    </>
+                  )}
+                </div>
+              )
             ) : page.item.kind === 'artwork' && page.item.imageUrl && !imgError ? (
               <img
                 src={page.item.imageUrl}
@@ -747,16 +774,16 @@ export function PageSheet({
         </>
       )}
 
-      {/* Optional Running Page Number */}
+      {/* Optional Running Page Number (strictly inside KDP safe margin, synced 1:1 with PDF) */}
       {config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'backing' && (
         <div
           style={{
-            bottom: Math.max(2, metrics.bottomMargin * 0.35 * scale),
+            bottom: pageNumBottomPx,
             left: safeLeftPx,
             right: safeRightPx,
-            fontSize: Math.max(5, 0.12 * scale),
+            fontSize: Math.max(5, ptToPx(9)),
           }}
-          className="absolute text-center font-mono text-slate-600 tabular-nums pointer-events-none"
+          className="absolute text-center font-sans text-slate-500 tabular-nums pointer-events-none leading-none"
         >
           {page.pageNumber}
         </div>
@@ -830,8 +857,8 @@ export function PageSheet({
         </div>
       )}
 
-      {/* Website-Only Preview of Amazon KDP Manufacturing Barcode — pinned strictly to the dedicated reserved barcode leaf */}
-      {!compact && (isReservedBarcodeLeaf(page) || isLastPage) && page.item.kind === 'backing' && (guides.barcode ?? true) && (
+      {/* Website-Only Preview of Amazon KDP Manufacturing Barcode — always shown until PDF export (never drawn in PDF) */}
+      {!compact && (isReservedBarcodeLeaf(page) || isLastPage) && page.item.kind === 'backing' && (
         <div
           style={{
             bottom: Math.max(8, (metrics.bleedAmount + 0.35) * scale),

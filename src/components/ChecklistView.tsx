@@ -6,7 +6,12 @@ import {
   FileJson,
   XCircle,
 } from 'lucide-react';
-import type { BookConfig, ComplianceCheck, KdpMetrics } from '../lib/kdpSpecs';
+import {
+  getExpectedManuscriptPageCount,
+  type BookConfig,
+  type ComplianceCheck,
+  type KdpMetrics,
+} from '../lib/kdpSpecs';
 import { InfoTip } from './InfoTip';
 
 interface ChecklistViewProps {
@@ -14,6 +19,7 @@ interface ChecklistViewProps {
   metrics: KdpMetrics;
   checks: ComplianceCheck[];
   renderedPageCount: number;
+  expectedManuscriptPages?: number;
   isExporting: boolean;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
   onApplyFix: (action: NonNullable<ComplianceCheck['fixAction']>) => void;
@@ -29,6 +35,7 @@ export function ChecklistView({
   metrics,
   checks,
   renderedPageCount,
+  expectedManuscriptPages: expectedOverride,
   isExporting,
   onUpdateConfig,
   onApplyFix,
@@ -40,7 +47,8 @@ export function ChecklistView({
 }: ChecklistViewProps) {
   const errorCount = checks.filter((c) => c.status === 'error').length;
   const warningCount = checks.filter((c) => c.status === 'warning').length;
-  const isCutoutMode = config.formatType === 'kids_cutout';
+  const expectedManuscriptPages =
+    expectedOverride ?? getExpectedManuscriptPageCount(config, Math.max(1, renderedPageCount + 1));
 
   return (
     <main className="max-w-4xl mx-auto px-5 md:px-8 py-8 space-y-8">
@@ -147,7 +155,7 @@ export function ChecklistView({
             <div>
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                 <FileCheck2 className="w-4 h-4 text-blue-700" aria-hidden="true" />
-                1. Complete KDP Manuscript PDF ({Math.max(renderedPageCount % 2 === 0 ? renderedPageCount : renderedPageCount + 1, metrics.minPages % 2 === 0 ? metrics.minPages : metrics.minPages + 1)} pp)
+                1. Complete KDP Manuscript PDF ({expectedManuscriptPages} pp)
                 <InfoTip
                   title="Submission-Ready Interior Manuscript"
                   description="Your Front Cover and Back Cover export separately in Card 2. This manuscript starts cleanly at Interior PDF p. 1, alternates Front/Back sheets (cutout lines strictly on FRONT cutout pages only), and pins Amazon KDP's manufacturing barcode space to a dedicated final blank leaf."

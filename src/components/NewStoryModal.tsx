@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { BookOpen, Scissors, Sparkles, X } from 'lucide-react';
 import {
   BOOK_FORMAT_PRESETS,
+  getTrimPreset,
   type BindingType,
   type BookFormatType,
 } from '../lib/kdpSpecs';
@@ -83,6 +84,7 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
               {FORMAT_ORDER.map((key) => {
                 const preset = BOOK_FORMAT_PRESETS[key];
                 const selected = formatType === key;
+                const defaultTrim = getTrimPreset(preset.defaults.trimId ?? '6x9');
                 return (
                   <button
                     key={key}
@@ -103,10 +105,15 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
                       {key === 'kids_story' && <Sparkles className="w-4 h-4" />}
                       {key === 'regular' && <BookOpen className="w-4 h-4" />}
                     </span>
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900">
-                        {preset.label}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-slate-900">
+                          {preset.label}
+                        </p>
+                        <span className="font-mono text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                          {defaultTrim.label}
+                        </span>
+                      </div>
                       <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
                         {preset.summary}
                       </p>
