@@ -1115,7 +1115,10 @@ export function InspectorSidebar({
                       const nextType = e.target.value as ActivityType;
                       onUpdatePage(activePage.id, {
                         activityType: nextType,
-                        isTearOut: nextType === 'cutout' || nextType === 'cutout_and_color',
+                        isTearOut:
+                          nextType === 'cutout' ||
+                          nextType === 'cutout_and_color' ||
+                          (isCutoutFormat && nextType === 'coloring'),
                         isFrontPage: false,
                         category:
                           nextType === 'coloring'
@@ -1166,15 +1169,8 @@ export function InspectorSidebar({
                     </span>
                     <input
                       type="checkbox"
-                      disabled={
-                        Boolean(activePage.isFrontPage) ||
-                        activePage.activityType === 'coloring'
-                      }
-                      checked={
-                        !activePage.isFrontPage &&
-                        activePage.activityType !== 'coloring' &&
-                        activePage.isTearOut
-                      }
+                      disabled={Boolean(activePage.isFrontPage)}
+                      checked={!activePage.isFrontPage && activePage.isTearOut}
                       onChange={(e) =>
                         onUpdatePage(activePage.id, { isTearOut: e.target.checked })
                       }
@@ -1182,7 +1178,7 @@ export function InspectorSidebar({
                     />
                   </label>
                   <p className="text-[10.5px] text-slate-500 leading-snug">
-                    Covers live in Book Specs. Cutout lines appear on FRONT cutout &amp; cut-and-color pages (including interior p.1–2) — never on BACK pages or Coloring-only sheets.
+                    Covers live in Book Specs. Cutout lines appear on FRONT pages (including interior p.1–2 and coloring sheets) when enabled — never on BACK pages.
                   </p>
                 </div>
               )}

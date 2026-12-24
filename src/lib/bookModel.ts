@@ -335,11 +335,9 @@ export function shouldShowCutoutLine(
     return false;
   }
   if (page.item.isFrontPage) return false;
-  // Coloring-only pages do NOT get a cutout perforation line unless explicitly switched to cutout
-  if (page.item.activityType === 'coloring') return false;
   if (!page.item.isTearOut) return false;
   // CRITICAL: NEVER draw cutout line on BACK pages — strictly FRONT side only!
-  // Covers live strictly in Book Specs now, so interior Page 1 & 2 CAN be cut in cutout books.
+  // Covers live strictly in Book Specs now, so interior Page 1 & 2 (and coloring pages) CAN be cut in cutout books.
   return isPageOnFrontSide(page.side, config.readingDirection);
 }
 
@@ -613,7 +611,7 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         title: 'Coloring Page 1',
         caption: '',
         category: 'Coloring Sheet',
-        isTearOut: false,
+        isTearOut: true,
         isFrontPage: false,
         scaleMode: 'contain',
         showHeaderText: false,

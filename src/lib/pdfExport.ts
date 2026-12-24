@@ -1,5 +1,12 @@
 import { GState, jsPDF } from 'jspdf';
-import type { BookConfig, CutLineStyle, CutLineWeight, KdpMetrics } from './kdpSpecs';
+import {
+  computeCoverGeometry,
+  computeCoverImageBox,
+  type BookConfig,
+  type CutLineStyle,
+  type CutLineWeight,
+  type KdpMetrics,
+} from './kdpSpecs';
 import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
@@ -353,15 +360,22 @@ export async function exportKdpPdf(
       pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
       pdf.setFont(pdfFont, typo.isItalic ? 'bolditalic' : 'bold');
       pdf.setFontSize(typo.titleSizePt);
-      const titleLines = pdf.splitTextToSize(config.title || 'My Book', frameW - 0.8);
-      pdf.text(titleLines, cx, metrics.pdfHeight * 0.35, { align: 'center' });
+      const titleLines = pdf.splitTextToSize(config.title || 'My Book', Math.max(1.2, frameW - 0.8)) as string[];
+      const titleAscentIn = (typo.titleSizePt / 72) * 0.85;
+      const titleY = Math.max(
+        metrics.topMargin + 0.35 + titleAscentIn,
+        Math.min(metrics.pdfHeight - metrics.bottomMargin - 0.9, metrics.pdfHeight * 0.35)
+      );
+      pdf.text(titleLines, cx, titleY, { align: 'center' });
 
       if (config.subtitle) {
         pdf.setFont(pdfFont, typo.isItalic ? 'italic' : 'normal');
         pdf.setFontSize(Math.max(10, typo.bodySizePt + 1.5));
         pdf.setTextColor(71, 85, 105);
-        const subLines = pdf.splitTextToSize(config.subtitle, frameW - 0.9);
-        pdf.text(subLines, cx, metrics.pdfHeight * 0.48, { align: 'center' });
+        const subLines = pdf.splitTextToSize(config.subtitle, Math.max(1.2, frameW - 0.9)) as string[];
+        const subMinY = titleY + titleLines.length * ((typo.titleSizePt / 72) * 1.2) + 0.16;
+        const subY = Math.max(subMinY, metrics.pdfHeight * 0.48);
+        pdf.text(subLines, cx, Math.min(metrics.pdfHeight - metrics.bottomMargin - 0.65, subY), { align: 'center' });
       }
 
       if (config.formatType === 'kids_cutout') {
@@ -422,7 +436,7 @@ export async function exportKdpPdf(
       }
 
       const drawStoryImage = async (availH: number) => {
-        if (!page.item.storyImageUrl || availH < 0.7) return 0;
+        if (!page.item.storyImageUrl) return 0;
         const widthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
         const imgW = contentW * (widthPct / 100);
         const natRatio =
@@ -430,8 +444,9 @@ export async function exportKdpPdf(
             ? page.item.storyImageNaturalWidth / page.item.storyImageNaturalHeight
             : 4 / 3;
         const capH = page.item.storyImageCaption?.trim() ? 0.22 : 0;
-        const maxImgH = Math.min(availH - capH - 0.14, (frameH * 0.52));
-        const imgH = Math.max(0.6, Math.min(maxImgH, imgW / natRatio));
+        const maxImgH = Math.min(availH - capH - 0.14, frameH * 0.52);
+        if (maxImgH < 0.35) return 0;
+        const imgH = Math.min(maxImgH, imgW / natRatio);
         const finalW = Math.min(imgW, imgH * natRatio);
         const imgX = contentX + (contentW - finalW) / 2;
 
@@ -448,7 +463,7 @@ export async function exportKdpPdf(
           });
           pdf.addImage(dataUrl, 'JPEG', imgX, cursorY, finalW, imgH, undefined, 'FAST');
           cursorY += imgH + 0.06;
-          if (page.item.storyImageCaption?.trim()) {
+          if (page.item.storyImageCaption?.trim() && cursorY + 0.18 <= maxBottomY) {
             pdf.setFont(pdfFont, 'italic');
             pdf.setFontSize(Math.max(8, typo.bodySizePt - 2));
             pdf.setTextColor(100, 116, 139);
@@ -468,6 +483,7 @@ export async function exportKdpPdf(
       const rawBody = page.item.bodyText || '';
       const bodySize = typo.bodySizePt;
       const bodyLineIn = (bodySize / 72) * typo.lineHeight;
+      const bodyAscentIn = (bodySize / 72) * 0.78;
       const hasStoryImg = Boolean(page.item.storyImageUrl);
       const imgPos = page.item.storyImagePosition ?? 'top';
 
@@ -485,8 +501,9 @@ export async function exportKdpPdf(
           }
           const lines = pdf.splitTextToSize(pText, contentW) as string[];
           for (const line of lines) {
-            if (cursorY > maxBottomY) return;
-            pdf.text(line, alignX, cursorY, { align: typo.textAlign });
+            const baselineY = cursorY + bodyAscentIn;
+            if (baselineY > maxBottomY) return;
+            pdf.text(line, alignX, baselineY, { align: typo.textAlign });
             cursorY += bodyLineIn;
           }
         }
@@ -590,19 +607,27 @@ export async function exportKdpPdf(
           paraGaps * gapHeightIn +
           ruleSpaceIn;
 
-        const startY = Math.max(metrics.topMargin + 0.6, (metrics.pdfHeight - blockH) / 2);
+        const rawStartY = (metrics.pdfHeight - blockH) / 2;
+        const startY = Math.max(
+          metrics.topMargin + 0.32,
+          Math.min(metrics.pdfHeight - metrics.bottomMargin - 0.32 - Math.min(blockH, safeH - 0.64), rawStartY)
+        );
 
         // Clean soft white card behind text when layered over a decorative back pattern or image
         if (hasPattern || hasBackImage) {
-          const cardW = Math.min(safeW - 0.6, maxTextW + 0.9);
-          const cardH = Math.min(safeH - 0.6, blockH + 0.4);
+          const cardW = Math.min(safeW - 0.4, maxTextW + 0.9);
+          const cardH = Math.min(safeH - 0.4, blockH + 0.4);
+          const cardY = Math.max(
+            metrics.topMargin + 0.2,
+            Math.min(metrics.pdfHeight - metrics.bottomMargin - 0.2 - cardH, startY - 0.2)
+          );
           pdf.setFillColor(255, 255, 255);
           pdf.setGState(new GState({ opacity: 0.93 }));
-          pdf.roundedRect(cx - cardW / 2, startY - 0.2, cardW, cardH, 0.08, 0.08, 'F');
+          pdf.roundedRect(cx - cardW / 2, cardY, cardW, cardH, 0.08, 0.08, 'F');
           pdf.setGState(new GState({ opacity: 1 }));
           pdf.setDrawColor(226, 232, 240);
           pdf.setLineWidth(0.01);
-          pdf.roundedRect(cx - cardW / 2, startY - 0.2, cardW, cardH, 0.08, 0.08, 'S');
+          pdf.roundedRect(cx - cardW / 2, cardY, cardW, cardH, 0.08, 0.08, 'S');
         }
 
         let cursorY = startY;
@@ -734,12 +759,13 @@ export async function exportKdpPdf(
           pdf.line(lineX - 0.06, lineTop, lineX + 0.06, lineTop);
           pdf.line(lineX - 0.06, lineBottom, lineX + 0.06, lineBottom);
 
-          // Scissor icon + start arrow near upper path
+          // Scissor icon positioned at the very BEGINNING (top start) of the cut line
+          // so it stays outside the cut-out artwork area (above lineTop when margin allows).
           if (showScissorIcon) {
-            const scissorY = lineTop + 0.48;
-            drawVectorScissors(pdf, lineX, scissorY, 0.34, true);
-            drawCutChevron(pdf, lineX, scissorY + 0.28, 0.045, 0.065, true);
-            drawCutChevron(pdf, lineX, lineBottom - 0.18, 0.04, 0.06, true);
+            const scissorSize = 0.24;
+            const scissorY = Math.max(scissorSize * 0.56, lineTop - scissorSize * 0.42);
+            drawVectorScissors(pdf, lineX, scissorY, scissorSize, true);
+            drawCutChevron(pdf, lineX, lineBottom - 0.14, 0.038, 0.055, true);
           }
 
           // Refined vertical micro-label dead-centered on the perforation line
@@ -770,13 +796,14 @@ export async function exportKdpPdf(
 
           if (showScissorIcon) {
             const scissorX = cutOnRightEdge ? frameX + frameW : frameX;
-            drawVectorScissors(pdf, scissorX, frameY + 0.48, 0.32, true);
-            drawCutChevron(pdf, scissorX, frameY + 0.76, 0.04, 0.06, true);
+            const scissorSize = 0.24;
+            const scissorY = Math.max(scissorSize * 0.56, frameY - scissorSize * 0.42);
+            drawVectorScissors(pdf, scissorX, scissorY, scissorSize, true);
           }
         }
       }
 
-      // 4. Optional clean editorial header & caption (respects per-page font editor!)
+      // 4. Optional clean editorial header & caption (respects per-page font editor & safe bounds!)
       if (renderHeader) {
         pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
         pdf.setFont(pdfFont, typo.isItalic ? 'bolditalic' : 'bold');
@@ -787,7 +814,10 @@ export async function exportKdpPdf(
             : typo.textAlign === 'right'
             ? boxX + boxW - 0.04
             : boxX + 0.04;
-        pdf.text(page.item.title.trim(), hAlignX, frameY + 0.22, { align: typo.textAlign });
+        pdf.text(page.item.title.trim(), hAlignX, frameY + 0.22, {
+          align: typo.textAlign,
+          maxWidth: Math.max(0.5, boxW - 0.08),
+        });
         pdf.setDrawColor(226, 232, 240);
         pdf.setLineWidth(0.008);
         pdf.setLineDashPattern([], 0);
@@ -804,27 +834,27 @@ export async function exportKdpPdf(
         pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
         pdf.text(page.item.caption.trim(), boxX + boxW / 2, frameY + frameH - 0.12, {
           align: 'center',
-          maxWidth: boxW - 0.2,
+          maxWidth: Math.max(0.5, boxW - 0.2),
         });
       } else if (hasStoryCaption) {
         pdf.setFont(pdfFont, bodyFontStyle);
         pdf.setFontSize(Math.min(15, Math.max(8.5, typo.bodySizePt)));
-        const captionMaxW = Math.max(1.5, frameW - 0.5);
-        const lines = pdf.splitTextToSize(page.item.caption, captionMaxW);
-        const lineHeightIn = 0.18;
+        const captionMaxW = Math.max(1.2, frameW - 0.5);
+        const lines = pdf.splitTextToSize(page.item.caption, captionMaxW) as string[];
+        const lineHeightIn = Math.max(0.18, (Math.min(15, Math.max(8.5, typo.bodySizePt)) / 72) * 1.25);
         const padX = 0.18;
         const padY = 0.09;
         const maxLineW = Math.min(captionMaxW, Math.max(...lines.map((l: string) => pdf.getTextWidth(l))));
         const pillW = maxLineW + padX * 2;
-        const pillH = lines.length * lineHeightIn + padY * 2;
-        const pillX = frameX + (frameW - pillW) / 2;
-        const pillY = frameY + frameH - pillH - 0.12;
+        const pillH = Math.min(frameH - 0.12, lines.length * lineHeightIn + padY * 2);
+        const pillX = Math.max(frameX + 0.04, frameX + (frameW - pillW) / 2);
+        const pillY = Math.max(frameY + 0.04, frameY + frameH - pillH - 0.12);
         pdf.setFillColor(255, 255, 255);
         pdf.setGState(new GState({ opacity: 0.9 }));
         pdf.roundedRect(pillX, pillY, pillW, pillH, 0.06, 0.06, 'F');
         pdf.setGState(new GState({ opacity: 1 }));
         pdf.setTextColor(rgbColor[0], rgbColor[1], rgbColor[2]);
-        pdf.text(lines, frameX + frameW / 2, pillY + padY + 0.12, {
+        pdf.text(lines, frameX + frameW / 2, pillY + padY + lineHeightIn * 0.72, {
           align: 'center',
         });
       }
@@ -906,13 +936,24 @@ export async function exportKdpCoverWrapPdf(
     pageCountOverride?: number;
   } = {}
 ): Promise<void> {
-  const wrapW = metrics.coverWrapWidth;
-  const wrapH = metrics.coverWrapHeight;
-  const bleedWrap = metrics.coverBleedOrWrap;
-  const hinge = metrics.hingeWidth;
-  const overhang = metrics.boardOverhang;
-  const spineW = metrics.spineWidth;
-  const panelW = metrics.trimWidth + overhang;
+  const geom = computeCoverGeometry(config, metrics);
+  const {
+    wrapW,
+    wrapH,
+    spineW,
+    panelW,
+    contentY,
+    contentH,
+    backX,
+    spineX,
+    frontX,
+    safePadX,
+    safePadY,
+    barcodeW,
+    barcodeH,
+    barcodeX,
+    barcodeY,
+  } = geom;
 
   const pdf = new jsPDF({
     orientation: wrapW > wrapH ? 'landscape' : 'portrait',
@@ -931,29 +972,24 @@ export async function exportKdpCoverWrapPdf(
   pdf.setFillColor(255, 255, 255);
   pdf.rect(0, 0, wrapW, wrapH, 'F');
 
-  const backX = bleedWrap;
-  const spineX = bleedWrap + panelW + hinge;
-  const frontX = spineX + spineW + hinge;
-  const contentY = bleedWrap;
-  const contentH = wrapH - bleedWrap * 2;
   const design = config.coverDesigner ?? {};
 
   const drawPanelImage = async (
+    side: 'front' | 'back',
     url: string | undefined,
-    panelLeft: number,
-    panelTop: number,
-    pW: number,
-    pH: number,
     layer: { x: number; y: number; scale: number; fit: 'cover' | 'contain' }
   ) => {
     if (!url) return false;
     try {
-      // Composite strictly into the target bleed-inclusive panel so art fills edges cleanly with zero clipping bugs
+      // Exact shared geometry with CoverAndSpecsView.tsx:
+      // - 'cover' fills bleed-inclusive panel out to the red cut/wrap edge
+      // - 'contain' fits strictly INSIDE KDP's top/bottom/outer safe borders
+      const box = computeCoverImageBox(side, layer.fit ?? 'cover', geom);
       const offsetXPct = (layer.x ?? 50) - 50;
       const offsetYPct = (layer.y ?? 50) - 50;
       const dataUrl = await renderImageIntoBoxDataUrl(url, {
-        boxW: pW,
-        boxH: pH,
+        boxW: box.w,
+        boxH: box.h,
         scaleMode: layer.fit === 'contain' ? 'contain' : 'cover_bleed',
         imageScale: layer.scale || 1,
         imageOffsetX: offsetXPct,
@@ -961,52 +997,76 @@ export async function exportKdpCoverWrapPdf(
         imageRotation: 0,
         dpi: 240,
       });
-      pdf.addImage(dataUrl, 'JPEG', panelLeft, panelTop, pW, pH, undefined, 'FAST');
+      pdf.addImage(dataUrl, 'JPEG', box.x, box.y, box.w, box.h, undefined, 'FAST');
       return true;
     } catch {
       return false;
     }
   };
 
+  /**
+   * Draws cover typography centered around (cx, cy) while HARD-CLAMPING the entire
+   * pill box inside the panel's KDP live-safe margins so text never overflows top/bottom/side borders.
+   */
   const drawPillText = (
     lines: string[],
-    cx: number,
-    cy: number,
+    rawCx: number,
+    rawCy: number,
     lineHeightIn: number,
     withPill: boolean,
-    color: [number, number, number]
+    color: [number, number, number],
+    bounds: { minX: number; maxX: number; minY: number; maxY: number }
   ) => {
     if (lines.length === 0) return;
     const totalH = lines.length * lineHeightIn;
+    const maxW = Math.max(...lines.map((l) => pdf.getTextWidth(l)));
+    const padX = withPill ? 0.2 : 0.04;
+    const padY = withPill ? 0.1 : 0.02;
+    const halfW = maxW / 2 + padX;
+    const halfH = totalH / 2 + padY;
+
+    const minCx = bounds.minX + halfW;
+    const maxCx = bounds.maxX - halfW;
+    const cx = minCx <= maxCx ? Math.min(maxCx, Math.max(minCx, rawCx)) : (bounds.minX + bounds.maxX) / 2;
+
+    const minCy = bounds.minY + halfH;
+    const maxCy = bounds.maxY - halfH;
+    const cy = minCy <= maxCy ? Math.min(maxCy, Math.max(minCy, rawCy)) : (bounds.minY + bounds.maxY) / 2;
+
     if (withPill) {
-      const maxW = Math.max(...lines.map((l) => pdf.getTextWidth(l)));
-      const padX = 0.24;
-      const padY = 0.12;
       pdf.setFillColor(255, 255, 255);
       pdf.setGState(new GState({ opacity: 0.88 }));
       pdf.roundedRect(cx - maxW / 2 - padX, cy - totalH / 2 - padY, maxW + padX * 2, totalH + padY * 2, 0.1, 0.1, 'F');
       pdf.setGState(new GState({ opacity: 1 }));
     }
     pdf.setTextColor(color[0], color[1], color[2]);
-    let y = cy - totalH / 2 + lineHeightIn * 0.72;
+    let y = cy - totalH / 2 + lineHeightIn * 0.74;
     for (const l of lines) {
       pdf.text(l, cx, y, { align: 'center' });
       y += lineHeightIn;
     }
   };
 
-  // --- FULL-BLEED BACK COVER IMAGE (extends cleanly to outer/top/bottom bleed edges per KDP spec) ---
-  const backImgLayer = design.backImage ?? { x: 50, y: 50, scale: 1, fit: 'cover' as const };
-  const hasBackImg = await drawPanelImage(
-    backImgLayer.url ?? options.backImageUrl,
-    0,
-    0,
-    bleedWrap + panelW,
-    wrapH,
-    backImgLayer
-  );
+  const backBounds = {
+    minX: backX + safePadX,
+    maxX: backX + panelW - safePadX,
+    minY: contentY + safePadY,
+    maxY: contentY + contentH - Math.max(safePadY, barcodeH + 0.35),
+  };
+  const frontBounds = {
+    minX: frontX + safePadX,
+    maxX: frontX + panelW - safePadX,
+    minY: contentY + safePadY,
+    maxY: contentY + contentH - safePadY,
+  };
 
-  // Subtle blended frame on Back Cover ONLY if no full-size background image
+  // --- BACK COVER IMAGE ---
+  const backImgLayer = design.backImage ?? { x: 50, y: 50, scale: 1, fit: 'cover' as const };
+  const resolvedBackUrl =
+    backImgLayer.url === '' ? undefined : backImgLayer.url ?? options.backImageUrl;
+  const hasBackImg = await drawPanelImage('back', resolvedBackUrl, backImgLayer);
+
+  // Subtle blended frame on Back Cover ONLY if no background image
   if (!hasBackImg) {
     pdf.setDrawColor(226, 232, 240);
     pdf.setLineWidth(0.012);
@@ -1021,48 +1081,43 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone
-  // Placed 0.25" from the spine and 0.25" from the bottom trim (lower-right of back cover for LTR).
-  // Kept pure solid white blank in the final PDF so KDP prints the real barcode cleanly.
-  const barcodeZoneW = 2.0;
-  const barcodeZoneH = 1.2;
-  const barcodeX =
-    config.readingDirection === 'ltr'
-      ? backX + panelW - 0.25 - barcodeZoneW
-      : backX + 0.25;
-  const barcodeY = contentY + contentH - 0.25 - barcodeZoneH;
+  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone (pure solid white blank)
   if (hasBackImg) {
     pdf.setFillColor(255, 255, 255);
-    pdf.rect(barcodeX, barcodeY, barcodeZoneW, barcodeZoneH, 'F');
+    pdf.rect(barcodeX, barcodeY, barcodeW, barcodeH, 'F');
   }
 
   // Cover Wrap font family (matches Book Specs Cover Font selector 1:1)
   const coverPdfFont = getPdfFontFamily(config.coverFontFamily ?? 'serif');
 
-  // Back Cover Heading & Body — ONLY rendered when explicitly provided (zero hardcoded fallback!)
+  // Back Cover Heading & Body — ONLY rendered when explicitly provided
   const backBody = (options.backText || '').trim();
   const backHeadStr = backBody ? (options.backHeading || '').trim() : '';
   if (backHeadStr) {
     const pos = design.backHeading ?? { x: 50, y: 28, scale: 1 };
     const cx = backX + (pos.x / 100) * panelW;
-    const cy = Math.min(contentY + contentH - 1.85, contentY + (pos.y / 100) * contentH);
+    const cy = contentY + (pos.y / 100) * contentH;
+    const fontSize = 14 * (pos.scale || 1);
     pdf.setFont(coverPdfFont, 'bold');
-    pdf.setFontSize(14 * (pos.scale || 1));
+    pdf.setFontSize(fontSize);
     const spaced = backHeadStr.toUpperCase().split('').join(' ');
-    drawPillText([spaced], cx, cy, 0.28 * (pos.scale || 1), hasBackImg, [15, 23, 42]);
+    const headMaxW = Math.max(1.2, panelW - safePadX * 2 - 0.5);
+    const headLines = pdf.splitTextToSize(spaced, headMaxW) as string[];
+    drawPillText(headLines, cx, cy, (fontSize / 72) * 1.32, hasBackImg, [15, 23, 42], backBounds);
   }
 
   if (backBody) {
     const pos = design.backText ?? { x: 50, y: 48, scale: 1 };
     const cx = backX + (pos.x / 100) * panelW;
-    const cy = Math.min(contentY + contentH - 2.1, contentY + (pos.y / 100) * contentH);
+    const cy = contentY + (pos.y / 100) * contentH;
+    const fontSize = 11.5 * (pos.scale || 1);
     pdf.setFont(coverPdfFont, 'normal');
-    pdf.setFontSize(11.5 * (pos.scale || 1));
-    const maxW = Math.min(panelW - 1.2, 5.2);
+    pdf.setFontSize(fontSize);
+    const maxW = Math.min(panelW - Math.max(1.0, safePadX * 2 + 0.4), 5.2);
     const lines = backBody
       .split(/\n/)
       .flatMap((l) => (l.trim() ? (pdf.splitTextToSize(l.trim(), maxW) as string[]) : [' ']));
-    drawPillText(lines, cx, cy, 0.23 * (pos.scale || 1), hasBackImg, [30, 41, 59]);
+    drawPillText(lines, cx, cy, (fontSize / 72) * 1.44, hasBackImg, [30, 41, 59], backBounds);
   }
 
   // --- SPINE (center strip — text ONLY when 80+ pp per official KDP spec) ---
@@ -1081,16 +1136,11 @@ export async function exportKdpCoverWrapPdf(
     });
   }
 
-  // --- FULL-BLEED FRONT COVER IMAGE (extends cleanly to outer/top/bottom bleed edges per KDP spec) ---
+  // --- FRONT COVER IMAGE ---
   const frontImgLayer = design.frontImage ?? { x: 50, y: 50, scale: 1, fit: 'cover' as const };
-  const hasFrontImg = await drawPanelImage(
-    frontImgLayer.url ?? options.frontImageUrl,
-    frontX,
-    0,
-    panelW + bleedWrap,
-    wrapH,
-    frontImgLayer
-  );
+  const resolvedFrontUrl =
+    frontImgLayer.url === '' ? undefined : frontImgLayer.url ?? options.frontImageUrl;
+  const hasFrontImg = await drawPanelImage('front', resolvedFrontUrl, frontImgLayer);
 
   if (!hasFrontImg) {
     pdf.setDrawColor(226, 232, 240);
@@ -1107,8 +1157,9 @@ export async function exportKdpCoverWrapPdf(
     const fontSize = Math.min(34, Math.max(16, panelW * 3.2)) * (pos.scale || 1);
     pdf.setFont(coverPdfFont, 'bold');
     pdf.setFontSize(fontSize);
-    const titleLines = pdf.splitTextToSize(frontTitle, panelW - 0.9) as string[];
-    drawPillText(titleLines, cx, cy, (fontSize / 72) * 1.28, hasFrontImg, [15, 23, 42]);
+    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.4);
+    const titleLines = pdf.splitTextToSize(frontTitle, maxW) as string[];
+    drawPillText(titleLines, cx, cy, (fontSize / 72) * 1.24, hasFrontImg, [15, 23, 42], frontBounds);
   }
 
   // Front Subtitle
@@ -1119,8 +1170,9 @@ export async function exportKdpCoverWrapPdf(
     const fontSize = 12.5 * (pos.scale || 1);
     pdf.setFont(coverPdfFont, 'italic');
     pdf.setFontSize(fontSize);
-    const subLines = pdf.splitTextToSize(config.subtitle.trim(), panelW - 1.1) as string[];
-    drawPillText(subLines, cx, cy, (fontSize / 72) * 1.35, hasFrontImg, [51, 65, 85]);
+    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.5);
+    const subLines = pdf.splitTextToSize(config.subtitle.trim(), maxW) as string[];
+    drawPillText(subLines, cx, cy, (fontSize / 72) * 1.32, hasFrontImg, [51, 65, 85], frontBounds);
   }
 
   // Front Author
@@ -1131,7 +1183,9 @@ export async function exportKdpCoverWrapPdf(
     const fontSize = 14 * (pos.scale || 1);
     pdf.setFont(coverPdfFont, 'normal');
     pdf.setFontSize(fontSize);
-    drawPillText([config.author.trim()], cx, cy, (fontSize / 72) * 1.35, hasFrontImg, [15, 23, 42]);
+    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.4);
+    const authorLines = pdf.splitTextToSize(config.author.trim(), maxW) as string[];
+    drawPillText(authorLines, cx, cy, (fontSize / 72) * 1.32, hasFrontImg, [15, 23, 42], frontBounds);
   }
 
   const safeSlug = (config.title || 'kdp-book')

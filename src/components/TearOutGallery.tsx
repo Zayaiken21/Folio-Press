@@ -305,10 +305,10 @@ export function TearOutGallery({
             {interior.map((page, index) => {
               const dpi = estimateImageDpi(
                 page,
-                isCutoutMode && page.isTearOut && page.activityType !== 'coloring'
+                isCutoutMode && page.isTearOut
                   ? metrics.tearOutFrameWidth
                   : metrics.safeWidth,
-                isCutoutMode && page.isTearOut && page.activityType !== 'coloring'
+                isCutoutMode && page.isTearOut
                   ? metrics.tearOutFrameHeight
                   : metrics.safeHeight
               );

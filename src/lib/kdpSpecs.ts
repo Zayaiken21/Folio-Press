@@ -984,6 +984,125 @@ export function runComplianceChecks(
   return checks;
 }
 
+export interface CoverImageBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface CoverGeometry {
+  wrapW: number;
+  wrapH: number;
+  bleedWrap: number;
+  hinge: number;
+  overhang: number;
+  spineW: number;
+  panelW: number;
+  contentY: number;
+  contentH: number;
+  backX: number;
+  leftHingeX: number;
+  spineX: number;
+  rightHingeX: number;
+  frontX: number;
+  safePadX: number;
+  safePadY: number;
+  barcodeW: number;
+  barcodeH: number;
+  barcodeX: number;
+  barcodeY: number;
+}
+
+/**
+ * Single source of truth for BOTH CoverAndSpecsView.tsx and exportKdpCoverWrapPdf.
+ * Guarantees 1:1 trim, bleed, hinge, spine, barcode, and live-safe border math.
+ */
+export function computeCoverGeometry(
+  config: BookConfig,
+  metrics: KdpMetrics
+): CoverGeometry {
+  const wrapW = metrics.coverWrapWidth;
+  const wrapH = metrics.coverWrapHeight;
+  const bleedWrap = metrics.coverBleedOrWrap;
+  const hinge = metrics.hingeWidth;
+  const overhang = metrics.boardOverhang;
+  const spineW = metrics.spineWidth;
+  const panelW = metrics.trimWidth + overhang;
+  const contentY = bleedWrap;
+  const contentH = wrapH - bleedWrap * 2;
+  const backX = bleedWrap;
+  const leftHingeX = backX + panelW;
+  const spineX = leftHingeX + hinge;
+  const rightHingeX = spineX + spineW;
+  const frontX = rightHingeX + hinge;
+
+  // Amazon KDP official cover Live Element Margin (safe zone inside trim/board edge)
+  // Hardcover adds boardOverhang (0.125") + 0.25" safe zone = 0.375" inside wrap fold.
+  // Paperback requires >= 0.125" inside trim; we enforce 0.25" for clean visual balance.
+  const safePadX = config.binding === 'hardcover' ? 0.375 : 0.25;
+  const safePadY = config.binding === 'hardcover' ? 0.375 : 0.25;
+
+  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone
+  const barcodeW = 2.0;
+  const barcodeH = 1.2;
+  const barcodeX =
+    config.readingDirection === 'ltr'
+      ? backX + panelW - 0.25 - barcodeW
+      : backX + 0.25;
+  const barcodeY = contentY + contentH - 0.25 - barcodeH;
+
+  return {
+    wrapW,
+    wrapH,
+    bleedWrap,
+    hinge,
+    overhang,
+    spineW,
+    panelW,
+    contentY,
+    contentH,
+    backX,
+    leftHingeX,
+    spineX,
+    rightHingeX,
+    frontX,
+    safePadX,
+    safePadY,
+    barcodeW,
+    barcodeH,
+    barcodeX,
+    barcodeY,
+  };
+}
+
+/**
+ * Computes exact target box (in inches on the cover wrap canvas) for a Front or Back cover image:
+ * - 'cover' (Fill Bleed): fills the full bleed-inclusive panel out to the red wrap edge
+ * - 'contain' (Fit Inside Borders): fits strictly INSIDE KDP's top/bottom/outer safe borders
+ *   so zero artwork, borders, or text ever get pushed outside the top/bottom trim line!
+ */
+export function computeCoverImageBox(
+  side: 'front' | 'back',
+  fit: 'cover' | 'contain',
+  geom: CoverGeometry
+): CoverImageBox {
+  if (fit === 'cover') {
+    if (side === 'back') {
+      return { x: 0, y: 0, w: geom.bleedWrap + geom.panelW, h: geom.wrapH };
+    }
+    return { x: geom.frontX, y: 0, w: geom.panelW + geom.bleedWrap, h: geom.wrapH };
+  }
+  // 'contain' — strictly inside KDP's safe borders (clears top, bottom, spine, and outer edges!)
+  const panelLeft = side === 'back' ? geom.backX : geom.frontX;
+  return {
+    x: panelLeft + geom.safePadX,
+    y: geom.contentY + geom.safePadY,
+    w: Math.max(0.5, geom.panelW - geom.safePadX * 2),
+    h: Math.max(0.5, geom.contentH - geom.safePadY * 2),
+  };
+}
+
 export function round4(val: number): number {
   return Math.round(val * 10000) / 10000;
 }

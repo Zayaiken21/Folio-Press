@@ -204,13 +204,12 @@ export default function App() {
       pages: d.pages.map((page) => {
         const wasCutoutCaption = page.caption === 'Color & cut along the dashed line.';
         if (formatType === 'kids_cutout') {
-          const isColoringOnly = page.activityType === 'coloring';
-          const canCut = (page.kind === 'artwork' || page.kind === 'svg_activity') && !isColoringOnly;
+          const canCut = page.kind === 'artwork' || page.kind === 'svg_activity';
           return {
             ...page,
             isTearOut: canCut,
             scaleMode: 'contain',
-            showHeaderText: canCut || page.kind === 'story_text' || isColoringOnly,
+            showHeaderText: canCut || page.kind === 'story_text',
           };
         }
         if (formatType === 'kids_story') {
@@ -281,7 +280,7 @@ export default function App() {
           imageUrl: parsed.dataUrl,
           imageNaturalWidth: parsed.width,
           imageNaturalHeight: parsed.height,
-          isTearOut: isCutoutBook && activityType !== 'coloring',
+          isTearOut: isCutoutBook,
           scaleMode: d.config.formatType === 'kids_story' && d.config.hasBleed ? 'cover_bleed' : 'contain',
           showHeaderText: false,
         });
@@ -581,7 +580,9 @@ export default function App() {
     const interiorCount = pages.length;
     const shouldCut =
       config.formatType === 'kids_cutout' &&
-      (activityType === 'cutout' || activityType === 'cutout_and_color');
+      (activityType === 'cutout' ||
+        activityType === 'cutout_and_color' ||
+        activityType === 'coloring');
     const newPage = makeDefaultPage({
       role: 'interior',
       activityType,
@@ -620,7 +621,7 @@ export default function App() {
       title: tpl.title,
       caption: tpl.caption,
       category: tpl.category,
-      isTearOut: !isColoringOnly && config.formatType === 'kids_cutout',
+      isTearOut: config.formatType === 'kids_cutout',
       showHeaderText: true,
     });
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newPage] }));
@@ -771,7 +772,7 @@ export default function App() {
               : activityType === 'cutout_and_color'
               ? 'Cut & Color'
               : 'Cutout Sheet',
-          isTearOut: isCutoutMode && activityType !== 'coloring',
+          isTearOut: isCutoutMode,
           showHeaderText: false,
         })
       );

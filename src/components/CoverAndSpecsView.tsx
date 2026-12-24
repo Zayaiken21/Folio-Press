@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import {
   GUTTER_TABLE,
+  computeCoverGeometry,
+  computeCoverImageBox,
   computeKdpMetrics,
   getAvailablePapers,
   getAvailableTrims,
@@ -117,6 +119,7 @@ export function CoverAndSpecsView({
   const [selectedLayer, setSelectedLayer] = useState<LayerKey>('frontTitle');
   const [draggingKey, setDraggingKey] = useState<LayerKey | null>(null);
   const [fileDropSide, setFileDropSide] = useState<PanelSide | null>(null);
+  const [showGuides, setShowGuides] = useState<boolean>(true);
 
   const dragStateRef = useRef<{
     key: LayerKey;
@@ -133,7 +136,7 @@ export function CoverAndSpecsView({
     const el = wrapRef.current;
     if (!el) return;
     const update = () => {
-      const w = el.getBoundingClientRect().width;
+      const w = el.clientWidth;
       if (w > 0) setWrapWidthPx(w);
     };
     update();
@@ -143,14 +146,41 @@ export function CoverAndSpecsView({
   }, []);
 
   const design = config.coverDesigner ?? {};
-  const pxPerIn = wrapWidthPx / metrics.coverWrapWidth;
-  const panelW = metrics.trimWidth + metrics.boardOverhang;
-  const contentH = metrics.coverWrapHeight - metrics.coverBleedOrWrap * 2;
+  const geom = useMemo(() => computeCoverGeometry(config, metrics), [config, metrics]);
+  const {
+    wrapW,
+    wrapH,
+    bleedWrap,
+    hinge,
+    spineW,
+    panelW,
+    contentY,
+    contentH,
+    backX,
+    leftHingeX,
+    spineX,
+    rightHingeX,
+    frontX,
+    safePadX,
+    safePadY,
+    barcodeW,
+    barcodeH,
+    barcodeX,
+    barcodeY,
+  } = geom;
+
+  const toXPct = (inVal: number) => (inVal / wrapW) * 100;
+  const toYPct = (inVal: number) => (inVal / wrapH) * 100;
+
+  const pxPerIn = wrapWidthPx / wrapW;
   const ptToPx = (pt: number) => (pt / 72) * pxPerIn;
 
   // Keep back-cover text safely above Amazon KDP's 2.0" × 1.2" barcode keep-out zone
-  const backHeadingMaxY = clamp(((contentH - 1.9) / contentH) * 100, 40, 82);
-  const backTextMaxY = clamp(((contentH - 2.15) / contentH) * 100, 45, 78);
+  const backSafeTopPct = (safePadY / contentH) * 100;
+  const backHeadingMaxY = clamp(((contentH - (barcodeH + 0.65)) / contentH) * 100, 35, 82);
+  const backTextMaxY = clamp(((contentH - (barcodeH + 0.85)) / contentH) * 100, 40, 78);
+  const frontSafeTopPct = clamp((safePadY / contentH) * 100, 4, 20);
+  const frontSafeBottomPct = clamp(((contentH - safePadY) / contentH) * 100, 80, 96);
 
   const frontImgLayer: CoverImageLayer = useMemo(
     () => ({ ...DEFAULT_LAYOUTS.frontImage, ...design.frontImage }),
@@ -279,17 +309,23 @@ export function CoverAndSpecsView({
     const dyPct = ((e.clientY - st.startClientY) / Math.max(1, st.panelRect.height)) * 100;
 
     const isImage = st.key === 'frontImage' || st.key === 'backImage';
+    const safeMinX = clamp(((safePadX + 0.35) / panelW) * 100, 8, 25);
+    const safeMaxX = 100 - safeMinX;
     const nextX = isImage
       ? clamp(st.startX + dxPct, -25, 125)
-      : clamp(st.startX + dxPct, 12, 88);
+      : clamp(st.startX + dxPct, safeMinX, safeMaxX);
     const maxY = isImage
       ? 125
       : st.key === 'backHeading'
       ? backHeadingMaxY
       : st.key === 'backText'
       ? backTextMaxY
-      : 94;
-    const minY = isImage ? -25 : 6;
+      : frontSafeBottomPct - 2;
+    const minY = isImage
+      ? -25
+      : st.key === 'backHeading' || st.key === 'backText'
+      ? backSafeTopPct + 3
+      : frontSafeTopPct + 3;
     const nextY = clamp(st.startY + dyPct, minY, maxY);
 
     patchLayer(st.key, { x: round2(nextX), y: round2(nextY) });
@@ -424,18 +460,14 @@ export function CoverAndSpecsView({
     }
   };
 
-  const totalW = metrics.coverWrapWidth;
-  const wrapPct = (metrics.coverBleedOrWrap / totalW) * 100;
-  const hingePct = (metrics.hingeWidth / totalW) * 100;
-  const panelPct = (panelW / totalW) * 100;
-  const spinePct = (metrics.spineWidth / totalW) * 100;
-  const heightWrapPct = (metrics.coverBleedOrWrap / metrics.coverWrapHeight) * 100;
-
   const frontTitleFontPx = ptToPx(Math.min(34, Math.max(16, panelW * 3.2)) * frontTitleLayout.scale);
   const frontSubFontPx = ptToPx(12.5 * frontSubtitleLayout.scale);
   const frontAuthorFontPx = ptToPx(14 * frontAuthorLayout.scale);
   const backHeadFontPx = ptToPx(14 * backHeadingLayout.scale);
   const backTextFontPx = ptToPx(11.5 * backTextLayout.scale);
+
+  const backImgBox = computeCoverImageBox('back', backImgLayer.fit ?? 'cover', geom);
+  const frontImgBox = computeCoverImageBox('front', frontImgLayer.fit ?? 'cover', geom);
 
   return (
     <main className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-10">
@@ -526,409 +558,499 @@ export function CoverAndSpecsView({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-md p-4 sm:p-6 md:p-8 space-y-5">
-          {/* Interactive Cover Wrap Canvas (exact 1:1 with exportKdpCoverWrapPdf) */}
+          {/* Interactive Cover Wrap Canvas (exact 1:1 absolute inch geometry with exportKdpCoverWrapPdf) */}
           <div className="overflow-x-auto pb-1">
             <div
               ref={wrapRef}
               style={{
-                aspectRatio: `${metrics.coverWrapWidth} / ${metrics.coverWrapHeight}`,
+                aspectRatio: `${wrapW} / ${wrapH}`,
               }}
-              className="w-full min-w-[540px] max-w-4xl mx-auto relative bleed-hatch border border-red-400 overflow-hidden select-none"
+              className="w-full min-w-[540px] max-w-4xl mx-auto relative bg-white shadow-[0_0_0_1px_rgba(248,113,113,0.9)] overflow-hidden select-none"
             >
+              {/* Soft bleed-hatch background visible anywhere outside images */}
+              <div className="absolute inset-0 bleed-hatch pointer-events-none" />
+
+              {/* Exact solid white trim-area backing inside bleed/wrap */}
               <div
                 style={{
-                  top: `${heightWrapPct}%`,
-                  bottom: `${heightWrapPct}%`,
-                  left: `${wrapPct}%`,
-                  right: `${wrapPct}%`,
+                  left: `${toXPct(bleedWrap)}%`,
+                  top: `${toYPct(bleedWrap)}%`,
+                  width: `${toXPct(wrapW - bleedWrap * 2)}%`,
+                  height: `${toYPct(contentH)}%`,
                 }}
-                className="absolute flex"
-              >
-                {/* BACK COVER PANEL (draggable words + full-size image + file drop) */}
+                className="absolute bg-white pointer-events-none"
+              />
+
+              {/* BACK COVER IMAGE (exact shared computeCoverImageBox with pdfExport.ts) */}
+              {hasBackImg && (
                 <div
-                  ref={backPanelRef}
-                  style={{ width: `${(panelPct / (100 - wrapPct * 2)) * 100}%` }}
-                  onDragOver={(e) => handlePanelDragOver('back', e)}
-                  onDragLeave={(e) => handlePanelDragLeave('back', e)}
-                  onDrop={(e) => handlePanelDrop('back', e)}
-                  onPointerDown={(e) => {
-                    if (hasBackImg) handleStartDrag(e, 'backImage', 'back');
-                    else setSelectedLayer('backImage');
+                  style={{
+                    left: `${toXPct(backImgBox.x)}%`,
+                    top: `${toYPct(backImgBox.y)}%`,
+                    width: `${toXPct(backImgBox.w)}%`,
+                    height: `${toYPct(backImgBox.h)}%`,
+                    overflow: 'hidden',
+                    pointerEvents: 'none',
                   }}
-                  onPointerMove={handleDragMove}
-                  onPointerUp={handleEndDrag}
-                  onPointerCancel={handleEndDrag}
-                  className={`min-w-0 relative bg-white border border-dashed overflow-visible touch-none ${
-                    fileDropSide === 'back'
-                      ? 'border-blue-600 ring-2 ring-inset ring-blue-500/70'
-                      : selectedLayer === 'backImage' && hasBackImg
-                      ? 'border-blue-600'
-                      : 'border-sky-600'
-                  } ${hasBackImg ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                  className="absolute z-[1]"
                 >
-                  {/* Full-bleed Back Cover Image (extends into outer/top/bottom bleed — exact 1:1 with pdfExport.ts) */}
-                  {hasBackImg && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        left: `-${(metrics.coverBleedOrWrap / panelW) * 100}%`,
-                        right: 0,
-                        top: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
-                        bottom: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
-                        overflow: 'hidden',
-                        pointerEvents: 'none',
-                      }}
-                    >
-                      <img
-                        src={resolvedBackUrl}
-                        alt="Back cover artwork"
-                        draggable={false}
-                        referrerPolicy="no-referrer"
-                        style={{
-                          position: 'absolute',
-                          left: `${backImgLayer.x}%`,
-                          top: `${backImgLayer.y}%`,
-                          width: '100%',
-                          height: '100%',
-                          objectFit: backImgLayer.fit,
-                          transform: `translate(-50%, -50%) scale(${backImgLayer.scale})`,
-                          transformOrigin: 'center center',
-                          pointerEvents: 'none',
-                        }}
-                      />
-                    </div>
-                  )}
+                  <img
+                    src={resolvedBackUrl}
+                    alt="Back cover artwork"
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    style={{
+                      position: 'absolute',
+                      left: `${backImgLayer.x}%`,
+                      top: `${backImgLayer.y}%`,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: backImgLayer.fit,
+                      transform: `translate(-50%, -50%) scale(${backImgLayer.scale})`,
+                      transformOrigin: 'center center',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+              )}
 
-                  {/* Subtle blended frame ONLY when no full-size image is placed */}
-                  {!hasBackImg && (
-                    <div
-                      style={{
-                        top: `${(0.375 / contentH) * 100}%`,
-                        bottom: `${(1.65 / contentH) * 100}%`,
-                        left: `${(0.375 / panelW) * 100}%`,
-                        right: `${(0.375 / panelW) * 100}%`,
-                      }}
-                      className="absolute border border-slate-200 rounded-xs pointer-events-none"
-                    >
-                      <span className="absolute top-1.5 inset-x-0 text-center text-[8.5px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                        Back Cover · Drop Image
-                      </span>
-                    </div>
-                  )}
+              {/* FRONT COVER IMAGE (exact shared computeCoverImageBox with pdfExport.ts) */}
+              {hasFrontImg && (
+                <div
+                  style={{
+                    left: `${toXPct(frontImgBox.x)}%`,
+                    top: `${toYPct(frontImgBox.y)}%`,
+                    width: `${toXPct(frontImgBox.w)}%`,
+                    height: `${toYPct(frontImgBox.h)}%`,
+                    overflow: 'hidden',
+                    pointerEvents: 'none',
+                  }}
+                  className="absolute z-[1]"
+                >
+                  <img
+                    src={resolvedFrontUrl}
+                    alt={config.title || 'Front cover artwork'}
+                    draggable={false}
+                    referrerPolicy="no-referrer"
+                    style={{
+                      position: 'absolute',
+                      left: `${frontImgLayer.x}%`,
+                      top: `${frontImgLayer.y}%`,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: frontImgLayer.fit,
+                      transform: `translate(-50%, -50%) scale(${frontImgLayer.scale})`,
+                      transformOrigin: 'center center',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+              )}
 
-                  {/* Draggable Back Heading */}
-                  {resolvedBackHeading && (
-                    <div
-                      onPointerDown={(e) => handleStartDrag(e, 'backHeading', 'back')}
-                      onPointerMove={handleDragMove}
-                      onPointerUp={handleEndDrag}
-                      onPointerCancel={handleEndDrag}
-                      style={{
-                        left: `${backHeadingLayout.x}%`,
-                        top: `${backHeadingLayout.y}%`,
-                        transform: 'translate(-50%, -50%)',
-                        maxWidth: `${((panelW - 0.9) / panelW) * 100}%`,
-                      }}
-                      className={`absolute z-10 cursor-move touch-none text-center ${
-                        selectedLayer === 'backHeading'
-                          ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
-                          : 'hover:ring-1 hover:ring-blue-400/80 rounded'
-                      }`}
-                    >
-                      <p
-                        style={{
-                          fontSize: `${backHeadFontPx}px`,
-                          lineHeight: 1.25,
-                          letterSpacing: '0.14em',
-                          fontFamily: coverFontCss,
-                          padding: hasBackImg ? `${ptToPx(8)}px ${ptToPx(16)}px` : '2px 4px',
-                        }}
-                        className={`font-bold uppercase text-slate-900 whitespace-nowrap ${
-                          hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                        }`}
-                      >
-                        {resolvedBackHeading}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Draggable Back Body / Dedication */}
-                  {resolvedBackText && (
-                    <div
-                      onPointerDown={(e) => handleStartDrag(e, 'backText', 'back')}
-                      onPointerMove={handleDragMove}
-                      onPointerUp={handleEndDrag}
-                      onPointerCancel={handleEndDrag}
-                      style={{
-                        left: `${backTextLayout.x}%`,
-                        top: `${backTextLayout.y}%`,
-                        transform: 'translate(-50%, -50%)',
-                        width: `${(Math.min(panelW - 1.2, 5.2) / panelW) * 100}%`,
-                      }}
-                      className={`absolute z-10 cursor-move touch-none text-center ${
-                        selectedLayer === 'backText'
-                          ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
-                          : 'hover:ring-1 hover:ring-blue-400/80 rounded'
-                      }`}
-                    >
-                      <p
-                        style={{
-                          fontSize: `${backTextFontPx}px`,
-                          lineHeight: 1.44,
-                          fontFamily: coverFontCss,
-                          padding: hasBackImg ? `${ptToPx(9)}px ${ptToPx(17)}px` : '2px 4px',
-                        }}
-                        className={`text-slate-800 whitespace-pre-wrap break-words ${
-                          hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                        }`}
-                      >
-                        {resolvedBackText}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Exact official Amazon KDP 2.0" × 1.2" ISBN barcode (0.25" from spine & bottom trim — preview only, blank white in PDF) */}
+              {/* BACK COVER PANEL (exact absolute coords, zero layout-shifting border) */}
+              <div
+                ref={backPanelRef}
+                style={{
+                  left: `${toXPct(backX)}%`,
+                  top: `${toYPct(contentY)}%`,
+                  width: `${toXPct(panelW)}%`,
+                  height: `${toYPct(contentH)}%`,
+                }}
+                onDragOver={(e) => handlePanelDragOver('back', e)}
+                onDragLeave={(e) => handlePanelDragLeave('back', e)}
+                onDrop={(e) => handlePanelDrop('back', e)}
+                onPointerDown={(e) => {
+                  if (hasBackImg) handleStartDrag(e, 'backImage', 'back');
+                  else setSelectedLayer('backImage');
+                }}
+                onPointerMove={handleDragMove}
+                onPointerUp={handleEndDrag}
+                onPointerCancel={handleEndDrag}
+                className={`absolute z-[5] touch-none ${
+                  fileDropSide === 'back'
+                    ? 'ring-2 ring-inset ring-blue-600'
+                    : ''
+                } ${hasBackImg ? 'cursor-grab active:cursor-grabbing' : ''}`}
+              >
+                {!hasBackImg && (
                   <div
                     style={{
-                      width: `${(2.0 / panelW) * 100}%`,
-                      height: `${(1.2 / contentH) * 100}%`,
-                      bottom: `${(0.25 / contentH) * 100}%`,
-                      ...(config.readingDirection === 'ltr'
-                        ? { right: `${(0.25 / panelW) * 100}%` }
-                        : { left: `${(0.25 / panelW) * 100}%` }),
+                      top: `${(0.375 / contentH) * 100}%`,
+                      bottom: `${(1.65 / contentH) * 100}%`,
+                      left: `${(0.375 / panelW) * 100}%`,
+                      right: `${(0.375 / panelW) * 100}%`,
                     }}
-                    className="absolute z-30 pointer-events-none"
+                    className="absolute border border-slate-200 rounded-xs pointer-events-none"
                   >
-                    <span
-                      className={`hidden sm:block absolute -top-3.5 font-mono text-[7px] font-semibold text-amber-800 bg-white/90 px-1 rounded-xs whitespace-nowrap ${
-                        config.readingDirection === 'ltr' ? 'right-0' : 'left-0'
-                      }`}
-                    >
-                      2.0×1.2&quot; · 0.25&quot; margin
+                    <span className="absolute top-1.5 inset-x-0 text-center text-[8.5px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                      Back Cover · Drop Image
                     </span>
-                    <KdpBarcodePreview variant="isbn" className="w-full h-full" />
                   </div>
-
-                  {fileDropSide === 'back' && (
-                    <div className="absolute inset-0 z-40 bg-blue-700/15 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
-                      <span className="px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-semibold shadow-sm">
-                        Drop image on Back Cover
-                      </span>
-                    </div>
-                  )}
-                </div>
-
-                {hingePct > 0 && (
-                  <div
-                    style={{ width: `${(hingePct / (100 - wrapPct * 2)) * 100}%` }}
-                    className="bg-amber-50 border-y border-dashed border-amber-500 shrink-0"
-                  />
                 )}
 
-                {/* SPINE (non-draggable per KDP spec — text only on 80+ pp) */}
-                <div
-                  style={{ width: `${(spinePct / (100 - wrapPct * 2)) * 100}%` }}
-                  className="min-w-[4px] bg-blue-50 border-y border-x border-blue-700/60 flex items-center justify-center overflow-hidden shrink-0"
-                >
-                  <span className="-rotate-90 font-mono text-[9px] font-semibold text-blue-800 whitespace-nowrap tabular-nums">
-                    {metrics.spineWidth >= 0.45 ? `${metrics.spineWidth.toFixed(3)}"` : ''}
-                  </span>
-                </div>
-
-                {hingePct > 0 && (
+                {resolvedBackHeading && (
                   <div
-                    style={{ width: `${(hingePct / (100 - wrapPct * 2)) * 100}%` }}
-                    className="bg-amber-50 border-y border-dashed border-amber-500 shrink-0"
-                  />
-                )}
-
-                {/* FRONT COVER PANEL (draggable words + full-size image + file drop) */}
-                <div
-                  ref={frontPanelRef}
-                  style={{ width: `${(panelPct / (100 - wrapPct * 2)) * 100}%` }}
-                  onDragOver={(e) => handlePanelDragOver('front', e)}
-                  onDragLeave={(e) => handlePanelDragLeave('front', e)}
-                  onDrop={(e) => handlePanelDrop('front', e)}
-                  onPointerDown={(e) => {
-                    if (hasFrontImg) handleStartDrag(e, 'frontImage', 'front');
-                    else setSelectedLayer('frontImage');
-                  }}
-                  onPointerMove={handleDragMove}
-                  onPointerUp={handleEndDrag}
-                  onPointerCancel={handleEndDrag}
-                  className={`min-w-0 relative bg-white border border-dashed overflow-visible touch-none ${
-                    fileDropSide === 'front'
-                      ? 'border-blue-600 ring-2 ring-inset ring-blue-500/70'
-                      : selectedLayer === 'frontImage' && hasFrontImg
-                      ? 'border-blue-600'
-                      : 'border-sky-600'
-                  } ${hasFrontImg ? 'cursor-grab active:cursor-grabbing' : ''}`}
-                >
-                  {/* Full-bleed Front Cover Image (extends into outer/top/bottom bleed — exact 1:1 with pdfExport.ts) */}
-                  {hasFrontImg && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        left: 0,
-                        right: `-${(metrics.coverBleedOrWrap / panelW) * 100}%`,
-                        top: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
-                        bottom: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
-                        overflow: 'hidden',
-                        pointerEvents: 'none',
-                      }}
-                    >
-                      <img
-                        src={resolvedFrontUrl}
-                        alt={config.title || 'Front cover artwork'}
-                        draggable={false}
-                        referrerPolicy="no-referrer"
-                        style={{
-                          position: 'absolute',
-                          left: `${frontImgLayer.x}%`,
-                          top: `${frontImgLayer.y}%`,
-                          width: '100%',
-                          height: '100%',
-                          objectFit: frontImgLayer.fit,
-                          transform: `translate(-50%, -50%) scale(${frontImgLayer.scale})`,
-                          transformOrigin: 'center center',
-                          pointerEvents: 'none',
-                        }}
-                      />
-                    </div>
-                  )}
-
-                  {/* Subtle blended frame ONLY when no full-size image is placed */}
-                  {!hasFrontImg && (
-                    <div
-                      style={{
-                        top: `${(0.375 / contentH) * 100}%`,
-                        bottom: `${(0.375 / contentH) * 100}%`,
-                        left: `${(0.375 / panelW) * 100}%`,
-                        right: `${(0.375 / panelW) * 100}%`,
-                      }}
-                      className="absolute border border-slate-200 rounded-xs flex flex-col items-center justify-center pointer-events-none"
-                    >
-                      <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-blue-700/80">
-                        Front Cover · Drop Image
-                      </span>
-                      <span className="font-mono text-[8.5px] text-slate-400 mt-1 tabular-nums">
-                        {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Draggable Front Title */}
-                  <div
-                    onPointerDown={(e) => handleStartDrag(e, 'frontTitle', 'front')}
+                    onPointerDown={(e) => handleStartDrag(e, 'backHeading', 'back')}
                     onPointerMove={handleDragMove}
                     onPointerUp={handleEndDrag}
                     onPointerCancel={handleEndDrag}
                     style={{
-                      left: `${frontTitleLayout.x}%`,
-                      top: `${frontTitleLayout.y}%`,
+                      left: `${backHeadingLayout.x}%`,
+                      top: `${backHeadingLayout.y}%`,
                       transform: 'translate(-50%, -50%)',
-                      maxWidth: `${((panelW - 0.9) / panelW) * 100}%`,
+                      maxWidth: `${(Math.max(1.2, panelW - safePadX * 2 - 0.5) / panelW) * 100}%`,
                     }}
                     className={`absolute z-10 cursor-move touch-none text-center ${
-                      selectedLayer === 'frontTitle'
+                      selectedLayer === 'backHeading'
                         ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
                         : 'hover:ring-1 hover:ring-blue-400/80 rounded'
                     }`}
                   >
                     <p
                       style={{
-                        fontSize: `${frontTitleFontPx}px`,
-                        lineHeight: 1.2,
+                        fontSize: `${backHeadFontPx}px`,
+                        lineHeight: 1.32,
+                        letterSpacing: '0.14em',
                         fontFamily: coverFontCss,
-                        padding: hasFrontImg ? `${ptToPx(8)}px ${ptToPx(17)}px` : '2px 4px',
+                        padding: hasBackImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
                       }}
-                      className={`font-bold text-slate-900 break-words ${
+                      className={`font-bold uppercase text-slate-900 break-words ${
+                        hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
+                      }`}
+                    >
+                      {resolvedBackHeading}
+                    </p>
+                  </div>
+                )}
+
+                {resolvedBackText && (
+                  <div
+                    onPointerDown={(e) => handleStartDrag(e, 'backText', 'back')}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={handleEndDrag}
+                    onPointerCancel={handleEndDrag}
+                    style={{
+                      left: `${backTextLayout.x}%`,
+                      top: `${backTextLayout.y}%`,
+                      transform: 'translate(-50%, -50%)',
+                      width: `${(Math.min(panelW - Math.max(1.0, safePadX * 2 + 0.4), 5.2) / panelW) * 100}%`,
+                    }}
+                    className={`absolute z-10 cursor-move touch-none text-center ${
+                      selectedLayer === 'backText'
+                        ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
+                        : 'hover:ring-1 hover:ring-blue-400/80 rounded'
+                    }`}
+                  >
+                    <p
+                      style={{
+                        fontSize: `${backTextFontPx}px`,
+                        lineHeight: 1.44,
+                        fontFamily: coverFontCss,
+                        padding: hasBackImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                      }}
+                      className={`text-slate-800 whitespace-pre-wrap break-words ${
+                        hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
+                      }`}
+                    >
+                      {resolvedBackText}
+                    </p>
+                  </div>
+                )}
+
+                {fileDropSide === 'back' && (
+                  <div className="absolute inset-0 z-40 bg-blue-700/15 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                    <span className="px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-semibold shadow-sm">
+                      Drop image on Back Cover
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* HARDCOVER HINGES (exact absolute positions) */}
+              {hinge > 0 && (
+                <>
+                  <div
+                    style={{
+                      left: `${toXPct(leftHingeX)}%`,
+                      top: `${toYPct(contentY)}%`,
+                      width: `${toXPct(hinge)}%`,
+                      height: `${toYPct(contentH)}%`,
+                    }}
+                    className="absolute z-[8] bg-amber-100/45 border-x border-dashed border-amber-500/80 pointer-events-none"
+                  />
+                  <div
+                    style={{
+                      left: `${toXPct(rightHingeX)}%`,
+                      top: `${toYPct(contentY)}%`,
+                      width: `${toXPct(hinge)}%`,
+                      height: `${toYPct(contentH)}%`,
+                    }}
+                    className="absolute z-[8] bg-amber-100/45 border-x border-dashed border-amber-500/80 pointer-events-none"
+                  />
+                </>
+              )}
+
+              {/* SPINE (exact absolute position, never inflates panel widths) */}
+              <div
+                style={{
+                  left: `${toXPct(spineX)}%`,
+                  top: `${toYPct(contentY)}%`,
+                  width: `${toXPct(spineW)}%`,
+                  height: `${toYPct(contentH)}%`,
+                }}
+                className="absolute z-[9] bg-blue-50/75 shadow-[inset_1px_0_0_rgba(29,78,216,0.55),inset_-1px_0_0_rgba(29,78,216,0.55)] flex items-center justify-center overflow-hidden pointer-events-none"
+              >
+                <span className="-rotate-90 font-mono text-[9px] font-semibold text-blue-800 whitespace-nowrap tabular-nums">
+                  {spineW >= 0.45 ? `${spineW.toFixed(3)}"` : ''}
+                </span>
+              </div>
+
+              {/* FRONT COVER PANEL (exact absolute coords, zero layout-shifting border) */}
+              <div
+                ref={frontPanelRef}
+                style={{
+                  left: `${toXPct(frontX)}%`,
+                  top: `${toYPct(contentY)}%`,
+                  width: `${toXPct(panelW)}%`,
+                  height: `${toYPct(contentH)}%`,
+                }}
+                onDragOver={(e) => handlePanelDragOver('front', e)}
+                onDragLeave={(e) => handlePanelDragLeave('front', e)}
+                onDrop={(e) => handlePanelDrop('front', e)}
+                onPointerDown={(e) => {
+                  if (hasFrontImg) handleStartDrag(e, 'frontImage', 'front');
+                  else setSelectedLayer('frontImage');
+                }}
+                onPointerMove={handleDragMove}
+                onPointerUp={handleEndDrag}
+                onPointerCancel={handleEndDrag}
+                className={`absolute z-[5] touch-none ${
+                  fileDropSide === 'front'
+                    ? 'ring-2 ring-inset ring-blue-600'
+                    : ''
+                } ${hasFrontImg ? 'cursor-grab active:cursor-grabbing' : ''}`}
+              >
+                {!hasFrontImg && (
+                  <div
+                    style={{
+                      top: `${(0.375 / contentH) * 100}%`,
+                      bottom: `${(0.375 / contentH) * 100}%`,
+                      left: `${(0.375 / panelW) * 100}%`,
+                      right: `${(0.375 / panelW) * 100}%`,
+                    }}
+                    className="absolute border border-slate-200 rounded-xs flex flex-col items-center justify-center pointer-events-none"
+                  >
+                    <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-blue-700/80">
+                      Front Cover · Drop Image
+                    </span>
+                    <span className="font-mono text-[8.5px] text-slate-400 mt-1 tabular-nums">
+                      {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
+                    </span>
+                  </div>
+                )}
+
+                <div
+                  onPointerDown={(e) => handleStartDrag(e, 'frontTitle', 'front')}
+                  onPointerMove={handleDragMove}
+                  onPointerUp={handleEndDrag}
+                  onPointerCancel={handleEndDrag}
+                  style={{
+                    left: `${frontTitleLayout.x}%`,
+                    top: `${frontTitleLayout.y}%`,
+                    transform: 'translate(-50%, -50%)',
+                    maxWidth: `${(Math.max(1.2, panelW - safePadX * 2 - 0.4) / panelW) * 100}%`,
+                  }}
+                  className={`absolute z-10 cursor-move touch-none text-center ${
+                    selectedLayer === 'frontTitle'
+                      ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
+                      : 'hover:ring-1 hover:ring-blue-400/80 rounded'
+                  }`}
+                >
+                  <p
+                    style={{
+                      fontSize: `${frontTitleFontPx}px`,
+                      lineHeight: 1.24,
+                      fontFamily: coverFontCss,
+                      padding: hasFrontImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                    }}
+                    className={`font-bold text-slate-900 break-words ${
+                      hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
+                    }`}
+                  >
+                    {config.title || 'My Book'}
+                  </p>
+                </div>
+
+                {config.subtitle?.trim() && (
+                  <div
+                    onPointerDown={(e) => handleStartDrag(e, 'frontSubtitle', 'front')}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={handleEndDrag}
+                    onPointerCancel={handleEndDrag}
+                    style={{
+                      left: `${frontSubtitleLayout.x}%`,
+                      top: `${frontSubtitleLayout.y}%`,
+                      transform: 'translate(-50%, -50%)',
+                      maxWidth: `${(Math.max(1.2, panelW - safePadX * 2 - 0.5) / panelW) * 100}%`,
+                    }}
+                    className={`absolute z-10 cursor-move touch-none text-center ${
+                      selectedLayer === 'frontSubtitle'
+                        ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
+                        : 'hover:ring-1 hover:ring-blue-400/80 rounded'
+                    }`}
+                  >
+                    <p
+                      style={{
+                        fontSize: `${frontSubFontPx}px`,
+                        lineHeight: 1.32,
+                        fontFamily: coverFontCss,
+                        padding: hasFrontImg ? `${ptToPx(6)}px ${ptToPx(14)}px` : '2px 4px',
+                      }}
+                      className={`italic text-slate-700 break-words ${
                         hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                       }`}
                     >
-                      {config.title || 'My Book'}
+                      {config.subtitle.trim()}
                     </p>
                   </div>
+                )}
 
-                  {/* Draggable Front Subtitle */}
-                  {config.subtitle?.trim() && (
-                    <div
-                      onPointerDown={(e) => handleStartDrag(e, 'frontSubtitle', 'front')}
-                      onPointerMove={handleDragMove}
-                      onPointerUp={handleEndDrag}
-                      onPointerCancel={handleEndDrag}
+                {config.author?.trim() && (
+                  <div
+                    onPointerDown={(e) => handleStartDrag(e, 'frontAuthor', 'front')}
+                    onPointerMove={handleDragMove}
+                    onPointerUp={handleEndDrag}
+                    onPointerCancel={handleEndDrag}
+                    style={{
+                      left: `${frontAuthorLayout.x}%`,
+                      top: `${frontAuthorLayout.y}%`,
+                      transform: 'translate(-50%, -50%)',
+                      maxWidth: `${(Math.max(1.2, panelW - safePadX * 2 - 0.4) / panelW) * 100}%`,
+                    }}
+                    className={`absolute z-10 cursor-move touch-none text-center ${
+                      selectedLayer === 'frontAuthor'
+                        ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
+                        : 'hover:ring-1 hover:ring-blue-400/80 rounded'
+                    }`}
+                  >
+                    <p
                       style={{
-                        left: `${frontSubtitleLayout.x}%`,
-                        top: `${frontSubtitleLayout.y}%`,
-                        transform: 'translate(-50%, -50%)',
-                        maxWidth: `${((panelW - 1.1) / panelW) * 100}%`,
+                        fontSize: `${frontAuthorFontPx}px`,
+                        lineHeight: 1.32,
+                        fontFamily: coverFontCss,
+                        padding: hasFrontImg ? `${ptToPx(6)}px ${ptToPx(14)}px` : '2px 4px',
                       }}
-                      className={`absolute z-10 cursor-move touch-none text-center ${
-                        selectedLayer === 'frontSubtitle'
-                          ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
-                          : 'hover:ring-1 hover:ring-blue-400/80 rounded'
+                      className={`text-slate-900 break-words ${
+                        hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                       }`}
                     >
-                      <p
-                        style={{
-                          fontSize: `${frontSubFontPx}px`,
-                          lineHeight: 1.3,
-                          fontFamily: coverFontCss,
-                          padding: hasFrontImg ? `${ptToPx(7)}px ${ptToPx(15)}px` : '2px 4px',
-                        }}
-                        className={`italic text-slate-700 break-words ${
-                          hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                        }`}
-                      >
-                        {config.subtitle.trim()}
-                      </p>
-                    </div>
-                  )}
+                      {config.author.trim()}
+                    </p>
+                  </div>
+                )}
 
-                  {/* Draggable Front Author */}
-                  {config.author?.trim() && (
-                    <div
-                      onPointerDown={(e) => handleStartDrag(e, 'frontAuthor', 'front')}
-                      onPointerMove={handleDragMove}
-                      onPointerUp={handleEndDrag}
-                      onPointerCancel={handleEndDrag}
-                      style={{
-                        left: `${frontAuthorLayout.x}%`,
-                        top: `${frontAuthorLayout.y}%`,
-                        transform: 'translate(-50%, -50%)',
-                        maxWidth: `${((panelW - 0.9) / panelW) * 100}%`,
-                      }}
-                      className={`absolute z-10 cursor-move touch-none text-center ${
-                        selectedLayer === 'frontAuthor'
-                          ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
-                          : 'hover:ring-1 hover:ring-blue-400/80 rounded'
-                      }`}
-                    >
-                      <p
-                        style={{
-                          fontSize: `${frontAuthorFontPx}px`,
-                          lineHeight: 1.25,
-                          fontFamily: coverFontCss,
-                          padding: hasFrontImg ? `${ptToPx(7)}px ${ptToPx(16)}px` : '2px 4px',
-                        }}
-                        className={`text-slate-900 whitespace-nowrap ${
-                          hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                        }`}
-                      >
-                        {config.author.trim()}
-                      </p>
-                    </div>
-                  )}
-
-                  {fileDropSide === 'front' && (
-                    <div className="absolute inset-0 z-40 bg-blue-700/15 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
-                      <span className="px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-semibold shadow-sm">
-                        Drop image on Front Cover
-                      </span>
-                    </div>
-                  )}
-                </div>
+                {fileDropSide === 'front' && (
+                  <div className="absolute inset-0 z-40 bg-blue-700/15 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
+                    <span className="px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-semibold shadow-sm">
+                      Drop image on Front Cover
+                    </span>
+                  </div>
+                )}
               </div>
+
+              {/* Exact official Amazon KDP 2.0" × 1.2" ISBN barcode preview (always on top of back art, blank white in PDF) */}
+              <div
+                style={{
+                  left: `${toXPct(barcodeX)}%`,
+                  top: `${toYPct(barcodeY)}%`,
+                  width: `${toXPct(barcodeW)}%`,
+                  height: `${toYPct(barcodeH)}%`,
+                }}
+                className="absolute z-30 pointer-events-none"
+              >
+                <span
+                  className={`hidden sm:block absolute -top-3.5 font-mono text-[7px] font-semibold text-amber-800 bg-white/95 px-1 rounded-xs whitespace-nowrap ${
+                    config.readingDirection === 'ltr' ? 'right-0' : 'left-0'
+                  }`}
+                >
+                  2.0×1.2&quot; · 0.25&quot; margin
+                </span>
+                <KdpBarcodePreview variant="isbn" className="w-full h-full" />
+              </div>
+
+              {/* TOP-LEVEL KDP TRIM & SAFE GUIDE OVERLAY (ALWAYS VISIBLE ABOVE ARTWORK — preview only, never printed in PDF!) */}
+              {showGuides && (
+                <div className="absolute inset-0 z-20 pointer-events-none">
+                  {/* Semi-transparent red bleed/wrap strip tints on all 4 edges */}
+                  <div
+                    style={{ top: 0, left: 0, right: 0, height: `${toYPct(bleedWrap)}%` }}
+                    className="absolute bg-red-500/20"
+                  />
+                  <div
+                    style={{ bottom: 0, left: 0, right: 0, height: `${toYPct(bleedWrap)}%` }}
+                    className="absolute bg-red-500/20"
+                  />
+                  <div
+                    style={{
+                      top: `${toYPct(bleedWrap)}%`,
+                      bottom: `${toYPct(bleedWrap)}%`,
+                      left: 0,
+                      width: `${toXPct(bleedWrap)}%`,
+                    }}
+                    className="absolute bg-red-500/20"
+                  />
+                  <div
+                    style={{
+                      top: `${toYPct(bleedWrap)}%`,
+                      bottom: `${toYPct(bleedWrap)}%`,
+                      right: 0,
+                      width: `${toXPct(bleedWrap)}%`,
+                    }}
+                    className="absolute bg-red-500/20"
+                  />
+
+                  {/* Outer Red Dashed Trim Cut Line */}
+                  <div
+                    style={{
+                      left: `${toXPct(bleedWrap)}%`,
+                      top: `${toYPct(contentY)}%`,
+                      width: `${toXPct(wrapW - bleedWrap * 2)}%`,
+                      height: `${toYPct(contentH)}%`,
+                    }}
+                    className="absolute border border-dashed border-red-600"
+                  />
+
+                  {/* Back Cover Live Safe Margin (sky-blue dashed) */}
+                  <div
+                    style={{
+                      left: `${toXPct(backX + safePadX)}%`,
+                      top: `${toYPct(contentY + safePadY)}%`,
+                      width: `${toXPct(panelW - safePadX * 2)}%`,
+                      height: `${toYPct(contentH - safePadY * 2)}%`,
+                    }}
+                    className="absolute border border-dashed border-sky-600/90"
+                  >
+                    <span className="absolute top-0.5 left-1 font-mono text-[6.5px] font-bold uppercase tracking-wider text-sky-900 bg-white/85 px-1 rounded-[2px]">
+                      Safe {safePadX.toFixed(3)}&quot;
+                    </span>
+                  </div>
+
+                  {/* Front Cover Live Safe Margin (sky-blue dashed) */}
+                  <div
+                    style={{
+                      left: `${toXPct(frontX + safePadX)}%`,
+                      top: `${toYPct(contentY + safePadY)}%`,
+                      width: `${toXPct(panelW - safePadX * 2)}%`,
+                      height: `${toYPct(contentH - safePadY * 2)}%`,
+                    }}
+                    className="absolute border border-dashed border-sky-600/90"
+                  >
+                    <span className="absolute top-0.5 right-1 font-mono text-[6.5px] font-bold uppercase tracking-wider text-sky-900 bg-white/85 px-1 rounded-[2px]">
+                      Safe {safePadX.toFixed(3)}&quot;
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1007,7 +1129,7 @@ export function CoverAndSpecsView({
                                 : 'text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            {fitMode === 'cover' ? 'Fill Cover' : 'Fit Full Image'}
+                            {fitMode === 'cover' ? 'Fill Bleed' : 'Fit Safe Inside'}
                           </button>
                         );
                       })}
@@ -1060,6 +1182,17 @@ export function CoverAndSpecsView({
                 <div className="flex items-center gap-1.5 ml-auto">
                   <button
                     type="button"
+                    onClick={() => setShowGuides((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded border whitespace-nowrap ${
+                      showGuides
+                        ? 'bg-red-50 border-red-300 text-red-800'
+                        : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {showGuides ? 'Hide Guides' : 'Show Guides'}
+                  </button>
+                  <button
+                    type="button"
                     onClick={handleCenterSelected}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded whitespace-nowrap"
                   >
@@ -1078,7 +1211,7 @@ export function CoverAndSpecsView({
               </div>
 
               <p className="text-[11px] text-slate-500 text-center">
-                Front &amp; Back Covers are edited right here in Book Specs. Drag words or images inside either cover — or drop an image file directly onto the Front or Back Cover.
+                <strong>Fit Safe Inside</strong> keeps your whole cover strictly inside the blue KDP safe border (no top/bottom cutoff). <strong>Fill Bleed</strong> extends background art out to the red trim/bleed edge. Guides are preview-only and never printed.
               </p>
 
               {/* Explicit Cover Size Lock + Optional Back Cover "About This Book" Editor */}

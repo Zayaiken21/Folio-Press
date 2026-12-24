@@ -150,7 +150,8 @@ export function PageSheet({
   const cutLineX = cutOnRightEdge ? widthPx - tearRightPx : tearLeftPx;
   const cutLineTop = topPx;
   const cutLineBottom = heightPx - bottomPx;
-  const scissorSizePx = Math.max(14, Math.min(28, 0.36 * scale));
+  const scissorSizePx = Math.max(11, Math.min(20, 0.24 * scale));
+  const scissorCenterY = Math.max(scissorSizePx * 0.56, cutLineTop - scissorSizePx * 0.42);
   const isRotatedQuarter = ((page.item.imageRotation || 0) % 180 + 180) % 180 === 90;
   const typo = resolvePageTypography(page.item, config);
   const cssFont = getCssFontFamily(typo.fontFamily);
@@ -670,16 +671,10 @@ export function PageSheet({
                 <line x1={cutLineX - 4} y1={cutLineTop} x2={cutLineX + 4} y2={cutLineTop} stroke="#94a3b8" strokeWidth={1} />
                 <line x1={cutLineX - 4} y1={cutLineBottom} x2={cutLineX + 4} y2={cutLineBottom} stroke="#94a3b8" strokeWidth={1} />
                 {!compact && showScissorIcon && (
-                  <>
-                    <polygon
-                      points={`${cutLineX - 3.5},${cutLineTop + 0.72 * scale} ${cutLineX + 3.5},${cutLineTop + 0.72 * scale} ${cutLineX},${cutLineTop + 0.8 * scale}`}
-                      fill="#1e293b"
-                    />
-                    <polygon
-                      points={`${cutLineX - 3.2},${cutLineBottom - 0.22 * scale} ${cutLineX + 3.2},${cutLineBottom - 0.22 * scale} ${cutLineX},${cutLineBottom - 0.14 * scale}`}
-                      fill="#1e293b"
-                    />
-                  </>
+                  <polygon
+                    points={`${cutLineX - 3.2},${cutLineBottom - 0.18 * scale} ${cutLineX + 3.2},${cutLineBottom - 0.18 * scale} ${cutLineX},${cutLineBottom - 0.1 * scale}`}
+                    fill="#1e293b"
+                  />
                 )}
               </svg>
 
@@ -687,7 +682,7 @@ export function PageSheet({
                 <div
                   style={{
                     left: cutLineX - scissorSizePx / 2,
-                    top: cutLineTop + 0.48 * scale - scissorSizePx / 2,
+                    top: scissorCenterY - scissorSizePx / 2,
                   }}
                   className="absolute"
                 >
@@ -734,7 +729,7 @@ export function PageSheet({
                 <div
                   style={{
                     left: cutLineX - scissorSizePx / 2,
-                    top: topPx + 0.48 * scale - scissorSizePx / 2,
+                    top: scissorCenterY - scissorSizePx / 2,
                   }}
                   className="absolute pointer-events-none"
                 >

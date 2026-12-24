@@ -220,7 +220,11 @@ export function ProofCanvas({
     }
     const act = page.item.activityType;
     if (front) {
-      if (act === 'coloring') return 'Front · Coloring (no cut line)';
+      if (act === 'coloring') {
+        return shouldShowCutoutLine(page, config)
+          ? 'Front · Coloring & Cutout'
+          : 'Front · Coloring (no cut line)';
+      }
       if (act === 'cutout_and_color') return 'Front · Cut & Color';
       if (act === 'activity') return 'Front · Activity';
       return 'Front · Flip Side';
