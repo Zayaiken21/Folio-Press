@@ -520,7 +520,7 @@ export function CoverAndSpecsView({
   const frontImgBox = computeCoverImageBox('front', frontImgLayer.fit ?? 'cover', geom);
 
   return (
-    <main className="max-w-6xl mx-auto px-3 sm:px-5 md:px-8 py-5 sm:py-8 space-y-8 sm:space-y-10">
+    <main className="max-w-6xl mx-auto px-3 sm:px-5 md:px-8 py-5 sm:py-8 space-y-8 sm:space-y-10 overflow-x-hidden">
       <div className="border-b border-slate-200 pb-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl md:text-3xl font-bold text-slate-900 tracking-tight flex items-center">
@@ -568,10 +568,10 @@ export function CoverAndSpecsView({
             />
           </h2>
           <div className="flex flex-wrap items-center gap-2.5">
-            <p className="font-mono text-xs text-slate-700 tabular-nums">
+            <p className="font-mono text-[10.5px] text-slate-500 tabular-nums">
               {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)} in
               {' · '}
-              Spine: {metrics.spineWidth.toFixed(3)} in
+              Spine {metrics.spineWidth.toFixed(3)} in
             </p>
             {onUploadBackCoverImage && (
               <button
@@ -610,8 +610,8 @@ export function CoverAndSpecsView({
         <div className="bg-white border border-slate-200 rounded-md p-3 sm:p-6 md:p-8 space-y-4">
           {/* Compact Zoom Toolbar (Fit shows Back + Spine + Front side-by-side even on narrow phones) */}
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p className="text-[11px] font-medium text-slate-500">
-              Back Cover · Spine · Front Cover ({wrapW.toFixed(3)} × {wrapH.toFixed(3)}&quot;)
+            <p className="text-[10.5px] text-slate-500">
+              Back Cover · Spine · Front Cover <span className="font-mono text-slate-400 tabular-nums">({wrapW.toFixed(3)} × {wrapH.toFixed(3)}&quot;)</span>
             </p>
             <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200 rounded-md">
               <button
@@ -936,7 +936,7 @@ export function CoverAndSpecsView({
                 }}
                 className="absolute z-[9] bg-blue-50/75 shadow-[inset_1px_0_0_rgba(29,78,216,0.55),inset_-1px_0_0_rgba(29,78,216,0.55)] flex items-center justify-center overflow-hidden pointer-events-none"
               >
-                <span className="-rotate-90 font-mono text-[9px] font-semibold text-blue-800 whitespace-nowrap tabular-nums">
+                <span className="-rotate-90 font-mono text-[7.5px] font-medium text-blue-700/65 whitespace-nowrap tabular-nums">
                   {spineW >= 0.45 ? `${spineW.toFixed(3)}"` : ''}
                 </span>
               </div>
@@ -1171,9 +1171,9 @@ export function CoverAndSpecsView({
                       width: `${toXPct(panelW - safePadX * 2)}%`,
                       height: `${toYPct(contentH - safePadY * 2)}%`,
                     }}
-                    className="absolute border border-dashed border-sky-600/90"
+                    className="absolute border border-dashed border-sky-500/55"
                   >
-                    <span className="absolute top-0.5 left-1 font-mono text-[6.5px] font-bold uppercase tracking-wider text-sky-900 bg-white/85 px-1 rounded-[2px]">
+                    <span className="absolute top-0.5 left-1 font-mono text-[6px] font-medium uppercase tracking-wide text-sky-700/70 bg-white/60 px-1 rounded-[2px]">
                       Safe {safePadX.toFixed(3)}&quot;
                     </span>
                   </div>
@@ -1186,9 +1186,9 @@ export function CoverAndSpecsView({
                       width: `${toXPct(panelW - safePadX * 2)}%`,
                       height: `${toYPct(contentH - safePadY * 2)}%`,
                     }}
-                    className="absolute border border-dashed border-sky-600/90"
+                    className="absolute border border-dashed border-sky-500/55"
                   >
-                    <span className="absolute top-0.5 right-1 font-mono text-[6.5px] font-bold uppercase tracking-wider text-sky-900 bg-white/85 px-1 rounded-[2px]">
+                    <span className="absolute top-0.5 right-1 font-mono text-[6px] font-medium uppercase tracking-wide text-sky-700/70 bg-white/60 px-1 rounded-[2px]">
                       Safe {safePadX.toFixed(3)}&quot;
                     </span>
                   </div>

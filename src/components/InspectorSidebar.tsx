@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlignCenter,
   AlignCenterHorizontal,
@@ -8,6 +8,8 @@ import {
   Bold,
   BookOpen,
   Crosshair,
+  Eye,
+  EyeOff,
   ImagePlus,
   Italic,
   Pencil,
@@ -48,6 +50,7 @@ import {
   TEXT_COLOR_SWATCHES,
   estimateImageDpi,
   resolvePageTypography,
+  resolveTitlePageArtUrl,
   type ActivityType,
   type BookPageItem,
   type ImageFitMode,
@@ -72,6 +75,7 @@ interface InspectorSidebarProps {
   onNewStory: () => void;
   onApplyFullBleedAll?: () => void;
   totalMasterPages: number;
+  tabOverride?: { tab: 'book' | 'page'; seq: number } | null;
 }
 
 export function InspectorSidebar({
@@ -92,10 +96,17 @@ export function InspectorSidebar({
   onNewStory,
   onApplyFullBleedAll,
   totalMasterPages,
+  tabOverride,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'book' | 'page'>('book');
   const [editingBookTitle, setEditingBookTitle] = useState(false);
   const isCutoutFormat = config.formatType === 'kids_cutout';
+
+  useEffect(() => {
+    if (tabOverride) {
+      setTab(tabOverride.tab);
+    }
+  }, [tabOverride?.seq]);
 
   // Strictly show ONLY real Amazon KDP options valid for the current binding/trim
   const availableTrims = getAvailableTrims(config.binding);
@@ -874,48 +885,48 @@ export function InspectorSidebar({
 
             <hr className="border-slate-100" />
 
-            {/* Live KDP Measurement Readout */}
-            <section className="bg-slate-50 border border-slate-200 rounded-md p-3.5">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-slate-900">KDP Dimensions</span>
+            {/* Live KDP Measurement Readout (exact same spot, softened visual weight) */}
+            <section className="bg-slate-50/50 border border-slate-200/60 rounded-md p-3">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[11px] font-medium text-slate-600">KDP Dimensions</span>
                 <InfoTip
                   title="Official KDP Calculations"
                   description="Exact inch measurements generated from Amazon KDP’s official G202145060 (print specs) and GVBQ3CMEQW3W2VL6 (trim size, bleed, and margin) rules."
                 />
               </div>
-              <dl className="space-y-1.5 text-[11px] font-mono tabular-nums">
+              <dl className="space-y-1 text-[10.5px] font-mono tabular-nums">
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">
+                  <dt className="font-sans text-slate-500">
                     {isCutoutFormat ? 'Cutout Box' : 'Live Safe Area'}
                   </dt>
-                  <dd className="font-semibold text-blue-700">
+                  <dd className="font-medium text-blue-700/80">
                     {(isCutoutFormat ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)} ×{' '}
                     {(isCutoutFormat ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">PDF Page Size</dt>
-                  <dd className="text-slate-900">
+                  <dt className="font-sans text-slate-500">PDF Page Size</dt>
+                  <dd className="text-slate-600">
                     {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
                   </dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">Inside Gutter</dt>
-                  <dd className="text-slate-900">{metrics.effectiveInsideMargin.toFixed(3)}&quot;</dd>
+                  <dt className="font-sans text-slate-500">Inside Gutter</dt>
+                  <dd className="text-slate-600">{metrics.effectiveInsideMargin.toFixed(3)}&quot;</dd>
                 </div>
                 {isCutoutFormat && (
                   <div className="flex justify-between gap-2">
-                    <dt className="font-sans text-slate-600">Cutout from Spine</dt>
-                    <dd className="text-slate-900">{metrics.tearOutGutterEdge.toFixed(3)}&quot;</dd>
+                    <dt className="font-sans text-slate-500">Cutout from Spine</dt>
+                    <dd className="text-slate-600">{metrics.tearOutGutterEdge.toFixed(3)}&quot;</dd>
                   </div>
                 )}
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">Spine Width</dt>
-                  <dd className="text-slate-900">{metrics.spineWidth.toFixed(3)}&quot;</dd>
+                  <dt className="font-sans text-slate-500">Spine Width</dt>
+                  <dd className="text-slate-600">{metrics.spineWidth.toFixed(3)}&quot;</dd>
                 </div>
                 <div className="flex justify-between gap-2">
-                  <dt className="font-sans text-slate-600">Full Cover Wrap</dt>
-                  <dd className="text-slate-900">
+                  <dt className="font-sans text-slate-500">Full Cover Wrap</dt>
+                  <dd className="text-slate-600">
                     {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)}&quot;
                   </dd>
                 </div>
@@ -939,6 +950,137 @@ export function InspectorSidebar({
                 Delete
               </button>
             </div>
+
+            {/* Title Page Full Editor (synced Book Title/Subtitle/Author + Cover/Title Art) */}
+            {activePage.kind === 'title' && (() => {
+              const resolvedArt = resolveTitlePageArtUrl(activePage, config);
+              const coverArtUrl =
+                config.coverDesigner?.frontImage?.url === ''
+                  ? undefined
+                  : config.coverDesigner?.frontImage?.url || config.coverImageUrl || undefined;
+              const isOverridden = Boolean(activePage.imageUrl);
+              return (
+                <div className="space-y-3 bg-slate-50/70 border border-slate-200 rounded-md p-3">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-900">Title Page Text</span>
+                      <span className="text-[10px] text-slate-500">Synced with cover</span>
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-medium text-slate-600 mb-0.5">
+                        Book Title
+                      </label>
+                      <input
+                        type="text"
+                        value={config.title}
+                        onChange={(e) => onUpdateConfig({ title: e.target.value })}
+                        placeholder="My Book"
+                        className="w-full h-8 px-2.5 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-medium text-slate-600 mb-0.5">
+                        Subtitle (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={config.subtitle}
+                        onChange={(e) => onUpdateConfig({ subtitle: e.target.value })}
+                        placeholder="An illustrated adventure..."
+                        className="w-full h-8 px-2.5 text-xs text-slate-700 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10.5px] font-medium text-slate-600 mb-0.5">
+                        Author / Imprint
+                      </label>
+                      <input
+                        type="text"
+                        value={config.author}
+                        onChange={(e) => onUpdateConfig({ author: e.target.value })}
+                        placeholder="Your name (auto-fills 'By ...')"
+                        className="w-full h-8 px-2.5 text-xs text-slate-700 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-slate-200/80 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-900">Title / Cover Photo</span>
+                      <span className="text-[10px] text-slate-500">
+                        {activePage.hideTitleArt
+                          ? 'Hidden'
+                          : isOverridden
+                          ? 'Custom art'
+                          : coverArtUrl
+                          ? 'Mirrors front cover'
+                          : 'No art yet'}
+                      </span>
+                    </div>
+
+                    {resolvedArt && (
+                      <div className="w-full h-28 bg-white border border-slate-200 rounded-md flex items-center justify-center overflow-hidden p-1.5">
+                        <img
+                          src={resolvedArt}
+                          alt="Title page preview"
+                          className="max-w-full max-h-full object-contain rounded-[2px]"
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUploadForPage(activePage.id)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 text-[11px] font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 shadow-sm rounded-md whitespace-nowrap"
+                      >
+                        <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                        {isOverridden ? 'Replace Title Art' : coverArtUrl ? 'Override Cover Art' : 'Upload Title Art'}
+                      </button>
+
+                      {(coverArtUrl || isOverridden) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdatePage(activePage.id, { hideTitleArt: !activePage.hideTitleArt })
+                          }
+                          className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+                        >
+                          {activePage.hideTitleArt ? (
+                            <>
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              Show
+                            </>
+                          ) : (
+                            <>
+                              <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                              Hide
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {isOverridden && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdatePage(activePage.id, {
+                            imageUrl: undefined,
+                            imageNaturalWidth: undefined,
+                            imageNaturalHeight: undefined,
+                            hideTitleArt: false,
+                          })
+                        }
+                        className="w-full py-1.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50 border border-blue-200 bg-white rounded-md"
+                      >
+                        {coverArtUrl ? 'Use Front Cover Photo Instead' : 'Remove Custom Title Art'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
 
             {activePage.kind === 'artwork' && (
               <div className="space-y-3">
@@ -1291,10 +1433,56 @@ export function InspectorSidebar({
                     </button>
                   </div>
                 </div>
+              ) : activePage.kind === 'practice' ? (
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Bottom Caption / Prompt Note
+                    </label>
+                    <input
+                      type="text"
+                      value={activePage.caption}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { caption: e.target.value })
+                      }
+                      placeholder="Optional writing or drawing instruction..."
+                      className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded-md"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdatePage(activePage.id, {
+                          kind: 'artwork',
+                          category: isCutoutFormat ? 'Cutout Sheet' : 'Artwork Page',
+                        })
+                      }
+                      className="py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                    >
+                      Convert to Image Page
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdatePage(activePage.id, {
+                          kind: 'story_text',
+                          activityType: 'story',
+                          category: 'Text Page',
+                          isTearOut: false,
+                          showHeaderText: true,
+                        })
+                      }
+                      className="py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+                    >
+                      Convert to Story Page
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Bottom Caption / Story Line
+                    {activePage.kind === 'title' ? 'Internal Note (optional)' : 'Bottom Caption / Story Line'}
                   </label>
                   <input
                     type="text"
@@ -1302,7 +1490,13 @@ export function InspectorSidebar({
                     onChange={(e) =>
                       onUpdatePage(activePage.id, { caption: e.target.value })
                     }
-                    placeholder={isCutoutFormat ? 'Color & cut along the dashed line.' : 'Story caption...'}
+                    placeholder={
+                      activePage.kind === 'title'
+                        ? 'Label for your page list...'
+                        : isCutoutFormat
+                        ? 'Color & cut along the dashed line.'
+                        : 'Story caption...'
+                    }
                     className="w-full h-8 px-2.5 text-xs border border-slate-300 rounded-md"
                   />
                 </div>

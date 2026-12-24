@@ -97,6 +97,15 @@ export default function App() {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [sidebarTabOverride, setSidebarTabOverride] = useState<{ tab: 'book' | 'page'; seq: number } | null>(null);
+  const studioTopRef = useRef<HTMLDivElement>(null);
+
+  const openPageEditorPanel = () => {
+    setSidebarTabOverride((prev) => ({ tab: 'page', seq: (prev?.seq ?? 0) + 1 }));
+    if (window.innerWidth < 1024) {
+      studioTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   const bulkInputRef = useRef<HTMLInputElement>(null);
   const singleInputRef = useRef<HTMLInputElement>(null);
@@ -637,13 +646,18 @@ export default function App() {
     if (!parsed) return;
 
     const targetPage = pages.find((p) => p.id === targetId);
+    const isTitleTarget = targetPage?.kind === 'title';
 
     handleUpdatePage(targetId, {
       imageUrl: parsed.dataUrl,
       imageNaturalWidth: parsed.width,
       imageNaturalHeight: parsed.height,
-      category: targetPage?.activityType === 'coloring' ? 'Coloring Sheet' : 'Imported Image',
-      title: parsed.cleanName || targetPage?.title || 'Imported Page',
+      ...(isTitleTarget
+        ? { hideTitleArt: false }
+        : {
+            category: targetPage?.activityType === 'coloring' ? 'Coloring Sheet' : 'Imported Image',
+            title: parsed.cleanName || targetPage?.title || 'Imported Page',
+          }),
       imageScale: 1,
       imageOffsetX: 0,
       imageOffsetY: 0,
@@ -653,7 +667,9 @@ export default function App() {
     const fitH = config.formatType === 'kids_cutout' ? metrics.tearOutFrameHeight : metrics.safeHeight;
     setNotice({
       kind: 'success',
-      text: `Image fitted to ${fitW.toFixed(2)} × ${fitH.toFixed(2)} in.`,
+      text: isTitleTarget
+        ? 'Updated artwork on your Title Page.'
+        : `Image fitted to ${fitW.toFixed(2)} × ${fitH.toFixed(2)} in.`,
     });
   };
 
@@ -1306,7 +1322,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f4f5f7] text-slate-900">
+    <div className="min-h-dvh w-full max-w-full overflow-x-hidden flex flex-col bg-[#f4f5f7] text-slate-900">
       <input
         ref={bulkInputRef}
         type="file"
@@ -1414,7 +1430,7 @@ export default function App() {
       ) : (
         <>
           {activeView === 'studio' && activeDraft && (
-            <div className="flex-1 flex flex-col lg:flex-row">
+            <div ref={studioTopRef} className="flex-1 w-full max-w-full overflow-x-hidden flex flex-col lg:flex-row">
               <InspectorSidebar
                 config={config}
                 metrics={metrics}
@@ -1433,6 +1449,7 @@ export default function App() {
                 onNewStory={() => setIsNewStoryOpen(true)}
                 onApplyFullBleedAll={handleApplyFullBleedAll}
                 totalMasterPages={pages.length}
+                tabOverride={sidebarTabOverride}
               />
               <ProofCanvas
                 config={config}
@@ -1449,6 +1466,7 @@ export default function App() {
                     : handleAddStoryTextPage()
                 }
                 onOpenStoryEditor={setStoryEditorPageId}
+                onEditActivePage={openPageEditorPanel}
                 canUndo={historyMeta.canUndo}
                 canRedo={historyMeta.canRedo}
                 onUndo={handleUndo}
@@ -1482,6 +1500,7 @@ export default function App() {
                   const idx = sequence.findIndex((p) => p.item.id === pageId);
                   if (idx >= 0) setSelectedPageIndex(idx);
                   setActiveView('studio');
+                  setSidebarTabOverride((prev) => ({ tab: 'page', seq: (prev?.seq ?? 0) + 1 }));
                 }}
                 onOpenSpecs={() => setActiveView('specs')}
                 canUndo={historyMeta.canUndo}

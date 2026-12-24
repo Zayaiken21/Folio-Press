@@ -6,6 +6,7 @@ import {
   FileText,
   ImagePlus,
   Palette,
+  Pencil,
   Redo2,
   Scissors,
   Sparkles,
@@ -18,6 +19,7 @@ import {
   SVG_ACTIVITY_LIBRARY,
   estimateImageDpi,
   isPageOnFrontSide,
+  resolveTitlePageArtUrl,
   shouldShowCutoutLine,
   splitBookPages,
   type ActivityTemplateId,
@@ -103,12 +105,14 @@ export function TearOutGallery({
               description="Edit your Front Cover, Back Cover, and optional About This Book blurb inside Book Specs. Every page here starts cleanly at Interior PDF p. 1, so cutout books can cut pages 1 & 2 too."
             />
           </h1>
-          <p className="text-sm text-slate-600 mt-1.5 max-w-2xl leading-relaxed">
+          <p className="text-xs sm:text-sm text-slate-500 mt-1.5 max-w-2xl leading-relaxed">
             {isCutoutMode ? 'Cutout safe area' : 'Live safe area'} for your {config.binding} edition:{' '}
-            <span className="font-mono font-semibold text-blue-700 tabular-nums">
+            <span className="font-mono font-medium text-blue-700/80 tabular-nums">
               {activeAreaW.toFixed(3)}&quot; W × {activeAreaH.toFixed(3)}&quot; H
             </span>{' '}
-            ({activeGutter.toFixed(3)}&quot; {isCutoutMode ? 'from spine' : 'inside gutter'} · {metrics.outsideMargin.toFixed(3)}&quot; outer/top/bottom).
+            <span className="text-slate-400">
+              ({activeGutter.toFixed(3)}&quot; {isCutoutMode ? 'from spine' : 'inside gutter'} · {metrics.outsideMargin.toFixed(3)}&quot; outer/top/bottom).
+            </span>
           </p>
         </div>
 
@@ -418,6 +422,15 @@ export function TearOutGallery({
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-contain bg-white"
                         />
+                      ) : page.kind === 'title' && resolveTitlePageArtUrl(page, config) ? (
+                        <img
+                          src={resolveTitlePageArtUrl(page, config)}
+                          alt={config.title || 'Title page artwork'}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain bg-white p-0.5"
+                        />
                       ) : (
                         <span className="text-[9px] font-mono text-slate-500 text-center px-1 leading-tight">
                           {page.kind === 'title'
@@ -518,7 +531,7 @@ export function TearOutGallery({
 
                     {/* Controls */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {page.kind === 'story_text' && (
+                      {page.kind === 'story_text' ? (
                         <button
                           type="button"
                           onClick={() => onOpenStoryEditor(page.id)}
@@ -526,6 +539,25 @@ export function TearOutGallery({
                         >
                           <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                           Edit Story
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onJumpToPageInStudio(page.id)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded whitespace-nowrap"
+                        >
+                          <Pencil className="w-3 h-3" aria-hidden="true" />
+                          Edit
+                        </button>
+                      )}
+
+                      {page.kind === 'title' && (
+                        <button
+                          type="button"
+                          onClick={() => onTriggerPageUpload(page.id)}
+                          className="px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap"
+                        >
+                          {page.imageUrl ? 'Replace Art' : 'Title Art'}
                         </button>
                       )}
 

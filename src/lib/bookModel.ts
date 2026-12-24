@@ -74,6 +74,8 @@ export interface BookPageItem {
   storyImageWidthPct?: number; // 40..100
   storyImageNaturalWidth?: number;
   storyImageNaturalHeight?: number;
+  // When true on a title page, hides the mirrored Front Cover artwork (unless cleared)
+  hideTitleArt?: boolean;
 }
 
 export const FONT_FAMILY_OPTIONS: Array<{
@@ -144,6 +146,21 @@ export function formatAuthorByline(author?: string): string {
   if (!trimmed) return '';
   const stripped = trimmed.replace(/^by\s+/i, '');
   return stripped ? `By ${stripped}` : '';
+}
+
+/**
+ * Resolves the artwork displayed on an interior Title Page (1:1 in preview & PDF export).
+ * Prefers a per-page override (`page.imageUrl`), then mirrors the book's Front Cover image.
+ */
+export function resolveTitlePageArtUrl(
+  page: Pick<BookPageItem, 'imageUrl' | 'hideTitleArt'>,
+  config: Pick<BookConfig, 'coverImageUrl' | 'coverDesigner'>
+): string | undefined {
+  if (page.hideTitleArt) return undefined;
+  if (page.imageUrl) return page.imageUrl;
+  const frontOverride = config.coverDesigner?.frontImage?.url;
+  if (frontOverride === '') return undefined;
+  return frontOverride || config.coverImageUrl || undefined;
 }
 
 export function resolvePageTypography(
@@ -748,7 +765,20 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
   if (formatType === 'kids_cutout') {
     return [
       makeDefaultPage({
-        id: `page-cutout-1-${now}`,
+        id: `page-title-${now}`,
+        kind: 'title',
+        role: 'interior',
+        activityType: 'title',
+        title: 'Title Page',
+        caption: '',
+        category: 'Front Matter',
+        isTearOut: false,
+        isFrontPage: true,
+        scaleMode: 'contain',
+        showHeaderText: false,
+      }),
+      makeDefaultPage({
+        id: `page-cutout-1-${now + 1}`,
         kind: 'artwork',
         role: 'interior',
         activityType: 'cutout',
@@ -761,7 +791,7 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         showHeaderText: false,
       }),
       makeDefaultPage({
-        id: `page-coloring-2-${now + 1}`,
+        id: `page-coloring-2-${now + 2}`,
         kind: 'artwork',
         role: 'interior',
         activityType: 'coloring',

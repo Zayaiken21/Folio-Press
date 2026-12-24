@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Pencil,
   Plus,
   Redo2,
   Square,
@@ -33,6 +34,7 @@ interface ProofCanvasProps {
   onTriggerPageUpload: (pageId: string) => void;
   onAddEmptyCutoutPage: () => void;
   onOpenStoryEditor?: (pageId: string) => void;
+  onEditActivePage?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -50,6 +52,7 @@ export function ProofCanvas({
   onTriggerPageUpload,
   onAddEmptyCutoutPage,
   onOpenStoryEditor,
+  onEditActivePage,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -91,6 +94,34 @@ export function ProofCanvas({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
+
+  // Block native pinch-zoom collapse and horizontal screen panning while swiping pages on mobile
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onNativeTouchMove = (e: globalThis.TouchEvent) => {
+      if (e.touches.length > 1 && zoom <= 1.05) {
+        e.preventDefault();
+        return;
+      }
+      if (touchStartRef.current?.locked === 'x') {
+        e.preventDefault();
+      }
+    };
+    const onGesture = (e: Event) => {
+      if (zoom <= 1.05) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    el.addEventListener('gesturestart', onGesture, { passive: false });
+    el.addEventListener('gesturechange', onGesture, { passive: false });
+    return () => {
+      el.removeEventListener('touchmove', onNativeTouchMove);
+      el.removeEventListener('gesturestart', onGesture);
+      el.removeEventListener('gesturechange', onGesture);
+    };
+  }, [zoom]);
 
   const isCutoutMode = config.formatType === 'kids_cutout';
   const safeIndex = Math.min(Math.max(selectedPageIndex, 0), Math.max(sequence.length - 1, 0));
@@ -444,30 +475,33 @@ export function ProofCanvas({
         </div>
       </div>
 
-      {/* Main Drafting Viewport — uses m-auto inside flex scroll container so nothing clips out of frame */}
+      {/* Main Drafting Viewport — locked horizontally at 100% zoom so swipes & pinches never shift or collapse the frame */}
       <div
         ref={viewportRef}
-        className={`relative flex-1 min-h-0 drafting-canvas overflow-auto flex flex-col p-2.5 sm:p-5 md:p-6 transition-colors ${
-          isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''
-        }`}
+        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col p-2.5 sm:p-5 md:p-6 transition-colors ${
+          zoom > 1.05 ? 'overflow-auto' : 'overflow-x-hidden overflow-y-auto touch-pan-y'
+        } ${isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''}`}
       >
         <div
-          className={`m-auto flex flex-col items-center shrink-0 touch-pan-y ${
+          className={`m-auto w-full max-w-full flex flex-col items-center shrink-0 touch-pan-y ${
             isSwiping ? '' : 'transition-transform duration-200 ease-out'
           }`}
-          style={{ transform: swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined }}
+          style={{
+            transform: swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined,
+            willChange: isSwiping ? 'transform' : undefined,
+          }}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchCancel}
         >
-          {/* Dynamic KDP Metrics Strip */}
-          <div className="mb-3 sm:mb-4 flex flex-wrap items-center justify-center gap-x-2.5 sm:gap-x-4 gap-y-1 bg-white/95 backdrop-blur-xs border border-slate-200/90 rounded-md px-2.5 sm:px-4 py-1.5 sm:py-2 text-[10.5px] sm:text-xs shadow-xs max-w-full">
-            <span className="inline-flex items-center text-slate-700">
-              <span className="font-medium mr-1.5">
-                {isCutoutMode ? 'Cutout Area:' : 'Live Safe Area:'}
+          {/* Quiet KDP Metrics Strip (same position, softened so the book page stays focal) */}
+          <div className="mb-2.5 sm:mb-3.5 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/65 border border-slate-200/55 rounded px-2.5 py-1 text-[9.5px] sm:text-[10.5px] max-w-full">
+            <span className="inline-flex items-center text-slate-500">
+              <span className="mr-1">
+                {isCutoutMode ? 'Cutout:' : 'Safe Area:'}
               </span>
-              <span className="font-mono font-semibold text-blue-700 tabular-nums">
+              <span className="font-mono font-medium text-blue-700/80 tabular-nums">
                 {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
                 {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
               </span>
@@ -480,19 +514,19 @@ export function ProofCanvas({
                 }
               />
             </span>
-            <span className="text-slate-300" aria-hidden="true">|</span>
-            <span className="font-mono text-slate-600 tabular-nums">
-              PDF Page: {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
+            <span className="text-slate-300/80" aria-hidden="true">·</span>
+            <span className="font-mono text-slate-500 tabular-nums">
+              PDF {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
             </span>
-            <span className="text-slate-300" aria-hidden="true">|</span>
-            <span className="font-mono text-slate-600 tabular-nums">
+            <span className="text-slate-300/80" aria-hidden="true">·</span>
+            <span className="font-mono text-slate-500 tabular-nums">
               {isCutoutMode
-                ? `From Spine: ${metrics.tearOutGutterEdge.toFixed(3)}"`
-                : `Gutter: ${metrics.effectiveInsideMargin.toFixed(3)}"`}
+                ? `Spine ${metrics.tearOutGutterEdge.toFixed(3)}"`
+                : `Gutter ${metrics.effectiveInsideMargin.toFixed(3)}"`}
             </span>
-            <span className="text-slate-300" aria-hidden="true">|</span>
-            <span className="font-mono text-slate-600 tabular-nums">
-              Outer / Top / Bottom: {metrics.outsideMargin.toFixed(3)}&quot;
+            <span className="text-slate-300/80" aria-hidden="true">·</span>
+            <span className="font-mono text-slate-500 tabular-nums">
+              Outer {metrics.outsideMargin.toFixed(3)}&quot;
             </span>
           </div>
 
@@ -648,16 +682,28 @@ export function ProofCanvas({
                 <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
                   {describeSide(currentPage)}
                 </span>
-                {currentPage.item.kind === 'story_text' && onOpenStoryEditor && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenStoryEditor(currentPage.item.id)}
-                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-md shadow-xs"
-                  >
-                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                    Open Full Story Editor
-                  </button>
-                )}
+                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                  {currentPage.item.kind === 'story_text' && onOpenStoryEditor && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenStoryEditor(currentPage.item.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-md shadow-xs"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                      Open Full Story Editor
+                    </button>
+                  )}
+                  {onEditActivePage && (
+                    <button
+                      type="button"
+                      onClick={onEditActivePage}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-md shadow-xs"
+                    >
+                      <Pencil className="w-3 h-3" aria-hidden="true" />
+                      Edit This Page
+                    </button>
+                  )}
+                </div>
                 {sequence.length > 1 && (
                   <span className="sm:hidden mt-1 text-[10px] text-slate-400">
                     Swipe left or right to flip pages

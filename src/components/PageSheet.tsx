@@ -9,6 +9,7 @@ import {
   getCssFontFamily,
   isReservedBarcodeLeaf,
   resolvePageTypography,
+  resolveTitlePageArtUrl,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 
@@ -205,74 +206,114 @@ export function PageSheet({
       }`}
     >
       {/* Title Page */}
-      {page.item.kind === 'title' && (
-        <div
-          style={{
-            top: topPx,
-            bottom: bottomPx,
-            left: safeLeftPx,
-            right: safeRightPx,
-            padding: Math.max(8, 0.26 * scale),
-            fontFamily: cssFont,
-          }}
-          className={`absolute flex flex-col items-center justify-between text-center ${
-            config.formatType === 'regular' ? '' : 'border border-slate-900'
-          }`}
-        >
-          <div className="pt-[18%]">
-            <p
-              style={{
-                fontSize: ptToPx(typo.titleSizePt),
-                color: typo.textColor,
-                fontStyle: typo.isItalic ? 'italic' : 'normal',
-              }}
-              className="font-bold leading-tight text-balance"
-            >
-              {config.title || 'My Book'}
-            </p>
-            {config.subtitle && (
+      {page.item.kind === 'title' && (() => {
+        const titleArtUrl = resolveTitlePageArtUrl(page.item, config);
+        const isCutoutTitle = config.formatType === 'kids_cutout';
+        return (
+          <div
+            style={{
+              top: topPx,
+              bottom: bottomPx,
+              left: safeLeftPx,
+              right: safeRightPx,
+              padding: Math.max(8, 0.24 * scale),
+              fontFamily: cssFont,
+            }}
+            className={`absolute flex flex-col items-center justify-between text-center gap-1 overflow-hidden ${
+              config.formatType === 'regular' ? '' : 'border border-slate-900'
+            }`}
+          >
+            <div className="pt-[4%] shrink-0 w-full">
               <p
                 style={{
-                  fontSize: ptToPx(Math.max(10, typo.bodySizePt + 1.5)),
-                  marginTop: Math.max(3, 0.12 * scale),
+                  fontSize: ptToPx(Math.min(typo.titleSizePt, titleArtUrl ? 24 : typo.titleSizePt)),
+                  color: typo.textColor,
                   fontStyle: typo.isItalic ? 'italic' : 'normal',
                 }}
-                className="text-slate-600 leading-snug max-w-[90%] mx-auto"
+                className="font-bold leading-tight text-balance"
               >
-                {config.subtitle}
+                {config.title || 'My Book'}
               </p>
-            )}
-          </div>
-
-          {config.formatType === 'kids_cutout' && (
-            <div
-              style={{
-                width: '82%',
-                padding: `${Math.max(4, 0.18 * scale)}px ${Math.max(6, 0.2 * scale)}px`,
-              }}
-              className="border border-dashed border-slate-500"
-            >
-              <p
-                style={{ fontSize: ptToPx(10) }}
-                className="font-semibold tracking-wider text-slate-600 uppercase"
-              >
-                This book belongs to
-              </p>
-              <div
-                style={{ marginTop: Math.max(8, 0.38 * scale) }}
-                className="border-b border-slate-900 w-full"
-              />
+              {config.subtitle && (
+                <p
+                  style={{
+                    fontSize: ptToPx(Math.max(9.5, Math.min(typo.bodySizePt + 1.5, titleArtUrl ? 12.5 : 16))),
+                    marginTop: Math.max(2, 0.08 * scale),
+                    fontStyle: typo.isItalic ? 'italic' : 'normal',
+                  }}
+                  className="text-slate-600 leading-snug max-w-[92%] mx-auto"
+                >
+                  {config.subtitle}
+                </p>
+              )}
             </div>
-          )}
 
-          <p
-            style={{ fontSize: ptToPx(11.5) }}
-            className="text-slate-600 font-medium pb-[6%]"
-          >
-            {formatAuthorByline(config.author)}
-          </p>
-        </div>
-      )}
+            {titleArtUrl ? (
+              <div
+                className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden"
+                style={{
+                  paddingTop: Math.max(2, 0.08 * scale),
+                  paddingBottom: Math.max(2, 0.08 * scale),
+                }}
+              >
+                <img
+                  src={titleArtUrl}
+                  alt={config.title ? `${config.title} cover artwork` : 'Title page artwork'}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="max-w-[84%] max-h-full w-auto h-auto object-contain rounded-[2px] border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.06)] bg-white"
+                />
+              </div>
+            ) : !compact && onRequestUpload ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRequestUpload();
+                }}
+                style={{ fontSize: Math.max(8, Math.min(11, 0.12 * scale)) }}
+                className="my-auto inline-flex flex-col items-center justify-center gap-1 px-4 py-3 border border-dashed border-slate-300/90 hover:border-blue-600 hover:bg-blue-50/40 text-slate-400 hover:text-blue-700 rounded-md transition-colors"
+              >
+                <ImagePlus
+                  style={{ width: Math.max(14, 0.24 * scale), height: Math.max(14, 0.24 * scale) }}
+                  aria-hidden="true"
+                />
+                <span className="font-medium leading-tight">
+                  Add Cover / Title Art
+                </span>
+              </button>
+            ) : null}
+
+            {isCutoutTitle && (
+              <div
+                style={{
+                  width: '82%',
+                  padding: `${Math.max(3, 0.11 * scale)}px ${Math.max(6, 0.18 * scale)}px`,
+                }}
+                className="border border-dashed border-slate-400 shrink-0"
+              >
+                <p
+                  style={{ fontSize: ptToPx(9) }}
+                  className="font-semibold tracking-wider text-slate-600 uppercase"
+                >
+                  This book belongs to
+                </p>
+                <div
+                  style={{ marginTop: Math.max(6, 0.26 * scale) }}
+                  className="border-b border-slate-800 w-full"
+                />
+              </div>
+            )}
+
+            <p
+              style={{ fontSize: ptToPx(11) }}
+              className="text-slate-600 font-medium pb-[2%] shrink-0"
+            >
+              {formatAuthorByline(config.author)}
+            </p>
+          </div>
+        );
+      })()}
 
       {/* Regular / Story Text Page (Full Typography + Inline Story Image) */}
       {page.item.kind === 'story_text' && (() => {
@@ -618,8 +659,8 @@ export function PageSheet({
                     : 'Empty Page Slot'}
                 </p>
                 <p
-                  style={{ fontSize: Math.max(8, Math.min(11, 0.12 * scale)) }}
-                  className="font-mono text-blue-700 font-semibold tabular-nums mt-1"
+                  style={{ fontSize: Math.max(7, Math.min(9.5, 0.105 * scale)) }}
+                  className="font-mono text-blue-700/75 font-medium tabular-nums mt-1"
                 >
                   {isFullBleed
                     ? `${metrics.pdfWidth.toFixed(3)}" × ${metrics.pdfHeight.toFixed(3)}" (Full Bleed)`
@@ -749,9 +790,9 @@ export function PageSheet({
                   style={{
                     left: cutLineX,
                     top: heightPx / 2,
-                    fontSize: Math.max(6, Math.min(8, 0.095 * scale)),
+                    fontSize: Math.max(5.5, Math.min(7.2, 0.085 * scale)),
                   }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 bg-white px-1.5 py-0.5 font-mono font-bold tracking-widest text-slate-600 whitespace-nowrap ${
+                  className={`absolute -translate-x-1/2 -translate-y-1/2 bg-white/85 px-1 py-0.5 font-mono font-medium tracking-wider text-slate-500/80 whitespace-nowrap ${
                     cutOnRightEdge ? 'rotate-90' : '-rotate-90'
                   }`}
                 >
@@ -836,10 +877,10 @@ export function PageSheet({
                   {/* Measured cut-and-hang dimension label printed crisply along bottom border */}
                   <span
                     style={{
-                      fontSize: Math.max(5.5, Math.min(8.5, 0.095 * scale)),
-                      bottom: -Math.max(5, 0.065 * scale),
+                      fontSize: Math.max(5, Math.min(7.2, 0.08 * scale)),
+                      bottom: -Math.max(4, 0.055 * scale),
                     }}
-                    className="absolute left-1/2 -translate-x-1/2 bg-white px-1.5 font-mono font-semibold tracking-wider text-blue-800 whitespace-nowrap tabular-nums leading-none"
+                    className="absolute left-1/2 -translate-x-1/2 bg-white/80 px-1 font-mono font-medium tracking-wide text-blue-700/75 whitespace-nowrap tabular-nums leading-none"
                   >
                     {hangLabelText}
                   </span>
@@ -912,7 +953,7 @@ export function PageSheet({
           }`}
         >
           {!compact && widthPx >= 240 && (
-            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 font-mono text-[9px] font-semibold text-blue-800 whitespace-nowrap bg-white/85 px-1 rounded-xs tabular-nums">
+            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 font-mono text-[7.5px] font-medium text-blue-700/65 whitespace-nowrap bg-white/55 px-1 rounded-xs tabular-nums">
               Gutter {metrics.effectiveInsideMargin.toFixed(3)}&quot;
             </span>
           )}
@@ -928,12 +969,12 @@ export function PageSheet({
             left: safeLeftPx,
             right: safeRightPx,
           }}
-          className="absolute border border-dashed border-sky-600/75 pointer-events-none"
+          className="absolute border border-dashed border-sky-500/55 pointer-events-none"
         >
           {!compact && !showCutoutFrame && guides.dimensions && (
             <span
-              style={{ fontSize: Math.max(7.5, Math.min(10, 0.12 * scale)) }}
-              className="absolute top-1 left-1/2 -translate-x-1/2 bg-white/95 px-1.5 py-0.5 font-mono font-semibold text-sky-800 whitespace-nowrap border border-sky-200 rounded-xs tabular-nums"
+              style={{ fontSize: Math.max(6.5, Math.min(8.5, 0.095 * scale)) }}
+              className="absolute top-1 left-1/2 -translate-x-1/2 bg-white/65 backdrop-blur-[1px] px-1.5 py-0.5 font-mono font-medium text-sky-700/75 whitespace-nowrap border border-sky-200/50 rounded-xs tabular-nums"
             >
               Safe {metrics.safeWidth.toFixed(2)}&quot; × {metrics.safeHeight.toFixed(2)}&quot;
             </span>

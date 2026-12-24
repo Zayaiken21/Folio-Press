@@ -15,6 +15,7 @@ import {
   getCssFontFamily,
   isReservedBarcodeLeaf,
   resolvePageTypography,
+  resolveTitlePageArtUrl,
   type RenderedSpreadPage,
 } from './bookModel';
 
@@ -579,14 +580,28 @@ export async function exportKdpPdf(
       }
 
       const cx = widthPx / 2;
-      const padX = Math.max(0.38 * scale, widthPx * 0.08);
+      const padX = Math.max(0.32 * scale, widthPx * 0.08);
+      const padY = Math.max(0.24 * scale, heightPx * 0.04);
       const maxTextW = Math.max(scale * 0.8, widthPx - padX * 2);
       const authorLine = formatAuthorByline(config.author);
-      const authorReservePx = authorLine ? 0.62 * scale : 0.3 * scale;
-      const belongsBoxH = config.formatType === 'kids_cutout' ? Math.min(1.15 * scale, heightPx * 0.24) : 0;
+      const authorReservePx = authorLine ? 0.5 * scale : 0.22 * scale;
+      const isCutoutTitle = config.formatType === 'kids_cutout';
+      const belongsBoxH = isCutoutTitle ? Math.min(0.95 * scale, heightPx * 0.16) : 0;
+      const belongsGapPx = isCutoutTitle ? 0.18 * scale : 0;
+
+      const titleArtUrl = resolveTitlePageArtUrl(page.item, config);
+      let loadedTitleImg: HTMLImageElement | null = null;
+      if (titleArtUrl) {
+        try {
+          loadedTitleImg = await loadImageElement(titleArtUrl);
+        } catch {
+          loadedTitleImg = null;
+        }
+      }
 
       // Title (baked 300 DPI)
-      const titlePt = Math.min(typo.titleSizePt, safeH < 6.5 ? 24 : typo.titleSizePt);
+      const baseTitlePt = loadedTitleImg ? Math.min(typo.titleSizePt, 24) : typo.titleSizePt;
+      const titlePt = Math.min(baseTitlePt, safeH < 6.5 ? 22 : baseTitlePt);
       const titlePx = ptToPx(titlePt, scale);
       const titleLineH = titlePx * 1.2;
       ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${titlePx}px ${cssFont}`;
@@ -595,10 +610,12 @@ export async function exportKdpPdf(
       ctx.textBaseline = 'top';
       const titleLines = wrapCanvasText(ctx, (config.title || 'My Book').trim(), maxTextW);
       const titleBlockH = titleLines.length * titleLineH;
-      let cursorY = Math.max(
-        0.38 * scale,
-        Math.min(heightPx - authorReservePx - belongsBoxH - titleBlockH - 0.35 * scale, heightPx * 0.22)
-      );
+      let cursorY = loadedTitleImg
+        ? padY + 0.12 * scale
+        : Math.max(
+            0.38 * scale,
+            Math.min(heightPx - authorReservePx - belongsBoxH - titleBlockH - 0.35 * scale, heightPx * 0.22)
+          );
       for (const tl of titleLines) {
         ctx.fillText(tl, cx, cursorY);
         cursorY += titleLineH;
@@ -606,60 +623,94 @@ export async function exportKdpPdf(
 
       // Subtitle (baked 300 DPI)
       if (config.subtitle?.trim()) {
-        const subPt = Math.max(10, Math.min(typo.bodySizePt + 1.5, safeH < 6.5 ? 12 : 16));
+        const maxSubPt = loadedTitleImg ? 12.5 : 16;
+        const subPt = Math.max(9.5, Math.min(typo.bodySizePt + 1.5, safeH < 6.5 ? 11.5 : maxSubPt));
         const subPx = ptToPx(subPt, scale);
         const subLineH = subPx * 1.3;
         ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 400 ${subPx}px ${cssFont}`;
         ctx.fillStyle = '#475569';
         const subLines = wrapCanvasText(ctx, config.subtitle.trim(), maxTextW * 0.94);
-        cursorY = Math.max(cursorY + 0.14 * scale, Math.min(heightPx - authorReservePx - belongsBoxH - subLines.length * subLineH - 0.2 * scale, heightPx * 0.42));
+        cursorY = loadedTitleImg
+          ? cursorY + 0.08 * scale
+          : Math.max(
+              cursorY + 0.14 * scale,
+              Math.min(
+                heightPx - authorReservePx - belongsBoxH - subLines.length * subLineH - 0.2 * scale,
+                heightPx * 0.42
+              )
+            );
         for (const sl of subLines) {
           ctx.fillText(sl, cx, cursorY);
           cursorY += subLineH;
         }
-        cursorY += 0.18 * scale;
+        cursorY += 0.12 * scale;
+      } else {
+        cursorY += 0.1 * scale;
+      }
+
+      // Front Cover / Dedicated Title Artwork (strictly inside safe margins, zero overlap)
+      if (loadedTitleImg) {
+        const bottomReserved = authorReservePx + belongsBoxH + belongsGapPx + padY * 0.5;
+        const artAvailH = Math.max(0, heightPx - bottomReserved - cursorY - 0.14 * scale);
+        const artAvailW = Math.max(0, widthPx * 0.84 - 0.08 * scale);
+        if (artAvailH > 0.5 * scale && artAvailW > 0.5 * scale) {
+          const imgRatio = (loadedTitleImg.naturalWidth || 4) / (loadedTitleImg.naturalHeight || 5);
+          let drawW = artAvailW;
+          let drawH = drawW / imgRatio;
+          if (drawH > artAvailH) {
+            drawH = artAvailH;
+            drawW = drawH * imgRatio;
+          }
+          const ix = cx - drawW / 2;
+          const iy = cursorY + (artAvailH - drawH) / 2;
+          ctx.drawImage(loadedTitleImg, ix, iy, drawW, drawH);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = Math.max(1, 0.01 * scale);
+          ctx.strokeRect(ix, iy, drawW, drawH);
+          cursorY += artAvailH + 0.12 * scale;
+        }
       }
 
       // "THIS BOOK BELONGS TO" box for Kids Cutout books
-      if (config.formatType === 'kids_cutout') {
-        const bW = Math.min(4.4 * scale, Math.max(1.6 * scale, widthPx * 0.78));
+      if (isCutoutTitle) {
+        const bW = Math.min(4.4 * scale, Math.max(1.6 * scale, widthPx * 0.82));
         const bX = cx - bW / 2;
-        const desiredBY = Math.min(heightPx - authorReservePx - belongsBoxH - 0.16 * scale, heightPx * 0.56);
-        const bY = Math.max(cursorY + 0.12 * scale, desiredBY);
+        const desiredBY = heightPx - authorReservePx - belongsBoxH - 0.14 * scale;
+        const bY = loadedTitleImg ? desiredBY : Math.max(cursorY + 0.12 * scale, Math.min(desiredBY, heightPx * 0.56));
         if (bY + belongsBoxH <= heightPx - authorReservePx + 0.05 * scale) {
           ctx.save();
-          ctx.strokeStyle = '#64748b';
-          ctx.lineWidth = Math.max(1.2, 0.013 * scale);
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = Math.max(1.2, 0.012 * scale);
           ctx.setLineDash([0.08 * scale, 0.06 * scale]);
           ctx.strokeRect(bX, bY, bW, belongsBoxH);
           ctx.restore();
 
-          ctx.font = `600 ${ptToPx(10, scale)}px ${cssFont}`;
+          ctx.font = `600 ${ptToPx(9, scale)}px ${cssFont}`;
           ctx.fillStyle = '#475569';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('THIS BOOK BELONGS TO', cx, bY + belongsBoxH * 0.32);
+          ctx.fillText('THIS BOOK BELONGS TO', cx, bY + belongsBoxH * 0.34);
 
-          ctx.strokeStyle = '#0f172a';
-          ctx.lineWidth = Math.max(1.2, 0.012 * scale);
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = Math.max(1.2, 0.011 * scale);
           ctx.beginPath();
-          ctx.moveTo(bX + 0.28 * scale, bY + belongsBoxH * 0.74);
-          ctx.lineTo(bX + bW - 0.28 * scale, bY + belongsBoxH * 0.74);
+          ctx.moveTo(bX + 0.24 * scale, bY + belongsBoxH * 0.74);
+          ctx.lineTo(bX + bW - 0.24 * scale, bY + belongsBoxH * 0.74);
           ctx.stroke();
         }
       }
 
       // Auto-filled "By <Author>" byline (baked 300 DPI)
       if (authorLine) {
-        ctx.font = `500 ${ptToPx(11.5, scale)}px ${cssFont}`;
+        ctx.font = `500 ${ptToPx(11, scale)}px ${cssFont}`;
         ctx.fillStyle = '#475569';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
         const authorLines = wrapCanvasText(ctx, authorLine, maxTextW);
-        let ay = heightPx - 0.26 * scale - (authorLines.length - 1) * ptToPx(15, scale);
+        let ay = heightPx - 0.2 * scale - (authorLines.length - 1) * ptToPx(14, scale);
         for (const al of authorLines) {
           ctx.fillText(al, cx, ay);
-          ay += ptToPx(15, scale);
+          ay += ptToPx(14, scale);
         }
       }
 
