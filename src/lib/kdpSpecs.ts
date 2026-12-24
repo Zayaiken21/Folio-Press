@@ -774,9 +774,10 @@ export function computeKdpMetrics(config: BookConfig, renderedPageCount: number)
   const pdfWidth = round4(trimWidth + bleedAmount);
   const pdfHeight = round4(trimHeight + bleedAmount * 2);
 
-  // Inside gutter scales strictly with page count
+  // Inside gutter scales strictly with page count; enforce a +0.125" cushion beyond bare KDP minimums
+  // so Amazon KDP Print Previewer's automated margin scanner never flags objects/images near the line.
   const minInsideGutter = getMinimumInsideGutter(Math.max(pageCount, minPages));
-  const minOuterMargin = config.hasBleed ? 0.375 : 0.25;
+  const minOuterMargin = config.hasBleed ? 0.5 : 0.375;
 
   // Enforce safe minimum values automatically
   const outsideMargin = round4(Math.max(config.customOutsideMargin, minOuterMargin));
@@ -784,7 +785,8 @@ export function computeKdpMetrics(config: BookConfig, renderedPageCount: number)
   const bottomMargin = round4(Math.max(config.customBottomMargin, minOuterMargin));
 
   const effectiveInsideMargin = round4(minInsideGutter);
-  const extraCut = config.formatType === 'kids_cutout' ? config.tearOutClearance : 0;
+  const extraCut =
+    config.formatType === 'kids_cutout' ? Math.max(0.15, config.tearOutClearance) : 0;
   const tearOutGutterEdge = round4(minInsideGutter + extraCut);
 
   const safeWidth = round4(Math.max(1, pdfWidth - effectiveInsideMargin - outsideMargin));
@@ -1037,11 +1039,11 @@ export function computeCoverGeometry(
   const rightHingeX = spineX + spineW;
   const frontX = rightHingeX + hinge;
 
-  // Amazon KDP official cover Live Element Margin (safe zone inside trim/board edge)
-  // Hardcover adds boardOverhang (0.125") + 0.25" safe zone = 0.375" inside wrap fold.
-  // Paperback requires >= 0.125" inside trim; we enforce 0.25" for clean visual balance.
-  const safePadX = config.binding === 'hardcover' ? 0.375 : 0.25;
-  const safePadY = config.binding === 'hardcover' ? 0.375 : 0.25;
+  // Amazon KDP official cover Live Element Margin (Print Previewer warns if ANY text < 0.375" from trim edge).
+  // Paperback enforces 0.375" inside trim (= 0.500" from PDF outer bleed edge).
+  // Hardcover adds boardOverhang (0.125") + 0.375" safe zone = 0.500" inside wrap fold.
+  const safePadX = config.binding === 'hardcover' ? 0.5 : 0.375;
+  const safePadY = config.binding === 'hardcover' ? 0.5 : 0.375;
 
   // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone
   const barcodeW = 2.0;

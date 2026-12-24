@@ -11,6 +11,7 @@ import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
   computePageBoxIn,
+  getCssFontFamily,
   getPdfFontFamily,
   hexToRgbTuple,
   isReservedBarcodeLeaf,
@@ -262,6 +263,163 @@ async function rasterizeSvgToDataUrl(svgMarkup: string, targetW = 1200, targetH 
   });
 }
 
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidthPx: number
+): string[] {
+  const paragraphs = text.split(/\n/);
+  const lines: string[] = [];
+  for (const para of paragraphs) {
+    const trimmed = para.trim();
+    if (!trimmed) {
+      lines.push('');
+      continue;
+    }
+    const words = trimmed.split(/\s+/);
+    let current = words[0] ?? '';
+    for (let i = 1; i < words.length; i++) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxWidthPx) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    lines.push(current);
+  }
+  return lines;
+}
+
+/**
+ * Renders crisp 300 DPI PNG text for Cover Wrap & micro-labels so Amazon KDP
+ * receives ZERO "Fonts are not properly embedded" warnings and exact WYSIWYG typography.
+ */
+function renderCoverTextBoxPng(opts: {
+  text: string;
+  fontCss: string;
+  fontSizePt: number;
+  fontWeight?: string;
+  fontStyle?: string;
+  lineHeightMult?: number;
+  letterSpacingEm?: number;
+  color: string;
+  maxWidthIn: number;
+  withPill: boolean;
+  dpi?: number;
+}): { dataUrl: string; wIn: number; hIn: number } | null {
+  const text = opts.text.trim();
+  if (!text) return null;
+  const dpi = opts.dpi ?? 300;
+  const fontSizePx = (opts.fontSizePt / 72) * dpi;
+  const lineHeightPx = fontSizePx * (opts.lineHeightMult ?? 1.32);
+  const padXPx = opts.withPill ? (14 / 72) * dpi : (4 / 72) * dpi;
+  const padYPx = opts.withPill ? (7 / 72) * dpi : (2 / 72) * dpi;
+  const maxTextWPx = Math.max(40, opts.maxWidthIn * dpi - padXPx * 2);
+
+  const fontSpec = `${opts.fontStyle ?? 'normal'} ${opts.fontWeight ?? '400'} ${fontSizePx}px ${opts.fontCss}`;
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d');
+  if (!mctx) return null;
+  mctx.font = fontSpec;
+  const hasLetterSpacing = Boolean(opts.letterSpacingEm) && 'letterSpacing' in mctx;
+  if (hasLetterSpacing) {
+    (mctx as unknown as { letterSpacing: string }).letterSpacing = `${opts.letterSpacingEm}em`;
+  }
+
+  const lines = wrapCanvasText(mctx, text, maxTextWPx);
+  if (lines.length === 0) return null;
+  const actualMaxW = Math.min(
+    maxTextWPx,
+    Math.max(20, ...lines.map((l) => mctx.measureText(l).width))
+  );
+
+  const canvasW = Math.max(40, Math.ceil(actualMaxW + padXPx * 2));
+  const canvasH = Math.max(24, Math.ceil(lines.length * lineHeightPx + padYPx * 2));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = canvasW;
+  canvas.height = canvasH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  if (opts.withPill) {
+    const r = Math.min(canvasH / 2, 0.08 * dpi);
+    ctx.fillStyle = 'rgba(255,255,255,0.90)';
+    ctx.beginPath();
+    ctx.moveTo(r, 0);
+    ctx.lineTo(canvasW - r, 0);
+    ctx.quadraticCurveTo(canvasW, 0, canvasW, r);
+    ctx.lineTo(canvasW, canvasH - r);
+    ctx.quadraticCurveTo(canvasW, canvasH, canvasW - r, canvasH);
+    ctx.lineTo(r, canvasH);
+    ctx.quadraticCurveTo(0, canvasH, 0, canvasH - r);
+    ctx.lineTo(0, r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.font = fontSpec;
+  if (hasLetterSpacing) {
+    (ctx as unknown as { letterSpacing: string }).letterSpacing = `${opts.letterSpacingEm}em`;
+  }
+  ctx.fillStyle = opts.color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let y = padYPx + lineHeightPx / 2;
+  for (const line of lines) {
+    ctx.fillText(line, canvasW / 2, y);
+    y += lineHeightPx;
+  }
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    wIn: canvasW / dpi,
+    hIn: canvasH / dpi,
+  };
+}
+
+function renderVerticalLabelPng(
+  label: string,
+  rotateCW: boolean,
+  dpi = 300
+): { dataUrl: string; wIn: number; hIn: number } | null {
+  const fontSizePx = (6 / 72) * dpi;
+  const measure = document.createElement('canvas');
+  const mctx = measure.getContext('2d');
+  if (!mctx) return null;
+  mctx.font = `700 ${fontSizePx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  const textW = Math.ceil(mctx.measureText(label).width);
+  const padAlong = Math.round(0.08 * dpi);
+  const thickness = Math.round(0.11 * dpi);
+  const length = textW + padAlong * 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = thickness;
+  canvas.height = length;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, thickness, length);
+  ctx.save();
+  ctx.translate(thickness / 2, length / 2);
+  ctx.rotate(rotateCW ? Math.PI / 2 : -Math.PI / 2);
+  ctx.font = `700 ${fontSizePx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.fillStyle = '#475569';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, 0, 0);
+  ctx.restore();
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    wIn: thickness / dpi,
+    hIn: length / dpi,
+  };
+}
+
 export async function exportKdpPdf(
   config: BookConfig,
   metrics: KdpMetrics,
@@ -328,9 +486,15 @@ export async function exportKdpPdf(
       isFullBleed,
     } = layout;
 
-    // Pure white page background
-    pdf.setFillColor(255, 255, 255);
-    pdf.rect(0, 0, metrics.pdfWidth, metrics.pdfHeight, 'F');
+    // Bare Amazon KDP minimum safe boundaries (strictly never draw non-bleed objects outside these)
+    const kdpMinOuter = config.hasBleed ? 0.375 : 0.25;
+    const kdpMinLeft = isRecto ? metrics.minInsideGutter : kdpMinOuter;
+    const kdpMinRight = isRecto ? kdpMinOuter : metrics.minInsideGutter;
+    const kdpMinTop = kdpMinOuter;
+    const kdpMinBottom = kdpMinOuter;
+
+    // PDF pages are natively pure white — do NOT emit a full-page filled rect (0..pdfWidth, 0..pdfHeight)
+    // because KDP's preflight flags full-page vector rectangles as "object is outside the margins".
 
     const typo = resolvePageTypography(page.item, config);
     const pdfFont = getPdfFontFamily(typo.fontFamily);
@@ -541,11 +705,19 @@ export async function exportKdpPdf(
           : '';
       const hasPattern = Boolean(backSvg);
 
+      // Inset backing artwork slightly inside safe margins so KDP's floating-point checker
+      // never flags even reverse pages as touching/exceeding margin boundaries.
+      const backInset = 0.06;
+      const bX = leftMargin + backInset;
+      const bY = metrics.topMargin + backInset;
+      const bW = Math.max(0.5, safeW - backInset * 2);
+      const bH = Math.max(0.5, safeH - backInset * 2);
+
       if (hasBackImage && page.item.backImageUrl) {
         try {
           const backDataUrl = await renderImageIntoBoxDataUrl(page.item.backImageUrl, {
-            boxW: safeW,
-            boxH: safeH,
+            boxW: bW,
+            boxH: bH,
             scaleMode: 'contain',
             imageScale: 1,
             imageOffsetX: 0,
@@ -553,7 +725,7 @@ export async function exportKdpPdf(
             imageRotation: 0,
             dpi: 240,
           });
-          pdf.addImage(backDataUrl, 'JPEG', leftMargin, metrics.topMargin, safeW, safeH, undefined, 'FAST');
+          pdf.addImage(backDataUrl, 'JPEG', bX, bY, bW, bH, undefined, 'FAST');
         } catch {
           // leave white if custom back image fails to load
         }
@@ -561,18 +733,18 @@ export async function exportKdpPdf(
         try {
           const pngData = await rasterizeSvgToDataUrl(backSvg, 1200, 1600);
           const imgRatio = 600 / 800;
-          const boxRatio = safeW / safeH;
-          let drawW = safeW;
-          let drawH = safeH;
+          const boxRatio = bW / bH;
+          let drawW = bW;
+          let drawH = bH;
           if (imgRatio > boxRatio) {
-            drawW = safeW;
-            drawH = safeW / imgRatio;
+            drawW = bW;
+            drawH = bW / imgRatio;
           } else {
-            drawH = safeH;
-            drawW = safeH * imgRatio;
+            drawH = bH;
+            drawW = bH * imgRatio;
           }
-          const drawX = leftMargin + (safeW - drawW) / 2;
-          const drawY = metrics.topMargin + (safeH - drawH) / 2;
+          const drawX = bX + (bW - drawW) / 2;
+          const drawY = bY + (bH - drawH) / 2;
           pdf.addImage(pngData, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
         } catch {
           // fallback cleanly
@@ -741,63 +913,75 @@ export async function exportKdpPdf(
         const dash = getDashPattern(cutLineStyle, cutLineWeight);
 
         if (cutLineMode === 'single_edge') {
-          const lineX = cutOnRightEdge ? frameX + frameW : frameX;
-          // Keep cut line strictly inside top/bottom safe margins (clear of KDP bleed & crop marks)
-          const lineTop = frameY;
-          const lineBottom = frameY + frameH;
+          const rawLineX = cutOnRightEdge ? frameX + frameW : frameX;
+          const scissorSize = 0.18;
+          const haloR = scissorSize * 0.56;
+          // Clamp strictly inside official KDP minimum margins so NO scissor, bar, or line ever fails preflight
+          const minSafeLineX = kdpMinLeft + haloR + 0.025;
+          const maxSafeLineX = metrics.pdfWidth - kdpMinRight - haloR - 0.025;
+          const lineX = Math.max(minSafeLineX, Math.min(maxSafeLineX, rawLineX));
+          const lineTop = Math.max(kdpMinTop + 0.02, frameY);
+          const lineBottom = Math.min(metrics.pdfHeight - kdpMinBottom - 0.02, frameY + frameH);
+          const scissorY = lineTop + haloR + 0.015;
+          const perfStartY = showScissorIcon ? Math.min(lineBottom - 0.2, scissorY + scissorSize * 0.45) : lineTop;
 
-          // Main vertical precision perforation path
+          // Main vertical precision perforation path (begins right under scissor blades, strictly inside safe zone)
           pdf.setDrawColor(30, 41, 59);
           pdf.setLineWidth(strokeW);
           pdf.setLineDashPattern(dash, 0);
-          pdf.line(lineX, lineTop, lineX, lineBottom);
+          pdf.line(lineX, perfStartY, lineX, lineBottom);
           pdf.setLineDashPattern([], 0);
 
-          // Subtle horizontal stop-bars at top & bottom safe margins
+          // Clamped horizontal stop-bar at bottom safe margin
+          const barLeft = Math.max(kdpMinLeft + 0.02, lineX - 0.05);
+          const barRight = Math.min(metrics.pdfWidth - kdpMinRight - 0.02, lineX + 0.05);
           pdf.setDrawColor(148, 163, 184);
           pdf.setLineWidth(0.008);
-          pdf.line(lineX - 0.06, lineTop, lineX + 0.06, lineTop);
-          pdf.line(lineX - 0.06, lineBottom, lineX + 0.06, lineBottom);
+          pdf.line(barLeft, lineBottom, barRight, lineBottom);
 
-          // Scissor icon positioned at the very BEGINNING (top start) of the cut line
-          // so it stays outside the cut-out artwork area (above lineTop when margin allows).
+          // Scissor icon at the very BEGINNING (top start) of the cut line, strictly inside KDP safe margins
           if (showScissorIcon) {
-            const scissorSize = 0.24;
-            const scissorY = Math.max(scissorSize * 0.56, lineTop - scissorSize * 0.42);
             drawVectorScissors(pdf, lineX, scissorY, scissorSize, true);
-            drawCutChevron(pdf, lineX, lineBottom - 0.14, 0.038, 0.055, true);
+            drawCutChevron(pdf, lineX, Math.min(lineBottom - 0.09, lineBottom - 0.12), 0.036, 0.052, true);
+          } else {
+            pdf.line(barLeft, lineTop, barRight, lineTop);
           }
 
-          // Refined vertical micro-label dead-centered on the perforation line
-          const labelY = lineTop + (lineBottom - lineTop) / 2;
-          pdf.setFont('helvetica', 'bold');
-          pdf.setFontSize(5.5);
-          const labelText = 'CUT  HERE';
-          const textW = pdf.getTextWidth(labelText);
-          const gapH = textW + 0.28;
-          pdf.setFillColor(255, 255, 255);
-          pdf.rect(lineX - 0.06, labelY - gapH / 2, 0.12, gapH, 'F');
-          pdf.setTextColor(71, 85, 105);
-          pdf.text(
-            labelText,
-            lineX,
-            cutOnRightEdge ? labelY - textW / 2 : labelY + textW / 2,
-            {
-              baseline: 'middle',
-              angle: cutOnRightEdge ? 270 : 90,
-            }
-          );
+          // Crisp 300 DPI PNG vertical CUT HERE micro-label (zero unembedded PDF fonts!)
+          const labelPng = renderVerticalLabelPng('CUT HERE', cutOnRightEdge, 300);
+          if (labelPng) {
+            const labelY = perfStartY + (lineBottom - perfStartY) / 2 - labelPng.hIn / 2;
+            pdf.addImage(
+              labelPng.dataUrl,
+              'PNG',
+              lineX - labelPng.wIn / 2,
+              labelY,
+              labelPng.wIn,
+              labelPng.hIn,
+              undefined,
+              'FAST'
+            );
+          }
         } else if (cutLineMode === 'frame') {
+          const safeFrameX = Math.max(kdpMinLeft + 0.02, frameX);
+          const safeFrameY = Math.max(kdpMinTop + 0.02, frameY);
+          const safeFrameW = Math.min(metrics.pdfWidth - kdpMinRight - 0.02 - safeFrameX, frameW);
+          const safeFrameH = Math.min(metrics.pdfHeight - kdpMinBottom - 0.02 - safeFrameY, frameH);
           pdf.setDrawColor(30, 41, 59);
           pdf.setLineWidth(strokeW);
           pdf.setLineDashPattern(dash, 0);
-          pdf.rect(frameX, frameY, frameW, frameH);
+          pdf.rect(safeFrameX, safeFrameY, safeFrameW, safeFrameH);
           pdf.setLineDashPattern([], 0);
 
           if (showScissorIcon) {
-            const scissorX = cutOnRightEdge ? frameX + frameW : frameX;
-            const scissorSize = 0.24;
-            const scissorY = Math.max(scissorSize * 0.56, frameY - scissorSize * 0.42);
+            const scissorSize = 0.18;
+            const haloR = scissorSize * 0.56;
+            const rawSX = cutOnRightEdge ? safeFrameX + safeFrameW : safeFrameX;
+            const scissorX = Math.max(
+              kdpMinLeft + haloR + 0.025,
+              Math.min(metrics.pdfWidth - kdpMinRight - haloR - 0.025, rawSX)
+            );
+            const scissorY = safeFrameY + haloR + 0.02;
             drawVectorScissors(pdf, scissorX, scissorY, scissorSize, true);
           }
         }
@@ -864,10 +1048,14 @@ export async function exportKdpPdf(
       pdf.setFont('helvetica', 'normal');
       pdf.setFontSize(9);
       pdf.setTextColor(100, 116, 139);
+      const pageNumY = Math.min(
+        metrics.pdfHeight - kdpMinBottom - 0.06,
+        metrics.pdfHeight - Math.max(0.28, metrics.bottomMargin * 0.48)
+      );
       pdf.text(
         String(page.pageNumber),
         leftMargin + (metrics.pdfWidth - leftMargin - rightMargin) / 2,
-        metrics.pdfHeight - Math.max(0.18, metrics.bottomMargin * 0.45),
+        pageNumY,
         { align: 'center' }
       );
     }
@@ -969,8 +1157,7 @@ export async function exportKdpCoverWrapPdf(
     creator: 'FolioPress KDP Studio',
   });
 
-  pdf.setFillColor(255, 255, 255);
-  pdf.rect(0, 0, wrapW, wrapH, 'F');
+  // Native white PDF page (no redundant full-page fill object)
 
   const design = config.coverDesigner ?? {};
 
@@ -1047,11 +1234,40 @@ export async function exportKdpCoverWrapPdf(
     }
   };
 
+  const placeCoverTextPng = (
+    rendered: { dataUrl: string; wIn: number; hIn: number } | null,
+    rawCx: number,
+    rawCy: number,
+    bounds: { minX: number; maxX: number; minY: number; maxY: number }
+  ) => {
+    if (!rendered) return;
+    const halfW = rendered.wIn / 2;
+    const halfH = rendered.hIn / 2;
+    const minCx = bounds.minX + halfW;
+    const maxCx = bounds.maxX - halfW;
+    const cx = minCx <= maxCx ? Math.min(maxCx, Math.max(minCx, rawCx)) : (bounds.minX + bounds.maxX) / 2;
+
+    const minCy = bounds.minY + halfH;
+    const maxCy = bounds.maxY - halfH;
+    const cy = minCy <= maxCy ? Math.min(maxCy, Math.max(minCy, rawCy)) : (bounds.minY + bounds.maxY) / 2;
+
+    pdf.addImage(
+      rendered.dataUrl,
+      'PNG',
+      cx - halfW,
+      cy - halfH,
+      rendered.wIn,
+      rendered.hIn,
+      undefined,
+      'FAST'
+    );
+  };
+
   const backBounds = {
     minX: backX + safePadX,
     maxX: backX + panelW - safePadX,
     minY: contentY + safePadY,
-    maxY: contentY + contentH - Math.max(safePadY, barcodeH + 0.35),
+    maxY: contentY + contentH - Math.max(safePadY, barcodeH + 0.45),
   };
   const frontBounds = {
     minX: frontX + safePadX,
@@ -1071,10 +1287,10 @@ export async function exportKdpCoverWrapPdf(
     pdf.setDrawColor(226, 232, 240);
     pdf.setLineWidth(0.012);
     pdf.roundedRect(
-      backX + 0.375,
-      contentY + 0.375,
-      panelW - 0.75,
-      contentH - 0.375 - 1.65,
+      backX + safePadX,
+      contentY + safePadY,
+      panelW - safePadX * 2,
+      contentH - safePadY - Math.max(safePadY, barcodeH + 0.45),
       0.08,
       0.08,
       'S'
@@ -1087,8 +1303,8 @@ export async function exportKdpCoverWrapPdf(
     pdf.rect(barcodeX, barcodeY, barcodeW, barcodeH, 'F');
   }
 
-  // Cover Wrap font family (matches Book Specs Cover Font selector 1:1)
-  const coverPdfFont = getPdfFontFamily(config.coverFontFamily ?? 'serif');
+  // Cover Wrap font family rendered cleanly at 300 DPI PNG (matches browser 1:1, ZERO unembedded font warnings!)
+  const coverCssFont = getCssFontFamily(config.coverFontFamily ?? 'serif');
 
   // Back Cover Heading & Body — ONLY rendered when explicitly provided
   const backBody = (options.backText || '').trim();
@@ -1098,12 +1314,23 @@ export async function exportKdpCoverWrapPdf(
     const cx = backX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
     const fontSize = 14 * (pos.scale || 1);
-    pdf.setFont(coverPdfFont, 'bold');
-    pdf.setFontSize(fontSize);
-    const spaced = backHeadStr.toUpperCase().split('').join(' ');
-    const headMaxW = Math.max(1.2, panelW - safePadX * 2 - 0.5);
-    const headLines = pdf.splitTextToSize(spaced, headMaxW) as string[];
-    drawPillText(headLines, cx, cy, (fontSize / 72) * 1.32, hasBackImg, [15, 23, 42], backBounds);
+    const headMaxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
+    placeCoverTextPng(
+      renderCoverTextBoxPng({
+        text: backHeadStr.toUpperCase(),
+        fontCss: coverCssFont,
+        fontSizePt: fontSize,
+        fontWeight: '700',
+        lineHeightMult: 1.32,
+        letterSpacingEm: 0.14,
+        color: '#0f172a',
+        maxWidthIn: headMaxW,
+        withPill: hasBackImg,
+      }),
+      cx,
+      cy,
+      backBounds
+    );
   }
 
   if (backBody) {
@@ -1111,29 +1338,47 @@ export async function exportKdpCoverWrapPdf(
     const cx = backX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
     const fontSize = 11.5 * (pos.scale || 1);
-    pdf.setFont(coverPdfFont, 'normal');
-    pdf.setFontSize(fontSize);
-    const maxW = Math.min(panelW - Math.max(1.0, safePadX * 2 + 0.4), 5.2);
-    const lines = backBody
-      .split(/\n/)
-      .flatMap((l) => (l.trim() ? (pdf.splitTextToSize(l.trim(), maxW) as string[]) : [' ']));
-    drawPillText(lines, cx, cy, (fontSize / 72) * 1.44, hasBackImg, [30, 41, 59], backBounds);
+    const maxW = Math.min(panelW - safePadX * 2 - 0.15, 5.2);
+    placeCoverTextPng(
+      renderCoverTextBoxPng({
+        text: backBody,
+        fontCss: coverCssFont,
+        fontSizePt: fontSize,
+        fontWeight: '400',
+        lineHeightMult: 1.44,
+        color: '#1e293b',
+        maxWidthIn: maxW,
+        withPill: hasBackImg,
+      }),
+      cx,
+      cy,
+      backBounds
+    );
   }
 
   // --- SPINE (center strip — text ONLY when 80+ pp per official KDP spec) ---
   const effectivePages = options.pageCountOverride ?? metrics.evenSpinePageCount;
-  if (effectivePages >= 80 && spineW >= 0.22) {
-    pdf.setFont(coverPdfFont, 'bold');
-    pdf.setFontSize(Math.min(11, Math.max(6.5, spineW * 26)));
-    pdf.setTextColor(30, 41, 59);
+  if (effectivePages >= 80 && spineW >= 0.28) {
     const spineLabel = config.author
       ? `${config.title || 'My Book'}  —  ${config.author}`
       : config.title || 'My Book';
-    const textW = pdf.getTextWidth(spineLabel);
-    pdf.text(spineLabel, spineX + spineW / 2, wrapH / 2 - textW / 2, {
-      baseline: 'middle',
-      angle: 270,
-    });
+    const labelPng = renderVerticalLabelPng(spineLabel, true, 300);
+    if (labelPng) {
+      const maxSpineTextH = Math.max(1.0, contentH - 1.2);
+      const scaleK = Math.min(1, maxSpineTextH / labelPng.hIn, (spineW * 0.65) / labelPng.wIn);
+      const drawW = labelPng.wIn * scaleK;
+      const drawH = labelPng.hIn * scaleK;
+      pdf.addImage(
+        labelPng.dataUrl,
+        'PNG',
+        spineX + (spineW - drawW) / 2,
+        contentY + (contentH - drawH) / 2,
+        drawW,
+        drawH,
+        undefined,
+        'FAST'
+      );
+    }
   }
 
   // --- FRONT COVER IMAGE ---
@@ -1145,21 +1390,40 @@ export async function exportKdpCoverWrapPdf(
   if (!hasFrontImg) {
     pdf.setDrawColor(226, 232, 240);
     pdf.setLineWidth(0.012);
-    pdf.roundedRect(frontX + 0.375, contentY + 0.375, panelW - 0.75, contentH - 0.75, 0.08, 0.08, 'S');
+    pdf.roundedRect(
+      frontX + safePadX,
+      contentY + safePadY,
+      panelW - safePadX * 2,
+      contentH - safePadY * 2,
+      0.08,
+      0.08,
+      'S'
+    );
   }
 
-  // Front Title
+  // Front Title (300 DPI PNG clamped strictly inside 0.375" safe bounds)
   const frontTitle = config.title || 'My Book';
   {
     const pos = design.frontTitle ?? { x: 50, y: 15, scale: 1 };
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
     const fontSize = Math.min(34, Math.max(16, panelW * 3.2)) * (pos.scale || 1);
-    pdf.setFont(coverPdfFont, 'bold');
-    pdf.setFontSize(fontSize);
-    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.4);
-    const titleLines = pdf.splitTextToSize(frontTitle, maxW) as string[];
-    drawPillText(titleLines, cx, cy, (fontSize / 72) * 1.24, hasFrontImg, [15, 23, 42], frontBounds);
+    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
+    placeCoverTextPng(
+      renderCoverTextBoxPng({
+        text: frontTitle,
+        fontCss: coverCssFont,
+        fontSizePt: fontSize,
+        fontWeight: '700',
+        lineHeightMult: 1.24,
+        color: '#0f172a',
+        maxWidthIn: maxW,
+        withPill: hasFrontImg,
+      }),
+      cx,
+      cy,
+      frontBounds
+    );
   }
 
   // Front Subtitle
@@ -1168,11 +1432,23 @@ export async function exportKdpCoverWrapPdf(
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
     const fontSize = 12.5 * (pos.scale || 1);
-    pdf.setFont(coverPdfFont, 'italic');
-    pdf.setFontSize(fontSize);
-    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.5);
-    const subLines = pdf.splitTextToSize(config.subtitle.trim(), maxW) as string[];
-    drawPillText(subLines, cx, cy, (fontSize / 72) * 1.32, hasFrontImg, [51, 65, 85], frontBounds);
+    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
+    placeCoverTextPng(
+      renderCoverTextBoxPng({
+        text: config.subtitle.trim(),
+        fontCss: coverCssFont,
+        fontSizePt: fontSize,
+        fontWeight: '400',
+        fontStyle: 'italic',
+        lineHeightMult: 1.32,
+        color: '#334155',
+        maxWidthIn: maxW,
+        withPill: hasFrontImg,
+      }),
+      cx,
+      cy,
+      frontBounds
+    );
   }
 
   // Front Author
@@ -1181,11 +1457,22 @@ export async function exportKdpCoverWrapPdf(
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
     const fontSize = 14 * (pos.scale || 1);
-    pdf.setFont(coverPdfFont, 'normal');
-    pdf.setFontSize(fontSize);
-    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.4);
-    const authorLines = pdf.splitTextToSize(config.author.trim(), maxW) as string[];
-    drawPillText(authorLines, cx, cy, (fontSize / 72) * 1.32, hasFrontImg, [15, 23, 42], frontBounds);
+    const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
+    placeCoverTextPng(
+      renderCoverTextBoxPng({
+        text: config.author.trim(),
+        fontCss: coverCssFont,
+        fontSizePt: fontSize,
+        fontWeight: '400',
+        lineHeightMult: 1.32,
+        color: '#0f172a',
+        maxWidthIn: maxW,
+        withPill: hasFrontImg,
+      }),
+      cx,
+      cy,
+      frontBounds
+    );
   }
 
   const safeSlug = (config.title || 'kdp-book')

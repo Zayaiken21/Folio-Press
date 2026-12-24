@@ -150,8 +150,9 @@ export function PageSheet({
   const cutLineX = cutOnRightEdge ? widthPx - tearRightPx : tearLeftPx;
   const cutLineTop = topPx;
   const cutLineBottom = heightPx - bottomPx;
-  const scissorSizePx = Math.max(11, Math.min(20, 0.24 * scale));
-  const scissorCenterY = Math.max(scissorSizePx * 0.56, cutLineTop - scissorSizePx * 0.42);
+  const scissorSizePx = Math.max(10, Math.min(18, 0.18 * scale));
+  const scissorCenterY = cutLineTop + scissorSizePx * 0.58;
+  const perfStartY = showScissorIcon ? Math.min(cutLineBottom - 8, scissorCenterY + scissorSizePx * 0.44) : cutLineTop;
   const isRotatedQuarter = ((page.item.imageRotation || 0) % 180 + 180) % 180 === 90;
   const typo = resolvePageTypography(page.item, config);
   const cssFont = getCssFontFamily(typo.fontFamily);
@@ -663,19 +664,21 @@ export function PageSheet({
               <svg width={widthPx} height={heightPx} className="block">
                 <line
                   x1={cutLineX}
-                  y1={cutLineTop}
+                  y1={perfStartY}
                   x2={cutLineX}
                   y2={cutLineBottom}
                   stroke="#1e293b"
                   strokeWidth={strokePx}
                   strokeDasharray={dashArray}
                 />
-                {/* Top & bottom termination ticks */}
-                <line x1={cutLineX - 4} y1={cutLineTop} x2={cutLineX + 4} y2={cutLineTop} stroke="#94a3b8" strokeWidth={1} />
+                {/* Bottom termination tick (top start holds the scissors cleanly inside KDP safe margins) */}
+                {!showScissorIcon && (
+                  <line x1={cutLineX - 4} y1={cutLineTop} x2={cutLineX + 4} y2={cutLineTop} stroke="#94a3b8" strokeWidth={1} />
+                )}
                 <line x1={cutLineX - 4} y1={cutLineBottom} x2={cutLineX + 4} y2={cutLineBottom} stroke="#94a3b8" strokeWidth={1} />
                 {!compact && showScissorIcon && (
                   <polygon
-                    points={`${cutLineX - 3.2},${cutLineBottom - 0.18 * scale} ${cutLineX + 3.2},${cutLineBottom - 0.18 * scale} ${cutLineX},${cutLineBottom - 0.1 * scale}`}
+                    points={`${cutLineX - 3.2},${cutLineBottom - 0.16 * scale} ${cutLineX + 3.2},${cutLineBottom - 0.16 * scale} ${cutLineX},${cutLineBottom - 0.08 * scale}`}
                     fill="#1e293b"
                   />
                 )}
