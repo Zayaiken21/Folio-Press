@@ -21,6 +21,7 @@ import {
   type BookConfig,
   type BookFormatType,
   type ComplianceCheck,
+  type CoverDesignerState,
 } from './lib/kdpSpecs';
 import {
   buildCompleteManuscriptSequence,
@@ -80,6 +81,7 @@ export default function App() {
   const bulkInputRef = useRef<HTMLInputElement>(null);
   const singleInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
+  const backCoverInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetPageIdRef = useRef<string | null>(null);
 
   const activeDraft: BookDraft | null = useMemo(() => {
@@ -294,17 +296,117 @@ export default function App() {
     });
   };
 
+  const applyCoverImageFile = async (side: 'front' | 'back', file: File) => {
+    const parsed = await readImageFile(file);
+    if (!parsed) return;
+    updateActiveDraft((d) => {
+      const prevDesign = d.config.coverDesigner ?? {};
+      if (side === 'front') {
+        return {
+          ...d,
+          config: {
+            ...d.config,
+            coverImageUrl: parsed.dataUrl,
+            coverDesigner: {
+              ...prevDesign,
+              frontImage: {
+                x: 50,
+                y: 50,
+                scale: 1,
+                fit: prevDesign.frontImage?.fit ?? 'cover',
+                url: parsed.dataUrl,
+              },
+            },
+          },
+        };
+      }
+      return {
+        ...d,
+        config: {
+          ...d.config,
+          coverDesigner: {
+            ...prevDesign,
+            backImage: {
+              x: 50,
+              y: 50,
+              scale: 1,
+              fit: prevDesign.backImage?.fit ?? 'cover',
+              url: parsed.dataUrl,
+            },
+          },
+        },
+      };
+    });
+    setNotice({
+      kind: 'success',
+      text:
+        side === 'front'
+          ? 'Placed full-size artwork on the Front Cover.'
+          : 'Placed full-size artwork on the Back Cover.',
+    });
+  };
+
   const handleCoverInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const parsed = await readImageFile(file);
-    if (!parsed) return;
-    handleUpdateConfig({ coverImageUrl: parsed.dataUrl });
+    await applyCoverImageFile('front', file);
+  };
+
+  const handleBackCoverInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await applyCoverImageFile('back', file);
+  };
+
+  const handleRemoveCoverImage = (side: 'front' | 'back') => {
+    updateActiveDraft((d) => {
+      const prevDesign = d.config.coverDesigner ?? {};
+      if (side === 'front') {
+        return {
+          ...d,
+          config: {
+            ...d.config,
+            coverImageUrl: undefined,
+            coverDesigner: {
+              ...prevDesign,
+              frontImage: {
+                x: 50,
+                y: 50,
+                scale: 1,
+                fit: prevDesign.frontImage?.fit ?? 'cover',
+                url: '',
+              },
+            },
+          },
+        };
+      }
+      return {
+        ...d,
+        config: {
+          ...d.config,
+          coverDesigner: {
+            ...prevDesign,
+            backImage: {
+              x: 50,
+              y: 50,
+              scale: 1,
+              fit: prevDesign.backImage?.fit ?? 'cover',
+              url: '',
+            },
+          },
+        },
+      };
+    });
     setNotice({
       kind: 'success',
-      text: 'Updated full-color front cover artwork.',
+      text: side === 'front' ? 'Removed Front Cover artwork.' : 'Removed Back Cover artwork.',
     });
+  };
+
+  const handleUpdateCoverDesigner = (next: CoverDesignerState) => {
+    handleUpdateConfig({ coverDesigner: next });
   };
 
   const triggerPageUpload = (pageId: string) => {
@@ -555,15 +657,22 @@ export default function App() {
     const minP = getMinPages(draft.config.binding, draft.config.paperType);
     const fullSeq = buildCompleteManuscriptSequence(draft.pages, draft.config, minP);
     const m = computeKdpMetrics(draft.config, fullSeq.length);
+    const frontUrlOverride = draft.config.coverDesigner?.frontImage?.url;
     const coverArtUrl =
-      draft.config.coverImageUrl ||
-      draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
+      frontUrlOverride === ''
+        ? undefined
+        : frontUrlOverride ||
+          draft.config.coverImageUrl ||
+          draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
+    const backUrlOverride = draft.config.coverDesigner?.backImage?.url;
+    const backArtUrl = backUrlOverride === '' ? undefined : backUrlOverride;
     const backOwner = draft.pages.find((p) => p.backText?.trim());
     setIsExporting(true);
     setExportProgress('Building cover...');
     try {
       await exportKdpCoverWrapPdf(draft.config, m, {
         frontImageUrl: coverArtUrl,
+        backImageUrl: backArtUrl,
         backHeading: backOwner?.backHeading || 'About This Book',
         backText: backOwner?.backText || draft.config.subtitle,
         pageCountOverride: fullSeq.length,
@@ -605,6 +714,13 @@ export default function App() {
         type="file"
         accept="image/png,image/jpeg,image/webp"
         onChange={handleCoverInputChange}
+        className="sr-only"
+      />
+      <input
+        ref={backCoverInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleBackCoverInputChange}
         className="sr-only"
       />
 
@@ -727,13 +843,25 @@ export default function App() {
                 metrics={metrics}
                 renderedPageCount={sequence.length}
                 frontImageUrl={
-                  config.coverImageUrl ||
-                  pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl
+                  config.coverDesigner?.frontImage?.url === ''
+                    ? undefined
+                    : config.coverDesigner?.frontImage?.url ||
+                      config.coverImageUrl ||
+                      pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl
+                }
+                backImageUrl={
+                  config.coverDesigner?.backImage?.url === ''
+                    ? undefined
+                    : config.coverDesigner?.backImage?.url
                 }
                 backHeading={pages.find((p) => p.backText?.trim())?.backHeading}
                 backText={pages.find((p) => p.backText?.trim())?.backText}
                 isExporting={isExporting}
                 onUploadCoverImage={() => coverInputRef.current?.click()}
+                onUploadBackCoverImage={() => backCoverInputRef.current?.click()}
+                onDropCoverImageFile={applyCoverImageFile}
+                onRemoveCoverImage={handleRemoveCoverImage}
+                onUpdateCoverDesigner={handleUpdateCoverDesigner}
                 onDownloadCoverPdf={() => exportCoverWrapPdf(activeDraft)}
                 onUpdateConfig={handleUpdateConfig}
               />

@@ -6,6 +6,8 @@ import {
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 
+import { KdpBarcodePreview } from './KdpBarcodePreview';
+
 export interface GuideVisibility {
   bleed: boolean;
   trim: boolean;
@@ -13,6 +15,7 @@ export interface GuideVisibility {
   gutter: boolean;
   tearOut: boolean;
   dimensions: boolean;
+  barcode?: boolean;
 }
 
 interface PageSheetProps {
@@ -22,6 +25,7 @@ interface PageSheetProps {
   guides: GuideVisibility;
   widthPx: number;
   isSelected?: boolean;
+  isLastPage?: boolean;
   onClick?: () => void;
   onRequestUpload?: () => void;
   compact?: boolean;
@@ -60,6 +64,7 @@ export function PageSheet({
   guides,
   widthPx,
   isSelected = false,
+  isLastPage = false,
   onClick,
   onRequestUpload,
   compact = false,
@@ -71,7 +76,7 @@ export function PageSheet({
     page.pageNumber === 1 || page.item.kind === 'title' || Boolean(page.item.isFrontPage);
   const showCutoutFrame = isCutoutMode && page.item.isTearOut && !isFrontOpeningPage;
   const cutLineMode = config.cutLineMode ?? 'single_edge';
-  const cutLineSide = config.cutLineSide ?? 'flip_edge';
+  const cutLineSide = config.cutLineSide ?? 'spine_edge';
   const cutLineStyle = config.cutLineStyle ?? 'perforated';
   const cutLineWeight = config.cutLineWeight ?? 'standard';
   const showScissorIcon = config.showScissorIcon ?? true;
@@ -131,8 +136,8 @@ export function PageSheet({
 
   const headerReservePx = renderHeader ? Math.max(18, 0.36 * scale) : 0.06 * scale;
   const footerReservePx = renderCutoutCaption ? Math.max(16, 0.34 * scale) : 0.06 * scale;
-  const artPadLeftPx = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.22 * scale : 0.08 * scale) : 0;
-  const artPadRightPx = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.22 * scale : 0.08 * scale) : 0;
+  const artPadLeftPx = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.24 * scale : 0.08 * scale) : 0;
+  const artPadRightPx = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.24 * scale : 0.08 * scale) : 0;
 
   const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
   const isBlendTrim = page.item.scaleMode === 'blend_trim';
@@ -556,7 +561,7 @@ export function PageSheet({
                     cutOnRightEdge ? 'rotate-90' : '-rotate-90'
                   }`}
                 >
-                  {cutLineSide === 'flip_edge' ? 'CUT HERE' : 'TEAR HERE'}
+                  CUT HERE
                 </span>
               )}
             </div>
@@ -676,6 +681,19 @@ export function PageSheet({
               Safe {metrics.safeWidth.toFixed(2)}&quot; × {metrics.safeHeight.toFixed(2)}&quot;
             </span>
           )}
+        </div>
+      )}
+
+      {/* Website-Only Preview of Amazon KDP Manufacturing Barcode on the Last Interior Page */}
+      {!compact && isLastPage && (guides.barcode ?? true) && (
+        <div
+          style={{
+            bottom: Math.max(8, (metrics.bleedAmount + 0.35) * scale),
+            width: Math.max(96, Math.min(widthPx * 0.44, 2.1 * scale)),
+          }}
+          className="absolute left-1/2 -translate-x-1/2 pointer-events-none"
+        >
+          <KdpBarcodePreview variant="mfg" />
         </div>
       )}
 

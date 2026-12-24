@@ -569,20 +569,20 @@ export function InspectorSidebar({
                             </span>
                             <InfoTip
                               title="Which Side Gets the Cut Line"
-                              description="Flip Edge puts the single line on the outer side you flip the page from. Spine Edge places it near the binding so one straight snip releases the whole sheet."
+                              description="Gutter / Spine places the cut line right outside the glued binding so kids can cleanly snip each page straight out of the book. Outer Edge moves it to the outside edge instead."
                             />
                           </div>
                           <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
                             {([
-                              ['flip_edge', 'Flip Edge'],
-                              ['spine_edge', 'Spine Edge'],
+                              ['spine_edge', 'Gutter / Spine'],
+                              ['flip_edge', 'Outer Edge'],
                             ] as Array<[CutLineSide, string]>).map(([side, label]) => (
                               <button
                                 key={side}
                                 type="button"
                                 onClick={() => onUpdateConfig({ cutLineSide: side })}
                                 className={`py-1 text-[11px] font-semibold rounded transition-colors ${
-                                  (config.cutLineSide ?? 'flip_edge') === side
+                                  (config.cutLineSide ?? 'spine_edge') === side
                                     ? 'bg-white text-slate-900 shadow-xs'
                                     : 'text-slate-600 hover:text-slate-900'
                                 }`}

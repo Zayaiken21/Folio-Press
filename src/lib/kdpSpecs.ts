@@ -33,6 +33,27 @@ export interface TrimPreset {
   maxPagesPremiumColor: number;
 }
 
+export interface CoverElementLayout {
+  x: number; // % center inside panel (0..100)
+  y: number; // % center inside panel (0..100)
+  scale: number; // 0.4..2.4
+}
+
+export interface CoverImageLayer extends CoverElementLayout {
+  url?: string;
+  fit: 'cover' | 'contain';
+}
+
+export interface CoverDesignerState {
+  frontImage?: CoverImageLayer;
+  frontTitle?: CoverElementLayout;
+  frontSubtitle?: CoverElementLayout;
+  frontAuthor?: CoverElementLayout;
+  backImage?: CoverImageLayer;
+  backHeading?: CoverElementLayout;
+  backText?: CoverElementLayout;
+}
+
 export interface BookConfig {
   title: string;
   subtitle: string;
@@ -68,6 +89,7 @@ export interface BookConfig {
   showCornerMarks: boolean;
   showHeaderLabels: boolean;
   coverImageUrl?: string;
+  coverDesigner?: CoverDesignerState;
 }
 
 export interface KdpMetrics {
@@ -146,7 +168,7 @@ export const BOOK_FORMAT_PRESETS: Record<
       tearOutClearance: 0.25,
       showCutLine: true,
       cutLineMode: 'single_edge',
-      cutLineSide: 'flip_edge',
+      cutLineSide: 'spine_edge',
       cutLineStyle: 'perforated',
       cutLineWeight: 'standard',
       showScissorIcon: true,
@@ -548,7 +570,7 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   customBottomMargin: 0.375,
   backingStyle: 'blank',
   cutLineMode: 'single_edge',
-  cutLineSide: 'flip_edge',
+  cutLineSide: 'spine_edge',
   cutLineStyle: 'perforated',
   cutLineWeight: 'standard',
   showScissorIcon: true,

@@ -53,6 +53,7 @@ export function ProofCanvas({
     gutter: true,
     tearOut: true,
     dimensions: true,
+    barcode: true,
   });
 
   useEffect(() => {
@@ -206,10 +207,11 @@ export function ProofCanvas({
         ? `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'})`
         : `PDF p. ${page.pageNumber} · BACK (Blank Reverse)`;
     }
-    if (isCutoutMode && page.item.isTearOut && front) {
-      return config.readingDirection === 'ltr'
-        ? `PDF p. ${page.pageNumber} · FRONT (Flip Side · Right)`
-        : `PDF p. ${page.pageNumber} · FRONT (Flip Side · Left)`;
+    if (isCutoutMode && page.item.isTearOut && front && page.pageNumber !== 1 && !page.item.isFrontPage) {
+      const side = config.cutLineSide ?? 'spine_edge';
+      return side === 'spine_edge'
+        ? `PDF p. ${page.pageNumber} · FRONT (Cut line on Gutter / Spine)`
+        : `PDF p. ${page.pageNumber} · FRONT (Cut line on Outer Edge)`;
     }
     return front
       ? `PDF p. ${page.pageNumber} · FRONT (${page.side === 'recto' ? 'Right' : 'Left'})`
@@ -318,6 +320,18 @@ export function ProofCanvas({
               }`}
             >
               Safe Area
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleGuide('barcode')}
+              className={`px-2 py-1 rounded border whitespace-nowrap ${
+                guides.barcode
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
+              }`}
+              title="Preview where Amazon KDP places its barcode (never printed in your final PDF)"
+            >
+              Barcode
             </button>
             {config.hasBleed && (
               <button
@@ -474,6 +488,7 @@ export function ProofCanvas({
                     metrics={metrics}
                     guides={guides}
                     widthPx={sheetWidthPx}
+                    isLastPage={spreadPair.left.pageNumber === sequence.length}
                     onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
                     onClick={() =>
                       onSelectPageIndex(
@@ -527,6 +542,7 @@ export function ProofCanvas({
                     metrics={metrics}
                     guides={guides}
                     widthPx={sheetWidthPx}
+                    isLastPage={spreadPair.right.pageNumber === sequence.length}
                     onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
                     onClick={() =>
                       onSelectPageIndex(
@@ -579,6 +595,7 @@ export function ProofCanvas({
                   metrics={metrics}
                   guides={guides}
                   widthPx={sheetWidthPx}
+                  isLastPage={currentPage.pageNumber === sequence.length}
                   onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
                 />
                 <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
