@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FolioPress">
+  <defs>
+    <linearGradient id="fp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="52%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#4338ca" />
+    </linearGradient>
+    <radialGradient id="fp-glow" cx="0.22" cy="0.16" r="0.65">
+      <stop offset="0%" stop-color="#60a5fa" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#60a5fa" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="fp-page-left" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#e0e7ff" />
+    </linearGradient>
+    <linearGradient id="fp-page-right" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#dbeafe" />
+    </linearGradient>
+    <linearGradient id="fp-ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded app tile -->
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#fp-bg)" />
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#fp-glow)" />
+  <rect x="10" y="10" width="492" height="492" rx="102" ry="102" fill="none" stroke="#93c5fd" stroke-opacity="0.28" stroke-width="4" />
+
+  <!-- Subtle book back shadow / hard cover base -->
+  <path d="M98 156 C98 142, 108 134, 122 134 L232 134 C244 134, 252 140, 256 150 C260 140, 268 134, 280 134 L390 134 C404 134, 414 142, 414 156 L414 366 C414 378, 404 388, 392 388 L286 388 C272 388, 264 393, 256 402 C248 393, 240 388, 226 388 L120 388 C108 388, 98 378, 98 366 Z" fill="#0f172a" fill-opacity="0.28" transform="translate(0, 10)" />
+
+  <!-- Open Folio Left Page -->
+  <path d="M112 150 C112 138, 122 128, 136 128 L226 128 C240 128, 250 137, 252 151 L252 364 C244 353, 232 348, 218 348 L134 348 C121 348, 112 339, 112 327 Z" fill="url(#fp-page-left)" />
+
+  <!-- Open Folio Right Page -->
+  <path d="M400 150 C400 138, 390 128, 376 128 L286 128 C272 128, 262 137, 260 151 L260 364 C268 353, 280 348, 294 348 L378 348 C391 348, 400 339, 400 327 Z" fill="url(#fp-page-right)" />
+
+  <!-- Bottom stacked page edge -->
+  <path d="M112 342 C112 356, 122 366, 136 366 L220 366 C236 366, 248 371, 256 381 C264 371, 276 366, 292 366 L376 366 C390 366, 400 356, 400 342 L400 354 C400 368, 389 378, 375 378 L292 378 C276 378, 264 383, 256 393 C248 383, 236 378, 220 378 L137 378 C123 378, 112 368, 112 354 Z" fill="#bfdbfe" fill-opacity="0.92" />
+
+  <!-- Minimal editorial ruled lines on left page -->
+  <rect x="142" y="176" width="76" height="14" rx="7" fill="#1e40af" fill-opacity="0.88" />
+  <rect x="142" y="212" width="84" height="10" rx="5" fill="#93c5fd" />
+  <rect x="142" y="236" width="72" height="10" rx="5" fill="#bfdbfe" />
+  <rect x="142" y="260" width="80" height="10" rx="5" fill="#bfdbfe" />
+  <rect x="142" y="284" width="54" height="10" rx="5" fill="#cbd5e1" />
+
+  <!-- Golden folio bookmark ribbon on right page -->
+  <path d="M312 128 L352 128 L352 260 L332 242 L312 260 Z" fill="url(#fp-ribbon)" />
+
+  <!-- Subtle right page trim corner guide -->
+  <rect x="288" y="284" width="82" height="10" rx="5" fill="#93c5fd" />
+  <rect x="288" y="308" width="58" height="10" rx="5" fill="#cbd5e1" />
+
+  <!-- Center spine crease -->
+  <rect x="252" y="148" width="8" height="222" rx="4" fill="#1e3a8a" fill-opacity="0.22" />
+</svg>

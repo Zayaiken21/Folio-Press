@@ -3,6 +3,7 @@ import { ChecklistView } from './components/ChecklistView';
 import { CoverAndSpecsView } from './components/CoverAndSpecsView';
 import { DraftsView } from './components/DraftsView';
 import { InspectorSidebar } from './components/InspectorSidebar';
+import { InstallAppBanner } from './components/InstallAppBanner';
 import { NewStoryModal } from './components/NewStoryModal';
 import { ProofCanvas } from './components/ProofCanvas';
 import { PromptStudioView } from './components/PromptStudioView';
@@ -1398,6 +1399,8 @@ export default function App() {
         onChange={handleStoryImageInputChange}
         className="sr-only"
       />
+
+      <InstallAppBanner />
 
       <TopBar
         activeView={activeView}

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FolioPress">
+  <defs>
+    <linearGradient id="fp-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="52%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#4338ca" />
+    </linearGradient>
+    <linearGradient id="fp-ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="url(#fp-bg)" />
+  <path d="M104 148 C104 134, 114 124, 128 124 L228 124 C242 124, 250 134, 252 148 L252 364 C244 352, 232 346, 216 346 L128 346 C114 346, 104 336, 104 322 Z" fill="#ffffff" />
+  <path d="M408 148 C408 134, 398 124, 384 124 L284 124 C270 124, 262 134, 260 148 L260 364 C268 352, 280 346, 296 346 L384 346 C398 346, 408 336, 408 322 Z" fill="#eff6ff" />
+  <path d="M104 342 C104 358, 116 370, 132 370 L218 370 C236 370, 248 376, 256 388 C264 376, 276 370, 294 370 L380 370 C396 370, 408 358, 408 342 L408 358 C408 374, 396 386, 380 386 L294 386 C276 386, 264 392, 256 404 C248 392, 236 386, 218 386 L132 386 C116 386, 104 374, 104 358 Z" fill="#bfdbfe" />
+  <rect x="136" y="176" width="82" height="18" rx="9" fill="#1e40af" />
+  <rect x="136" y="218" width="86" height="14" rx="7" fill="#93c5fd" />
+  <rect x="136" y="252" width="70" height="14" rx="7" fill="#bfdbfe" />
+  <path d="M312 124 L356 124 L356 266 L334 246 L312 266 Z" fill="url(#fp-ribbon)" />
+</svg>

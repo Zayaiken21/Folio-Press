@@ -70,9 +70,17 @@ export function TopBar({
       <button
         type="button"
         onClick={() => onChangeView('studio')}
-        className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 rounded-sm"
+        className="inline-flex items-center gap-2 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 rounded-sm"
       >
-        FolioPress
+        <img
+          src={`${import.meta.env.BASE_URL}icon-192.png`}
+          alt=""
+          width={24}
+          height={24}
+          aria-hidden="true"
+          className="h-6 w-6 rounded-md shadow-xs shrink-0"
+        />
+        <span>FolioPress</span>
       </button>
 
       <nav aria-label="Primary workspace views" className="hidden md:flex items-center gap-6">
