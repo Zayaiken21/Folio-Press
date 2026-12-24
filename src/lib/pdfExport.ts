@@ -831,16 +831,17 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // Exact Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone — pure clean white in final PDF
-  const barcodeZoneW = 2.15;
-  const barcodeZoneH = 1.35;
+  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone
+  // Placed 0.25" from the spine and 0.25" from the bottom trim (lower-right of back cover for LTR).
+  // Kept pure solid white blank in the final PDF so KDP prints the real barcode cleanly.
+  const barcodeZoneW = 2.0;
+  const barcodeZoneH = 1.2;
   const barcodeX =
     config.readingDirection === 'ltr'
-      ? backX + panelW - 0.18 - barcodeZoneW
-      : backX + 0.18;
-  const barcodeY = contentY + contentH - 0.18 - barcodeZoneH;
+      ? backX + panelW - 0.25 - barcodeZoneW
+      : backX + 0.25;
+  const barcodeY = contentY + contentH - 0.25 - barcodeZoneH;
   if (hasBackImg) {
-    // Keep barcode area pure white even over full-size Back Cover art so Amazon's scanner reads cleanly
     pdf.setFillColor(255, 255, 255);
     pdf.rect(barcodeX, barcodeY, barcodeZoneW, barcodeZoneH, 'F');
   }

@@ -219,13 +219,19 @@ export function loadDeviceLibrary(): BookDraft[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return (parsed as BookDraft[]).map((d) => ({
-      ...d,
-      config: {
-        ...DEFAULT_BOOK_CONFIG,
-        ...d.config,
-      },
-    }));
+    return (parsed as BookDraft[]).map((d) => {
+      const needsGutterMigration = !d.config?.cutLineMigratedToGutter;
+      return {
+        ...d,
+        config: {
+          ...DEFAULT_BOOK_CONFIG,
+          ...d.config,
+          ...(needsGutterMigration
+            ? { cutLineSide: 'spine_edge' as const, cutLineMigratedToGutter: true }
+            : {}),
+        },
+      };
+    });
   } catch {
     return [];
   }

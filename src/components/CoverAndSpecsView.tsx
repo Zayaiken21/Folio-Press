@@ -667,20 +667,7 @@ export function CoverAndSpecsView({
                     </div>
                   )}
 
-                  {/* White quiet-zone keep-out box matching final KDP Cover Wrap PDF */}
-                  <div
-                    style={{
-                      width: `${(2.15 / panelW) * 100}%`,
-                      height: `${(1.35 / contentH) * 100}%`,
-                      bottom: `${(0.18 / contentH) * 100}%`,
-                      ...(config.readingDirection === 'ltr'
-                        ? { right: `${(0.18 / panelW) * 100}%` }
-                        : { left: `${(0.18 / panelW) * 100}%` }),
-                    }}
-                    className="absolute z-20 bg-white pointer-events-none"
-                  />
-
-                  {/* Exact official Amazon KDP 2.0" × 1.2" ISBN barcode preview (website only — blank in exported PDF) */}
+                  {/* Exact official Amazon KDP 2.0" × 1.2" ISBN barcode (0.25" from spine & bottom trim — preview only, blank white in PDF) */}
                   <div
                     style={{
                       width: `${(2.0 / panelW) * 100}%`,
@@ -692,6 +679,13 @@ export function CoverAndSpecsView({
                     }}
                     className="absolute z-30 pointer-events-none"
                   >
+                    <span
+                      className={`hidden sm:block absolute -top-3.5 font-mono text-[7px] font-semibold text-amber-800 bg-white/90 px-1 rounded-xs whitespace-nowrap ${
+                        config.readingDirection === 'ltr' ? 'right-0' : 'left-0'
+                      }`}
+                    >
+                      2.0×1.2&quot; · 0.25&quot; margin
+                    </span>
                     <KdpBarcodePreview variant="isbn" className="w-full h-full" />
                   </div>
 

@@ -90,6 +90,7 @@ export interface BookConfig {
   showHeaderLabels: boolean;
   coverImageUrl?: string;
   coverDesigner?: CoverDesignerState;
+  cutLineMigratedToGutter?: boolean;
 }
 
 export interface KdpMetrics {
@@ -576,6 +577,7 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   showScissorIcon: true,
   showCornerMarks: true,
   showHeaderLabels: false,
+  cutLineMigratedToGutter: true,
 };
 
 export function getAvailableTrims(binding: BindingType): TrimPreset[] {
