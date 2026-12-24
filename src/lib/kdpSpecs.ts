@@ -213,9 +213,9 @@ export const BOOK_FORMAT_PRESETS: Record<
       showTearOutCaption: true,
       showPageNumbers: false,
       singleSidedTearOut: true,
-      customOutsideMargin: 0.375,
-      customTopMargin: 0.375,
-      customBottomMargin: 0.375,
+      customOutsideMargin: 0.5,
+      customTopMargin: 0.5,
+      customBottomMargin: 0.5,
     },
   },
   kids_story: {
@@ -601,9 +601,9 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   showPageNumbers: false,
   showCutoutDimensionsOnProof: true,
   singleSidedTearOut: true,
-  customOutsideMargin: 0.375,
-  customTopMargin: 0.375,
-  customBottomMargin: 0.375,
+  customOutsideMargin: 0.5,
+  customTopMargin: 0.5,
+  customBottomMargin: 0.5,
   backingStyle: 'blank',
   cutLineMode: 'single_edge',
   cutLineSide: 'spine_edge',
@@ -774,20 +774,22 @@ export function computeKdpMetrics(config: BookConfig, renderedPageCount: number)
   const pdfWidth = round4(trimWidth + bleedAmount);
   const pdfHeight = round4(trimHeight + bleedAmount * 2);
 
-  // Inside gutter scales strictly with page count; enforce a +0.125" cushion beyond bare KDP minimums
-  // so Amazon KDP Print Previewer's automated margin scanner never flags objects/images near the line.
+  // Official KDP G201834260 minimums: 0.25" outer/top/bottom (no bleed) or 0.375" from trim = 0.500" from PDF edge (bleed);
+  // inside gutter scales strictly by page count (0.375"–0.875").
+  // FolioPress enforces a bulletproof 0.500" (no bleed) / 0.5625" (bleed) safe floor so KDP Print Previewer
+  // never flags artwork, back designs, scissors, or page numbers near the margin line.
   const minInsideGutter = getMinimumInsideGutter(Math.max(pageCount, minPages));
-  const minOuterMargin = config.hasBleed ? 0.5 : 0.375;
+  const minOuterMargin = config.hasBleed ? 0.5625 : 0.5;
 
   // Enforce safe minimum values automatically
   const outsideMargin = round4(Math.max(config.customOutsideMargin, minOuterMargin));
   const topMargin = round4(Math.max(config.customTopMargin, minOuterMargin));
   const bottomMargin = round4(Math.max(config.customBottomMargin, minOuterMargin));
 
-  const effectiveInsideMargin = round4(minInsideGutter);
+  const effectiveInsideMargin = round4(Math.max(minInsideGutter, 0.5));
   const extraCut =
     config.formatType === 'kids_cutout' ? Math.max(0.15, config.tearOutClearance) : 0;
-  const tearOutGutterEdge = round4(minInsideGutter + extraCut);
+  const tearOutGutterEdge = round4(Math.max(effectiveInsideMargin, minInsideGutter + extraCut));
 
   const safeWidth = round4(Math.max(1, pdfWidth - effectiveInsideMargin - outsideMargin));
   const safeHeight = round4(Math.max(1, pdfHeight - topMargin - bottomMargin));
@@ -1039,11 +1041,11 @@ export function computeCoverGeometry(
   const rightHingeX = spineX + spineW;
   const frontX = rightHingeX + hinge;
 
-  // Amazon KDP official cover Live Element Margin (Print Previewer warns if ANY text < 0.375" from trim edge).
-  // Paperback enforces 0.375" inside trim (= 0.500" from PDF outer bleed edge).
-  // Hardcover adds boardOverhang (0.125") + 0.375" safe zone = 0.500" inside wrap fold.
-  const safePadX = config.binding === 'hardcover' ? 0.5 : 0.375;
-  const safePadY = config.binding === 'hardcover' ? 0.5 : 0.375;
+  // Amazon KDP warns if ANY cover text is < 0.375" from the trim edge.
+  // Enforce a generous 0.500" safe margin inside paperback trim (0.625" from PDF outer bleed edge)
+  // and 0.625" inside hardcover wrap fold (0.125" board overhang + 0.500" safe zone).
+  const safePadX = config.binding === 'hardcover' ? 0.625 : 0.5;
+  const safePadY = config.binding === 'hardcover' ? 0.625 : 0.5;
 
   // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone
   const barcodeW = 2.0;

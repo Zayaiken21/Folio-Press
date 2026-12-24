@@ -61,7 +61,6 @@ export function ProofCanvas({
     gutter: true,
     tearOut: true,
     dimensions: true,
-    barcode: true,
   });
 
   useEffect(() => {
@@ -362,18 +361,6 @@ export function ProofCanvas({
               }`}
             >
               Safe Area
-            </button>
-            <button
-              type="button"
-              onClick={() => toggleGuide('barcode')}
-              className={`px-2 py-1 rounded border whitespace-nowrap ${
-                guides.barcode
-                  ? 'border-amber-300 bg-amber-50 text-amber-900'
-                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
-              }`}
-              title="Preview where Amazon KDP places its barcode (never printed in your final PDF)"
-            >
-              Barcode
             </button>
             {config.hasBleed && (
               <button

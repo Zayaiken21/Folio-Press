@@ -759,10 +759,10 @@ export function CoverAndSpecsView({
                 {!hasBackImg && (
                   <div
                     style={{
-                      top: `${(0.375 / contentH) * 100}%`,
-                      bottom: `${(1.65 / contentH) * 100}%`,
-                      left: `${(0.375 / panelW) * 100}%`,
-                      right: `${(0.375 / panelW) * 100}%`,
+                      top: `${(safePadY / contentH) * 100}%`,
+                      bottom: `${(Math.max(safePadY, barcodeH + 0.45) / contentH) * 100}%`,
+                      left: `${(safePadX / panelW) * 100}%`,
+                      right: `${(safePadX / panelW) * 100}%`,
                     }}
                     className="absolute border border-slate-200 rounded-xs pointer-events-none"
                   >
@@ -954,10 +954,10 @@ export function CoverAndSpecsView({
                 {!hasFrontImg && (
                   <div
                     style={{
-                      top: `${(0.375 / contentH) * 100}%`,
-                      bottom: `${(0.375 / contentH) * 100}%`,
-                      left: `${(0.375 / panelW) * 100}%`,
-                      right: `${(0.375 / panelW) * 100}%`,
+                      top: `${(safePadY / contentH) * 100}%`,
+                      bottom: `${(safePadY / contentH) * 100}%`,
+                      left: `${(safePadX / panelW) * 100}%`,
+                      right: `${(safePadX / panelW) * 100}%`,
                     }}
                     className="absolute border border-slate-200 rounded-xs flex flex-col items-center justify-center pointer-events-none"
                   >
@@ -1086,7 +1086,7 @@ export function CoverAndSpecsView({
                 )}
               </div>
 
-              {/* Exact official Amazon KDP 2.0" × 1.2" ISBN barcode preview (always on top of back art, blank white in PDF) */}
+              {/* Exact official Amazon KDP 2.0" × 1.2" ISBN barcode preview (preview only — no white box or barcode drawn in PDF) */}
               <div
                 style={{
                   left: `${toXPct(barcodeX)}%`,
@@ -1476,8 +1476,8 @@ export function CoverAndSpecsView({
               <span className="w-3 h-3 bg-white border border-dashed border-amber-500 inline-block" />
               KDP Barcode (2.0 × 1.2&quot; · Leave KDP barcode box unchecked)
               <InfoTip
-                title="Amazon KDP Barcode Keep-Out Zone"
-                description="Shown here for layout preview only. Your exported Cover Wrap PDF leaves this exact spot blank white so Amazon places its official scannable barcode for free — leave 'My cover has a barcode' unchecked when uploading to KDP."
+                title="Amazon KDP Barcode Zone"
+                description="Shown automatically at Amazon's exact 2.0 × 1.2 in placement (0.25 in from bottom & spine/right trim) so your text stays clear. No barcode or white box is drawn in your PDF — leave 'My cover has a barcode' unchecked when uploading to KDP."
               />
             </span>
           </div>

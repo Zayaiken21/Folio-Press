@@ -486,10 +486,12 @@ export async function exportKdpPdf(
       isFullBleed,
     } = layout;
 
-    // Bare Amazon KDP minimum safe boundaries (strictly never draw non-bleed objects outside these)
-    const kdpMinOuter = config.hasBleed ? 0.375 : 0.25;
-    const kdpMinLeft = isRecto ? metrics.minInsideGutter : kdpMinOuter;
-    const kdpMinRight = isRecto ? kdpMinOuter : metrics.minInsideGutter;
+    // Official KDP G201834260 safe floor measured strictly from PDF page edges
+    // (No Bleed: >= 0.500" floor covers 0.25" outer + 0.375" inside; Bleed: >= 0.5625" covers 0.125" bleed + 0.375" safe)
+    const kdpMinOuter = config.hasBleed ? 0.5625 : 0.5;
+    const kdpMinInside = Math.max(metrics.minInsideGutter, 0.5);
+    const kdpMinLeft = isRecto ? kdpMinInside : kdpMinOuter;
+    const kdpMinRight = isRecto ? kdpMinOuter : kdpMinInside;
     const kdpMinTop = kdpMinOuter;
     const kdpMinBottom = kdpMinOuter;
 
@@ -915,15 +917,15 @@ export async function exportKdpPdf(
         if (cutLineMode === 'single_edge') {
           const rawLineX = cutOnRightEdge ? frameX + frameW : frameX;
           const scissorSize = 0.18;
-          const haloR = scissorSize * 0.56;
-          // Clamp strictly inside official KDP minimum margins so NO scissor, bar, or line ever fails preflight
-          const minSafeLineX = kdpMinLeft + haloR + 0.025;
-          const maxSafeLineX = metrics.pdfWidth - kdpMinRight - haloR - 0.025;
+          const haloR = scissorSize * 0.64;
+          // Clamp strictly inside official KDP safe margins so NO scissor, bar, chevron, or label ever fails preflight
+          const minSafeLineX = kdpMinLeft + haloR + 0.03;
+          const maxSafeLineX = metrics.pdfWidth - kdpMinRight - haloR - 0.03;
           const lineX = Math.max(minSafeLineX, Math.min(maxSafeLineX, rawLineX));
-          const lineTop = Math.max(kdpMinTop + 0.02, frameY);
-          const lineBottom = Math.min(metrics.pdfHeight - kdpMinBottom - 0.02, frameY + frameH);
-          const scissorY = lineTop + haloR + 0.015;
-          const perfStartY = showScissorIcon ? Math.min(lineBottom - 0.2, scissorY + scissorSize * 0.45) : lineTop;
+          const lineTop = Math.max(kdpMinTop + 0.03, frameY);
+          const lineBottom = Math.min(metrics.pdfHeight - kdpMinBottom - 0.03, frameY + frameH);
+          const scissorY = lineTop + haloR + 0.02;
+          const perfStartY = showScissorIcon ? Math.min(lineBottom - 0.2, scissorY + scissorSize * 0.48) : lineTop;
 
           // Main vertical precision perforation path (begins right under scissor blades, strictly inside safe zone)
           pdf.setDrawColor(30, 41, 59);
@@ -933,8 +935,8 @@ export async function exportKdpPdf(
           pdf.setLineDashPattern([], 0);
 
           // Clamped horizontal stop-bar at bottom safe margin
-          const barLeft = Math.max(kdpMinLeft + 0.02, lineX - 0.05);
-          const barRight = Math.min(metrics.pdfWidth - kdpMinRight - 0.02, lineX + 0.05);
+          const barLeft = Math.max(kdpMinLeft + 0.03, lineX - 0.05);
+          const barRight = Math.min(metrics.pdfWidth - kdpMinRight - 0.03, lineX + 0.05);
           pdf.setDrawColor(148, 163, 184);
           pdf.setLineWidth(0.008);
           pdf.line(barLeft, lineBottom, barRight, lineBottom);
@@ -947,14 +949,23 @@ export async function exportKdpPdf(
             pdf.line(barLeft, lineTop, barRight, lineTop);
           }
 
-          // Crisp 300 DPI PNG vertical CUT HERE micro-label (zero unembedded PDF fonts!)
+          // Crisp 300 DPI PNG vertical CUT HERE micro-label (zero unembedded PDF fonts, strictly clamped!)
           const labelPng = renderVerticalLabelPng('CUT HERE', cutOnRightEdge, 300);
           if (labelPng) {
-            const labelY = perfStartY + (lineBottom - perfStartY) / 2 - labelPng.hIn / 2;
+            const rawLabelX = lineX - labelPng.wIn / 2;
+            const labelX = Math.max(
+              kdpMinLeft + 0.02,
+              Math.min(metrics.pdfWidth - kdpMinRight - labelPng.wIn - 0.02, rawLabelX)
+            );
+            const rawLabelY = perfStartY + (lineBottom - perfStartY) / 2 - labelPng.hIn / 2;
+            const labelY = Math.max(
+              kdpMinTop + 0.02,
+              Math.min(metrics.pdfHeight - kdpMinBottom - labelPng.hIn - 0.02, rawLabelY)
+            );
             pdf.addImage(
               labelPng.dataUrl,
               'PNG',
-              lineX - labelPng.wIn / 2,
+              labelX,
               labelY,
               labelPng.wIn,
               labelPng.hIn,
@@ -975,11 +986,11 @@ export async function exportKdpPdf(
 
           if (showScissorIcon) {
             const scissorSize = 0.18;
-            const haloR = scissorSize * 0.56;
+            const haloR = scissorSize * 0.64;
             const rawSX = cutOnRightEdge ? safeFrameX + safeFrameW : safeFrameX;
             const scissorX = Math.max(
-              kdpMinLeft + haloR + 0.025,
-              Math.min(metrics.pdfWidth - kdpMinRight - haloR - 0.025, rawSX)
+              kdpMinLeft + haloR + 0.03,
+              Math.min(metrics.pdfWidth - kdpMinRight - haloR - 0.03, rawSX)
             );
             const scissorY = safeFrameY + haloR + 0.02;
             drawVectorScissors(pdf, scissorX, scissorY, scissorSize, true);
@@ -1137,10 +1148,7 @@ export async function exportKdpCoverWrapPdf(
     frontX,
     safePadX,
     safePadY,
-    barcodeW,
     barcodeH,
-    barcodeX,
-    barcodeY,
   } = geom;
 
   const pdf = new jsPDF({
@@ -1188,49 +1196,6 @@ export async function exportKdpCoverWrapPdf(
       return true;
     } catch {
       return false;
-    }
-  };
-
-  /**
-   * Draws cover typography centered around (cx, cy) while HARD-CLAMPING the entire
-   * pill box inside the panel's KDP live-safe margins so text never overflows top/bottom/side borders.
-   */
-  const drawPillText = (
-    lines: string[],
-    rawCx: number,
-    rawCy: number,
-    lineHeightIn: number,
-    withPill: boolean,
-    color: [number, number, number],
-    bounds: { minX: number; maxX: number; minY: number; maxY: number }
-  ) => {
-    if (lines.length === 0) return;
-    const totalH = lines.length * lineHeightIn;
-    const maxW = Math.max(...lines.map((l) => pdf.getTextWidth(l)));
-    const padX = withPill ? 0.2 : 0.04;
-    const padY = withPill ? 0.1 : 0.02;
-    const halfW = maxW / 2 + padX;
-    const halfH = totalH / 2 + padY;
-
-    const minCx = bounds.minX + halfW;
-    const maxCx = bounds.maxX - halfW;
-    const cx = minCx <= maxCx ? Math.min(maxCx, Math.max(minCx, rawCx)) : (bounds.minX + bounds.maxX) / 2;
-
-    const minCy = bounds.minY + halfH;
-    const maxCy = bounds.maxY - halfH;
-    const cy = minCy <= maxCy ? Math.min(maxCy, Math.max(minCy, rawCy)) : (bounds.minY + bounds.maxY) / 2;
-
-    if (withPill) {
-      pdf.setFillColor(255, 255, 255);
-      pdf.setGState(new GState({ opacity: 0.88 }));
-      pdf.roundedRect(cx - maxW / 2 - padX, cy - totalH / 2 - padY, maxW + padX * 2, totalH + padY * 2, 0.1, 0.1, 'F');
-      pdf.setGState(new GState({ opacity: 1 }));
-    }
-    pdf.setTextColor(color[0], color[1], color[2]);
-    let y = cy - totalH / 2 + lineHeightIn * 0.74;
-    for (const l of lines) {
-      pdf.text(l, cx, y, { align: 'center' });
-      y += lineHeightIn;
     }
   };
 
@@ -1297,11 +1262,10 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone (pure solid white blank)
-  if (hasBackImg) {
-    pdf.setFillColor(255, 255, 255);
-    pdf.rect(barcodeX, barcodeY, barcodeW, barcodeH, 'F');
-  }
+  // Per official Amazon KDP guidance for Amazon-Placed-Barcode:
+  // Do NOT draw a barcode or empty white box on the back cover PDF (Amazon applies its own opaque
+  // white-backed barcode automatically at the exact 2.0" × 1.2" lower-right zone when left unchecked).
+  // Back-cover text above is strictly clamped to backBounds so it never overlaps the barcode zone.
 
   // Cover Wrap font family rendered cleanly at 300 DPI PNG (matches browser 1:1, ZERO unembedded font warnings!)
   const coverCssFont = getCssFontFamily(config.coverFontFamily ?? 'serif');

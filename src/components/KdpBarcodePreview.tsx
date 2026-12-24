@@ -76,7 +76,7 @@ export function KdpBarcodePreview({ variant = 'isbn', className = '' }: KdpBarco
 
   return (
     <div
-      title='Preview only — Amazon KDP places the 2.0" × 1.2" ISBN barcode here (0.25" from spine and bottom trim). Exported Cover Wrap PDF keeps this exact rectangle solid white and blank.'
+      title='Preview only — Amazon KDP automatically places the 2.0" × 1.2" ISBN barcode here (0.25" from spine and bottom trim). No white box or barcode is drawn in your PDF; leave "My cover has a barcode" unchecked on KDP.'
       className={`bg-white border border-dashed border-amber-500 pointer-events-none select-none overflow-hidden shadow-2xs ${className}`}
     >
       <svg

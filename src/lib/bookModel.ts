@@ -1219,8 +1219,13 @@ export function buildCompleteManuscriptSequence(
   const effectiveMin = Math.max(minPages, config.lockCoverSize ? config.targetPageCount : minPages);
   const targetEvenMin = effectiveMin % 2 === 0 ? effectiveMin : effectiveMin + 1;
   // Always ensure at least 1 dedicated trailing blank barcode leaf (and even total count)
+  const lastItem = base.length > 0 ? base[base.length - 1].item : null;
   const lastIsBlankBacking =
-    base.length > 0 && base[base.length - 1].item.kind === 'backing' && !base[base.length - 1].item.bodyText?.trim();
+    Boolean(lastItem) &&
+    lastItem!.kind === 'backing' &&
+    !lastItem!.bodyText?.trim() &&
+    !lastItem!.backImageUrl &&
+    (!lastItem!.backDesign || lastItem!.backDesign === 'blank');
   const minWithBarcode = lastIsBlankBacking ? base.length : base.length + 1;
   const evenWithBarcode = minWithBarcode % 2 === 0 ? minWithBarcode : minWithBarcode + 1;
   const targetTotal = Math.max(targetEvenMin, evenWithBarcode);
