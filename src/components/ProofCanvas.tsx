@@ -1,0 +1,461 @@
+import { useMemo, useState, type DragEvent } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Columns2,
+  Plus,
+  Square,
+  Upload,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
+import type { RenderedSpreadPage } from '../lib/bookModel';
+import { InfoTip } from './InfoTip';
+import { PageSheet, type GuideVisibility } from './PageSheet';
+
+interface ProofCanvasProps {
+  config: BookConfig;
+  metrics: KdpMetrics;
+  sequence: RenderedSpreadPage[];
+  selectedPageIndex: number;
+  onSelectPageIndex: (index: number) => void;
+  onDropImageFiles: (files: File[]) => void;
+  onTriggerBulkUpload: () => void;
+  onTriggerPageUpload: (pageId: string) => void;
+  onAddEmptyCutoutPage: () => void;
+}
+
+export function ProofCanvas({
+  config,
+  metrics,
+  sequence,
+  selectedPageIndex,
+  onSelectPageIndex,
+  onDropImageFiles,
+  onTriggerBulkUpload,
+  onTriggerPageUpload,
+  onAddEmptyCutoutPage,
+}: ProofCanvasProps) {
+  const [viewMode, setViewMode] = useState<'spread' | 'single'>('single');
+  const [zoom, setZoom] = useState<number>(1);
+  const [isDragging, setIsDragging] = useState(false);
+  const [guides, setGuides] = useState<GuideVisibility>({
+    bleed: true,
+    trim: true,
+    safeMargin: true,
+    gutter: true,
+    tearOut: true,
+    dimensions: true,
+  });
+
+  const safeIndex = Math.min(Math.max(selectedPageIndex, 0), Math.max(sequence.length - 1, 0));
+  const currentPage = sequence[safeIndex];
+
+  const spreadPair = useMemo((): { left: RenderedSpreadPage | null; right: RenderedSpreadPage | null } => {
+    if (!currentPage) return { left: null, right: null };
+    if (viewMode === 'single') return { left: null, right: currentPage };
+
+    if (currentPage.pageNumber === 1) {
+      return config.readingDirection === 'ltr'
+        ? { left: null, right: currentPage }
+        : { left: currentPage, right: null };
+    }
+    if (currentPage.side === 'verso') {
+      return { left: currentPage, right: sequence[safeIndex + 1] ?? null };
+    }
+    return { left: sequence[safeIndex - 1] ?? null, right: currentPage };
+  }, [config.readingDirection, currentPage, safeIndex, sequence, viewMode]);
+
+  const handleStep = (dir: -1 | 1) => {
+    if (sequence.length === 0) return;
+    if (viewMode === 'single') {
+      onSelectPageIndex(Math.min(Math.max(safeIndex + dir, 0), sequence.length - 1));
+      return;
+    }
+    const next = dir === 1 ? (safeIndex === 0 ? 1 : safeIndex + 2) : safeIndex <= 2 ? 0 : safeIndex - 2;
+    onSelectPageIndex(Math.min(Math.max(next, 0), sequence.length - 1));
+  };
+
+  const baseSingleWidth = 460;
+  const baseSpreadSheetWidth = 350;
+  const aspectFactor = Math.min(1.12, Math.max(0.76, (8.5 / 11) / (metrics.pdfWidth / metrics.pdfHeight)));
+  const sheetWidthPx = Math.round(
+    (viewMode === 'spread' ? baseSpreadSheetWidth : baseSingleWidth) * zoom * aspectFactor
+  );
+
+  const toggleGuide = (key: keyof GuideVisibility) => {
+    setGuides((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const handleDragOver = (e: DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+  const handleDragLeave = () => setIsDragging(false);
+  const handleDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
+    if (files.length) onDropImageFiles(files);
+  };
+
+  return (
+    <div
+      className="flex-1 min-w-0 flex flex-col lg:h-[calc(100vh-3.5rem)]"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {/* Studio Toolbar */}
+      <div className="bg-white border-b border-slate-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+            <button
+              type="button"
+              onClick={() => setViewMode('single')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded whitespace-nowrap ${
+                viewMode === 'single'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Square className="w-3.5 h-3.5" aria-hidden="true" />
+              Single
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('spread')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded whitespace-nowrap ${
+                viewMode === 'spread'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5" aria-hidden="true" />
+              Spread
+            </button>
+          </div>
+
+          <div className="h-4 w-px bg-slate-200" aria-hidden="true" />
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Previous page"
+              onClick={() => handleStep(-1)}
+              disabled={safeIndex === 0 || sequence.length === 0}
+              className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="font-mono text-xs text-slate-700 tabular-nums px-1.5 whitespace-nowrap">
+              {sequence.length === 0
+                ? '0 pp'
+                : viewMode === 'spread' && spreadPair.left && spreadPair.right
+                ? `pp. ${spreadPair.left.pageNumber}–${spreadPair.right.pageNumber} / ${sequence.length}`
+                : `p. ${currentPage?.pageNumber ?? 0} / ${sequence.length}`}
+            </span>
+            <button
+              type="button"
+              aria-label="Next page"
+              onClick={() => handleStep(1)}
+              disabled={safeIndex >= sequence.length - 1 || sequence.length === 0}
+              className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Layer Toggles & Zoom */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5 text-[11px] font-medium">
+            <button
+              type="button"
+              onClick={() => toggleGuide('dimensions')}
+              className={`px-2 py-1 rounded border whitespace-nowrap ${
+                guides.dimensions
+                  ? 'border-slate-500 bg-slate-100 text-slate-900'
+                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Dimensions
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleGuide('gutter')}
+              className={`px-2 py-1 rounded border whitespace-nowrap ${
+                guides.gutter
+                  ? 'border-blue-300 bg-blue-50 text-blue-800'
+                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Gutter
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleGuide('safeMargin')}
+              className={`px-2 py-1 rounded border whitespace-nowrap ${
+                guides.safeMargin
+                  ? 'border-sky-300 bg-sky-50 text-sky-800'
+                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Safe Area
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleGuide('bleed')}
+              className={`px-2 py-1 rounded border whitespace-nowrap ${
+                guides.bleed
+                  ? 'border-red-300 bg-red-50 text-red-800'
+                  : 'border-slate-200 text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              Bleed
+            </button>
+          </div>
+
+          <div className="h-4 w-px bg-slate-200 hidden sm:block" aria-hidden="true" />
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))))}
+              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="font-mono text-[11px] text-slate-600 tabular-nums w-11 text-center">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              onClick={() => setZoom((z) => Math.min(1.4, Number((z + 0.1).toFixed(2))))}
+              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Drafting Viewport */}
+      <div
+        className={`relative flex-1 drafting-canvas overflow-auto flex flex-col items-center justify-center p-6 md:p-10 min-h-[500px] transition-colors ${
+          isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''
+        }`}
+      >
+        {/* Top Cutout Dimension Banner */}
+        <div className="mb-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 bg-white/95 border border-slate-200 rounded-md px-4 py-2 text-xs shadow-xs">
+          <span className="inline-flex items-center text-slate-700">
+            <span className="font-medium mr-1.5">Cutout Area:</span>
+            <span className="font-mono font-semibold text-blue-700 tabular-nums">
+              {metrics.tearOutFrameWidth.toFixed(3)}&quot; × {metrics.tearOutFrameHeight.toFixed(3)}&quot;
+            </span>
+            <InfoTip
+              title="Cutout / Printable Area"
+              description="The exact physical size of the dashed rectangle where your image or story sits so it stays safely clear of the binding spine and the printer's cutting blades."
+            />
+          </span>
+          <span className="text-slate-300" aria-hidden="true">|</span>
+          <span className="font-mono text-slate-600 tabular-nums">
+            PDF Page: {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
+          </span>
+          <span className="text-slate-300" aria-hidden="true">|</span>
+          <span className="font-mono text-slate-600 tabular-nums">
+            From Spine: {metrics.tearOutGutterEdge.toFixed(3)}&quot;
+          </span>
+          <span className="text-slate-300" aria-hidden="true">|</span>
+          <span className="font-mono text-slate-600 tabular-nums">
+            Outer / Top / Bottom: {metrics.outsideMargin.toFixed(3)}&quot;
+          </span>
+        </div>
+
+        {/* Empty Canvas State (Zero Pages) */}
+        {sequence.length === 0 ? (
+          <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center shadow-xs">
+            <Upload className="w-8 h-8 text-blue-700 mx-auto mb-3" aria-hidden="true" />
+            <h2 className="font-display text-lg font-bold text-slate-900">
+              Fresh {config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'} Canvas Ready
+            </h2>
+            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              Drop images anywhere here or click below to import your artwork. Every page automatically formats to{' '}
+              <span className="font-mono font-semibold text-slate-900">
+                {metrics.tearOutFrameWidth.toFixed(2)}&quot; × {metrics.tearOutFrameHeight.toFixed(2)}&quot;
+              </span>
+              .
+            </p>
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onTriggerBulkUpload}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Import Images
+              </button>
+              <button
+                type="button"
+                onClick={onAddEmptyCutoutPage}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add Empty Page
+              </button>
+            </div>
+          </div>
+        ) : viewMode === 'spread' ? (
+          <div className="inline-flex items-start">
+            {spreadPair.left ? (
+              <div className="flex flex-col items-center">
+                <PageSheet
+                  page={spreadPair.left}
+                  config={config}
+                  metrics={metrics}
+                  guides={guides}
+                  widthPx={sheetWidthPx}
+                  onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
+                  onClick={() =>
+                    onSelectPageIndex(
+                      Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber))
+                    )
+                  }
+                />
+                <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                  p. {spreadPair.left.pageNumber} · Left Page
+                </span>
+              </div>
+            ) : (
+              <div
+                style={{
+                  width: sheetWidthPx,
+                  height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
+                }}
+                className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+              >
+                Inside front cover
+              </div>
+            )}
+
+            <div aria-hidden="true" className="w-[2px] self-stretch bg-slate-400/60" />
+
+            {spreadPair.right ? (
+              <div className="flex flex-col items-center">
+                <PageSheet
+                  page={spreadPair.right}
+                  config={config}
+                  metrics={metrics}
+                  guides={guides}
+                  widthPx={sheetWidthPx}
+                  onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
+                  onClick={() =>
+                    onSelectPageIndex(
+                      Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber))
+                    )
+                  }
+                />
+                <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                  p. {spreadPair.right.pageNumber} · Right Page
+                </span>
+              </div>
+            ) : (
+              <div
+                style={{
+                  width: sheetWidthPx,
+                  height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
+                }}
+                className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+              >
+                Inside back cover
+              </div>
+            )}
+          </div>
+        ) : (
+          currentPage && (
+            <div className="flex flex-col items-center">
+              <PageSheet
+                page={currentPage}
+                config={config}
+                metrics={metrics}
+                guides={guides}
+                widthPx={sheetWidthPx}
+                onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
+              />
+              <span className="mt-2.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                p. {currentPage.pageNumber} ·{' '}
+                {currentPage.side === 'recto'
+                  ? 'Right Page (spine on left)'
+                  : 'Left Page (spine on right)'}
+              </span>
+            </div>
+          )
+        )}
+      </div>
+
+      {/* Bottom Thumbnail Filmstrip + Quick Import */}
+      <div className="bg-white border-t border-slate-200 px-5 py-3 flex items-center gap-3 overflow-x-auto">
+        {sequence.map((page, idx) => {
+          const isSelected = idx === safeIndex;
+          return (
+            <button
+              key={`${page.item.id}-${page.pageNumber}`}
+              type="button"
+              onClick={() => onSelectPageIndex(idx)}
+              className="flex flex-col items-center gap-1 shrink-0 group focus-visible:outline-none"
+            >
+              <PageSheet
+                page={page}
+                config={config}
+                metrics={metrics}
+                guides={{
+                  bleed: false,
+                  trim: false,
+                  safeMargin: false,
+                  gutter: guides.gutter,
+                  tearOut: false,
+                  dimensions: false,
+                }}
+                widthPx={48}
+                compact
+                isSelected={isSelected}
+              />
+              <span
+                className={`font-mono text-[10px] tabular-nums ${
+                  isSelected
+                    ? 'text-blue-700 font-semibold'
+                    : 'text-slate-500 group-hover:text-slate-800'
+                }`}
+              >
+                {page.pageNumber}
+              </span>
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          onClick={onTriggerBulkUpload}
+          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-600 hover:text-blue-700 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
+          title="Import images as pages"
+        >
+          <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+          <span className="text-[9px] font-semibold">Import</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onAddEmptyCutoutPage}
+          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-600 hover:text-blue-700 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
+          title="Add blank page"
+        >
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          <span className="text-[9px] font-semibold">Page</span>
+        </button>
+      </div>
+    </div>
+  );
+}

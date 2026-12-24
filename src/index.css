@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #f4f5f7;
+    color: #0f172a;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  button,
+  a,
+  select,
+  input[type="range"] {
+    cursor: pointer;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.drafting-canvas {
+  background-color: #eef0f4;
+  background-image: radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.gutter-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(29, 78, 216, 0.12),
+    rgba(29, 78, 216, 0.12) 4px,
+    rgba(29, 78, 216, 0.03) 4px,
+    rgba(29, 78, 216, 0.03) 8px
+  );
+}
+
+.bleed-hatch {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(220, 38, 38, 0.11),
+    rgba(220, 38, 38, 0.11) 4px,
+    rgba(220, 38, 38, 0.02) 4px,
+    rgba(220, 38, 38, 0.02) 8px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

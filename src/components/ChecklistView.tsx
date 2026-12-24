@@ -1,0 +1,215 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FileCheck2,
+  FileJson,
+  XCircle,
+} from 'lucide-react';
+import type { BookConfig, ComplianceCheck, KdpMetrics } from '../lib/kdpSpecs';
+import { InfoTip } from './InfoTip';
+
+interface ChecklistViewProps {
+  config: BookConfig;
+  metrics: KdpMetrics;
+  checks: ComplianceCheck[];
+  renderedPageCount: number;
+  isExporting: boolean;
+  onUpdateConfig: (patch: Partial<BookConfig>) => void;
+  onApplyFix: (action: NonNullable<ComplianceCheck['fixAction']>) => void;
+  onExportClean: () => void;
+  onExportWithGuides: () => void;
+  onDownloadJson: () => void;
+}
+
+export function ChecklistView({
+  config,
+  metrics,
+  checks,
+  renderedPageCount,
+  isExporting,
+  onUpdateConfig,
+  onApplyFix,
+  onExportClean,
+  onExportWithGuides,
+  onDownloadJson,
+}: ChecklistViewProps) {
+  const errorCount = checks.filter((c) => c.status === 'error').length;
+  const warningCount = checks.filter((c) => c.status === 'warning').length;
+
+  return (
+    <main className="max-w-4xl mx-auto px-5 md:px-8 py-8 space-y-8">
+      <div className="border-b border-slate-200 pb-6">
+        <h1 className="font-display text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
+          Preflight &amp; Export Checklist
+        </h1>
+        <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+          {errorCount === 0 && warningCount === 0
+            ? 'All automated KDP checks passed. Ready to download your print-ready PDF.'
+            : `${errorCount} blocking ${errorCount === 1 ? 'issue' : 'issues'} · ${warningCount} ${warningCount === 1 ? 'recommendation' : 'recommendations'} before uploading to Amazon KDP.`}
+        </p>
+      </div>
+
+      {/* Book Title Details */}
+      <section className="bg-white border border-slate-200 rounded-md p-5 space-y-4">
+        <h2 className="text-sm font-semibold text-slate-900">
+          Book Details
+        </h2>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="md:col-span-2">
+            <label htmlFor="book-title-input" className="block text-xs font-medium text-slate-600 mb-1">
+              Book Title
+            </label>
+            <input
+              id="book-title-input"
+              type="text"
+              value={config.title}
+              onChange={(e) => onUpdateConfig({ title: e.target.value })}
+              className="w-full h-9 px-3 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+            />
+          </div>
+          <div>
+            <label htmlFor="book-sub-input" className="block text-xs font-medium text-slate-600 mb-1">
+              Subtitle
+            </label>
+            <input
+              id="book-sub-input"
+              type="text"
+              value={config.subtitle}
+              onChange={(e) => onUpdateConfig({ subtitle: e.target.value })}
+              className="w-full h-9 px-3 text-xs text-slate-800 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+            />
+          </div>
+          <div>
+            <label htmlFor="book-author-input" className="block text-xs font-medium text-slate-600 mb-1">
+              Author / Imprint
+            </label>
+            <input
+              id="book-author-input"
+              type="text"
+              value={config.author}
+              onChange={(e) => onUpdateConfig({ author: e.target.value })}
+              className="w-full h-9 px-3 text-xs text-slate-800 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Live Automated Checks */}
+      <section className="bg-white border border-slate-200 rounded-md divide-y divide-slate-200">
+        {checks.map((check) => (
+          <div
+            key={check.id}
+            className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="flex items-start gap-3">
+              {check.status === 'pass' && (
+                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              {check.status === 'warning' && (
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              {check.status === 'error' && (
+                <XCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  {check.title}
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  {check.detail}
+                </p>
+              </div>
+            </div>
+
+            {check.fixLabel && check.fixAction && (
+              <button
+                type="button"
+                onClick={() => onApplyFix(check.fixAction!)}
+                className="px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap shrink-0"
+              >
+                {check.fixLabel}
+              </button>
+            )}
+          </div>
+        ))}
+      </section>
+
+      {/* Export Options */}
+      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white border border-slate-200 rounded-md p-5 flex flex-col justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <FileCheck2 className="w-4 h-4 text-blue-700" aria-hidden="true" />
+              Clean KDP PDF
+              <InfoTip
+                title="Clean Upload PDF"
+                description="Use this file to upload directly to Amazon KDP. It hides proof guides while keeping exact trim/bleed sizes, mirrored gutters, and printable cutout lines."
+              />
+            </h3>
+            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot; · {renderedPageCount} pages rendered.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isExporting || renderedPageCount === 0}
+            onClick={onExportClean}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:bg-slate-400 rounded-md"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            Download PDF
+          </button>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-md p-5 flex flex-col justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center">
+              Proof PDF (with Guides)
+              <InfoTip
+                title="Proof PDF"
+                description="Prints light blue gutters, red trim lines, and cutout measurements right on each sheet so you can double-check placement before uploading."
+              />
+            </h3>
+            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              Visual test copy showing gutters, trim edges, and cutout measurements.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isExporting || renderedPageCount === 0}
+            onClick={onExportWithGuides}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-40 rounded-md"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            Proof PDF
+          </button>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-md p-5 flex flex-col justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+              <FileJson className="w-4 h-4 text-slate-700" aria-hidden="true" />
+              Save JSON File
+              <InfoTip
+                title="Backup Draft JSON"
+                description="Downloads this whole book draft as a .json file so you can reopen or move it to another computer later from the Drafts tab."
+              />
+            </h3>
+            <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+              Portable backup copy of all your settings and imported pages.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onDownloadJson}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-900 bg-white hover:bg-slate-50 border border-slate-300 rounded-md"
+          >
+            <FileJson className="w-3.5 h-3.5" aria-hidden="true" />
+            Download JSON
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
