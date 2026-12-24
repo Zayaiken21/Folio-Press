@@ -1105,36 +1105,36 @@ export function InspectorSidebar({
                         <div className="grid grid-cols-3 gap-1">
                           <button
                             type="button"
-                            title="Center sideways (X-axis)"
+                            title="Horizontal align (center left to right)"
                             onClick={() =>
                               onUpdatePage(activePage.id, { imageOffsetX: 0 })
                             }
                             className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
                           >
                             <AlignCenterHorizontal className="w-3 h-3" />
-                            Center X
+                            Horizontal
                           </button>
                           <button
                             type="button"
-                            title="Center up & down (Y-axis)"
+                            title="Vertical align (center top to bottom)"
                             onClick={() =>
                               onUpdatePage(activePage.id, { imageOffsetY: 0 })
                             }
                             className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
                           >
                             <AlignCenterVertical className="w-3 h-3" />
-                            Middle Y
+                            Vertical
                           </button>
                           <button
                             type="button"
-                            title="Snap to exact middle (X & Y)"
+                            title="Center on both axes"
                             onClick={() =>
                               onUpdatePage(activePage.id, { imageOffsetX: 0, imageOffsetY: 0 })
                             }
                             className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
                           >
                             <Crosshair className="w-3 h-3" />
-                            Middle
+                            Center
                           </button>
                         </div>
                       </div>

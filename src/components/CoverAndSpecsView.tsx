@@ -1322,30 +1322,30 @@ export function CoverAndSpecsView({
                   <div className="inline-flex items-center rounded border border-slate-300 bg-white overflow-hidden">
                     <button
                       type="button"
-                      title="Center sideways (horizontal X-axis)"
+                      title="Horizontal align (center left to right)"
                       onClick={() => applyAxisCenter('x')}
                       className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 border-r border-slate-200 whitespace-nowrap"
                     >
                       <AlignCenterHorizontal className="w-3 h-3" aria-hidden="true" />
-                      Center X
+                      Horizontal
                     </button>
                     <button
                       type="button"
-                      title="Center up & down (vertical Y-axis)"
+                      title="Vertical align (center top to bottom)"
                       onClick={() => applyAxisCenter('y')}
                       className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 border-r border-slate-200 whitespace-nowrap"
                     >
                       <AlignCenterVertical className="w-3 h-3" aria-hidden="true" />
-                      Middle Y
+                      Vertical
                     </button>
                     <button
                       type="button"
-                      title="Snap to exact middle (both X & Y axes)"
+                      title="Center on both axes"
                       onClick={() => applyAxisCenter('both')}
                       className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                     >
                       <Crosshair className="w-3 h-3" aria-hidden="true" />
-                      Middle
+                      Center
                     </button>
                   </div>
                   <button
