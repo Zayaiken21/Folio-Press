@@ -263,7 +263,9 @@ export function TearOutGallery({
                       )}
                       <span>
                         {hasAutoBlankBack
-                          ? `+ blank BACK (PDF p.${renderedEntry!.pageNumber + 1})`
+                          ? page.backText?.trim()
+                            ? `+ BACK ${page.backHeading?.trim() || 'Dedication'} (PDF p.${renderedEntry!.pageNumber + 1})`
+                            : `+ blank BACK (PDF p.${renderedEntry!.pageNumber + 1})`
                           : page.category}
                       </span>
                       {dpi !== null && (

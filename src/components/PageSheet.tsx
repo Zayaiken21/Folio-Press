@@ -267,7 +267,7 @@ export function PageSheet({
         </div>
       )}
 
-      {/* Blank Backing Sheet */}
+      {/* Backing / Reverse Sheet (dedication text or blank bleed-protection side) */}
       {page.item.kind === 'backing' && (
         <div
           style={{
@@ -275,16 +275,64 @@ export function PageSheet({
             bottom: bottomPx,
             left: safeLeftPx,
             right: safeRightPx,
+            padding: compact ? 2 : `${Math.max(12, 0.55 * scale)}px ${Math.max(10, 0.45 * scale)}px`,
           }}
-          className="absolute flex flex-col items-center justify-center text-center px-4"
+          className="absolute flex flex-col items-center justify-center text-center"
         >
-          {!compact && isCutoutMode && (
-            <span
-              style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
-              className="text-slate-400 font-medium"
-            >
-              Blank Reverse Side
-            </span>
+          {page.item.bodyText?.trim() ? (
+            compact ? (
+              <div className="flex flex-col items-center gap-[2px] px-1">
+                <div className="w-4 h-[1px] bg-slate-500" />
+                <div className="w-6 h-[1px] bg-slate-300" />
+                <div className="w-5 h-[1px] bg-slate-300" />
+                <div className="w-6 h-[1px] bg-slate-300" />
+                <div className="w-4 h-[1px] bg-slate-500" />
+              </div>
+            ) : (
+              <div className="max-w-[82%] flex flex-col items-center">
+                <div
+                  style={{ width: Math.max(24, 0.9 * scale), marginBottom: Math.max(6, 0.2 * scale) }}
+                  className="h-px bg-slate-400"
+                  aria-hidden="true"
+                />
+                {page.item.title?.trim() && (
+                  <p
+                    style={{
+                      fontSize: Math.max(8, Math.min(20, 0.24 * scale)),
+                      marginBottom: Math.max(8, 0.26 * scale),
+                      letterSpacing: '0.12em',
+                    }}
+                    className="font-serif font-bold uppercase text-slate-900"
+                  >
+                    {page.item.title.trim()}
+                  </p>
+                )}
+                <div
+                  style={{
+                    fontSize: Math.max(6.5, Math.min(13.5, 0.165 * scale)),
+                    lineHeight: 1.7,
+                  }}
+                  className="font-serif text-slate-800 whitespace-pre-line text-balance"
+                >
+                  {page.item.bodyText.trim()}
+                </div>
+                <div
+                  style={{ width: Math.max(24, 0.9 * scale), marginTop: Math.max(8, 0.28 * scale) }}
+                  className="h-px bg-slate-400"
+                  aria-hidden="true"
+                />
+              </div>
+            )
+          ) : (
+            !compact &&
+            isCutoutMode && (
+              <span
+                style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
+                className="text-slate-400 font-medium"
+              >
+                Blank Reverse Side
+              </span>
+            )
           )}
         </div>
       )}

@@ -1081,6 +1081,37 @@ export function InspectorSidebar({
                   />
                 </div>
               )}
+              {isCutoutFormat && activePage.isTearOut && config.singleSidedTearOut && (
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center">
+                    <span className="text-xs font-semibold text-slate-900">Back Side Words</span>
+                    <InfoTip
+                      title="Reverse (BACK) Page Text"
+                      description="Optional dedication, verse, or author note printed centered on the BACK side of this cutout sheet (leave blank for pure marker bleed protection)."
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    aria-label="Back side heading"
+                    placeholder="Heading (e.g., Dedication)"
+                    value={activePage.backHeading || ''}
+                    onChange={(e) =>
+                      onUpdatePage(activePage.id, { backHeading: e.target.value })
+                    }
+                    className="w-full h-8 px-2.5 text-xs font-medium border border-slate-300 rounded-md"
+                  />
+                  <textarea
+                    rows={6}
+                    aria-label="Back side message"
+                    placeholder="Leave blank for a pure white reverse page, or type words to print centered on the back..."
+                    value={activePage.backText || ''}
+                    onChange={(e) =>
+                      onUpdatePage(activePage.id, { backText: e.target.value })
+                    }
+                    className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
+                  />
+                </div>
+              )}
             </div>
           </div>
         ) : (

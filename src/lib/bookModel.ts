@@ -43,7 +43,19 @@ export interface BookPageItem {
   imageOffsetY: number; // -50 to 50 (% of frame height)
   imageRotation: number; // 0, 90, 180, 270
   showHeaderText: boolean;
+  // Optional printed text on the reverse (BACK) side when single-sided cutout mode is active
+  backHeading?: string;
+  backText?: string;
 }
+
+export const FIRST_CUTOUT_BACK_HEADING = 'Dedication';
+export const FIRST_CUTOUT_BACK_TEXT = `To Jesus,
+
+My name is Isaiah Aiken, and I created this book as my very first book to honor God and to give children more coloring and art.
+
+My hope is that these pages bring joy to your home and help families grow closer to God together.
+
+— Isaiah Aiken`;
 
 export interface RenderedSpreadPage {
   item: BookPageItem;
@@ -94,6 +106,8 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         isTearOut: true,
         scaleMode: 'contain',
         showHeaderText: false,
+        backHeading: FIRST_CUTOUT_BACK_HEADING,
+        backText: FIRST_CUTOUT_BACK_TEXT,
       }),
     ];
   }
@@ -212,6 +226,7 @@ export function loadDeviceLibrary(): BookDraft[] {
       return [
         createNewDraft({
           title: 'My Kids Cutout Book',
+          author: 'Isaiah Aiken',
           formatType: 'kids_cutout',
           binding: 'paperback',
           includeStarterPage: true,
@@ -233,20 +248,43 @@ export function loadDeviceLibrary(): BookDraft[] {
         d.pages.length === 1 &&
         d.pages[0].kind === 'artwork' &&
         !d.pages[0].imageUrl;
-      const pages = isUntouchedEmptyCutoutStarter
-        ? [
-            {
-              ...d.pages[0],
-              title: 'Creation — Dove & Garden',
-              caption: '',
-              category: 'Cutout Artwork',
-              imageUrl: firstCutoutGodUrl,
-              isTearOut: true,
-              scaleMode: 'contain' as const,
-              showHeaderText: false,
-            },
-          ]
-        : d.pages;
+      const isStarterFirstCutoutWithoutBackText =
+        mergedConfig.formatType === 'kids_cutout' &&
+        Array.isArray(d.pages) &&
+        d.pages.length >= 1 &&
+        d.pages[0].kind === 'artwork' &&
+        d.pages[0].title === 'Creation — Dove & Garden' &&
+        !d.pages[0].backText;
+
+      let pages = d.pages;
+      if (isUntouchedEmptyCutoutStarter) {
+        pages = [
+          {
+            ...d.pages[0],
+            title: 'Creation — Dove & Garden',
+            caption: '',
+            category: 'Cutout Artwork',
+            imageUrl: firstCutoutGodUrl,
+            isTearOut: true,
+            scaleMode: 'contain' as const,
+            showHeaderText: false,
+            backHeading: FIRST_CUTOUT_BACK_HEADING,
+            backText: FIRST_CUTOUT_BACK_TEXT,
+          },
+        ];
+        if (!mergedConfig.author) mergedConfig.author = 'Isaiah Aiken';
+      } else if (isStarterFirstCutoutWithoutBackText) {
+        pages = d.pages.map((p, i) =>
+          i === 0
+            ? {
+                ...p,
+                backHeading: FIRST_CUTOUT_BACK_HEADING,
+                backText: FIRST_CUTOUT_BACK_TEXT,
+              }
+            : p
+        );
+        if (!mergedConfig.author) mergedConfig.author = 'Isaiah Aiken';
+      }
       return {
         ...d,
         config: mergedConfig,
@@ -526,13 +564,17 @@ export function buildRenderedSequence(
         side: readingDirection === 'ltr' ? 'recto' : 'verso',
       });
 
+      const hasBackText = Boolean(item.backText && item.backText.trim());
       result.push({
         item: makeDefaultPage({
           id: `auto-backing-${item.id}`,
           kind: 'backing',
-          title: 'Marker Bleed Protection Page',
-          caption: 'Intentionally blank so crayons and markers never bleed onto the next drawing.',
-          category: 'Auto Backing',
+          title: hasBackText ? (item.backHeading?.trim() || 'Dedication') : 'Marker Bleed Protection Page',
+          caption: hasBackText
+            ? ''
+            : 'Intentionally blank so crayons and markers never bleed onto the next drawing.',
+          bodyText: hasBackText ? item.backText!.trim() : '',
+          category: hasBackText ? 'Back Side Message' : 'Auto Backing',
           isTearOut: false,
           showHeaderText: false,
         }),

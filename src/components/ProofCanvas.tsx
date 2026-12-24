@@ -130,7 +130,9 @@ export function ProofCanvas({
   const describeSide = (page: RenderedSpreadPage) => {
     const front = isFrontSide(page);
     if (page.item.kind === 'backing') {
-      return `PDF p. ${page.pageNumber} · BACK (Blank Reverse)`;
+      return page.item.bodyText?.trim()
+        ? `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'})`
+        : `PDF p. ${page.pageNumber} · BACK (Blank Reverse)`;
     }
     if (isCutoutMode && page.item.isTearOut && front) {
       return config.readingDirection === 'ltr'
@@ -380,7 +382,9 @@ export function ProofCanvas({
                     {isFrontSide(spreadPair.left)
                       ? 'Front · Flip Side'
                       : spreadPair.left.item.kind === 'backing'
-                      ? 'Back · Blank Reverse'
+                      ? spreadPair.left.item.bodyText?.trim()
+                        ? `Back · ${spreadPair.left.item.title?.trim() || 'Dedication'}`
+                        : 'Back · Blank Reverse'
                       : 'Back Side'}
                   </span>
                   <PageSheet
@@ -431,7 +435,9 @@ export function ProofCanvas({
                     {isFrontSide(spreadPair.right)
                       ? 'Front · Flip Side'
                       : spreadPair.right.item.kind === 'backing'
-                      ? 'Back · Blank Reverse'
+                      ? spreadPair.right.item.bodyText?.trim()
+                        ? `Back · ${spreadPair.right.item.title?.trim() || 'Dedication'}`
+                        : 'Back · Blank Reverse'
                       : 'Back Side'}
                   </span>
                   <PageSheet
@@ -481,7 +487,9 @@ export function ProofCanvas({
                   {isFrontSide(currentPage)
                     ? 'Front · Flip Side'
                     : currentPage.item.kind === 'backing'
-                    ? 'Back · Blank Reverse'
+                    ? currentPage.item.bodyText?.trim()
+                      ? `Back · ${currentPage.item.title?.trim() || 'Dedication'}`
+                      : 'Back · Blank Reverse'
                     : 'Back Side'}
                 </span>
                 <PageSheet

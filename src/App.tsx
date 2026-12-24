@@ -128,8 +128,13 @@ export default function App() {
   );
 
   const activeSequencePage = sequence[Math.min(Math.max(selectedPageIndex, 0), Math.max(sequence.length - 1, 0))];
-  const activeMasterPage = activeSequencePage
-    ? pages.find((p) => p.id === activeSequencePage.item.id) ?? pages[0] ?? null
+  const owningPageId = activeSequencePage
+    ? activeSequencePage.item.id
+        .replace(/^auto-backing-/, '')
+        .replace(/^auto-pad-before-/, '')
+    : null;
+  const activeMasterPage = owningPageId
+    ? pages.find((p) => p.id === owningPageId) ?? pages[0] ?? null
     : pages[0] ?? null;
 
   const handleUpdateConfig = (patch: Partial<BookConfig>) => {

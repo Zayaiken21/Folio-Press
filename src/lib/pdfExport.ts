@@ -308,7 +308,75 @@ export async function exportKdpPdf(
       const bodyLines = pdf.splitTextToSize(page.item.bodyText || '', frameW - 0.2);
       pdf.text(bodyLines, frameX + 0.1, frameY + 0.98);
     } else if (page.item.kind === 'backing') {
-      // Intentionally clean blank reverse sheet for one-sided cutout printing
+      const backBody = page.item.bodyText?.trim();
+      if (backBody) {
+        const safeW = metrics.pdfWidth - leftMargin - rightMargin;
+        const cx = leftMargin + safeW / 2;
+        const maxTextW = Math.min(4.9, safeW - 1.4);
+
+        const heading = page.item.title?.trim();
+        pdf.setFont('times', 'normal');
+        pdf.setFontSize(13.5);
+        const lineHeightIn = 0.27;
+        const paragraphs = backBody.split(/\n{2,}/);
+        const wrappedBlocks: string[][] = paragraphs.map((p) =>
+          p
+            .split('\n')
+            .flatMap((line) => pdf.splitTextToSize(line.trim(), maxTextW) as string[])
+        );
+
+        const totalLines = wrappedBlocks.reduce((sum, block) => sum + block.length, 0);
+        const paraGaps = Math.max(0, wrappedBlocks.length - 1);
+        const gapHeightIn = 0.22;
+        const headingBlockIn = heading ? 0.62 : 0;
+        const ruleSpaceIn = 0.56;
+        const blockH =
+          ruleSpaceIn +
+          headingBlockIn +
+          totalLines * lineHeightIn +
+          paraGaps * gapHeightIn +
+          ruleSpaceIn;
+
+        let cursorY = Math.max(metrics.topMargin + 0.6, (metrics.pdfHeight - blockH) / 2);
+
+        // Top delicate hairline divider
+        pdf.setDrawColor(148, 163, 184);
+        pdf.setLineWidth(0.01);
+        pdf.setLineDashPattern([], 0);
+        pdf.line(cx - 0.55, cursorY, cx + 0.55, cursorY);
+        cursorY += 0.5;
+
+        if (heading) {
+          pdf.setFont('times', 'bold');
+          pdf.setFontSize(16);
+          pdf.setTextColor(15, 23, 42);
+          const spacedHeading = heading.toUpperCase().split('').join(' ');
+          pdf.text(spacedHeading, cx, cursorY, { align: 'center' });
+          cursorY += 0.58;
+        }
+
+        pdf.setFont('times', 'normal');
+        pdf.setFontSize(13.5);
+        pdf.setTextColor(30, 41, 59);
+        for (let b = 0; b < wrappedBlocks.length; b++) {
+          const block = wrappedBlocks[b];
+          const isSignature = b === wrappedBlocks.length - 1 && block.length === 1 && block[0].startsWith('—');
+          pdf.setFont('times', isSignature ? 'italic' : 'normal');
+          for (const line of block) {
+            pdf.text(line, cx, cursorY, { align: 'center' });
+            cursorY += lineHeightIn;
+          }
+          if (b < wrappedBlocks.length - 1) {
+            cursorY += gapHeightIn;
+          }
+        }
+
+        cursorY += 0.22;
+        pdf.setDrawColor(148, 163, 184);
+        pdf.setLineWidth(0.01);
+        pdf.line(cx - 0.55, cursorY, cx + 0.55, cursorY);
+      }
+      // Otherwise intentionally clean blank reverse sheet for one-sided cutout printing
     } else {
       const renderHeader = showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
       const renderCutoutCaption = showCutoutFrame && showHeaderLabels && Boolean(page.item.caption?.trim());
