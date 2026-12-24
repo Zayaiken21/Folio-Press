@@ -745,6 +745,21 @@ export function createNewDraft(options: {
   };
 }
 
+export function normalizeDraft(d: BookDraft): BookDraft {
+  const needsGutterMigration = !d.config?.cutLineMigratedToGutter;
+  return migrateLegacyCoversToConfig({
+    ...d,
+    config: {
+      ...DEFAULT_BOOK_CONFIG,
+      ...d.config,
+      ...(needsGutterMigration
+        ? { cutLineSide: 'spine_edge' as const, cutLineMigratedToGutter: true }
+        : {}),
+    },
+    pages: Array.isArray(d.pages) ? d.pages : [],
+  });
+}
+
 export function loadDeviceLibrary(): BookDraft[] {
   try {
     const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
@@ -755,23 +770,17 @@ export function loadDeviceLibrary(): BookDraft[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return (parsed as BookDraft[]).map((d) => {
-      const needsGutterMigration = !d.config?.cutLineMigratedToGutter;
-      const migrated = migrateLegacyCoversToConfig({
-        ...d,
-        config: {
-          ...DEFAULT_BOOK_CONFIG,
-          ...d.config,
-          ...(needsGutterMigration
-            ? { cutLineSide: 'spine_edge' as const, cutLineMigratedToGutter: true }
-            : {}),
-        },
-        pages: Array.isArray(d.pages) ? d.pages : [],
-      });
-      return migrated;
-    });
+    return (parsed as BookDraft[]).map((d) => normalizeDraft(d));
   } catch {
     return [];
+  }
+}
+
+export function clearLegacyLocalStorageLibrary(): void {
+  try {
+    localStorage.removeItem(LIBRARY_STORAGE_KEY);
+  } catch {
+    // ignore
   }
 }
 
@@ -780,10 +789,7 @@ export function saveDeviceLibrary(drafts: BookDraft[]): { ok: boolean; error?: s
     localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(drafts));
     return { ok: true };
   } catch {
-    return {
-      ok: false,
-      error: 'Browser storage is full (large imported images). Download a JSON backup to save safely.',
-    };
+    return { ok: false };
   }
 }
 

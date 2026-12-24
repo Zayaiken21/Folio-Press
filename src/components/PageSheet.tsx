@@ -283,6 +283,7 @@ export function PageSheet({
               <img
                 src={page.item.storyImageUrl}
                 alt={page.item.storyImageCaption || page.item.title || 'Story illustration'}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 style={{ maxHeight: Math.max(24, frameHIn * 0.48 * scale) }}
                 className="w-full object-contain bg-white rounded-[2px]"
@@ -393,6 +394,7 @@ export function PageSheet({
                   <img
                     src={page.item.backImageUrl}
                     alt={page.item.title || 'Back side design'}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-contain bg-white"
                   />
@@ -511,6 +513,7 @@ export function PageSheet({
               <img
                 src={page.item.imageUrl}
                 alt={page.item.title}
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setImgError(true)}
                 style={

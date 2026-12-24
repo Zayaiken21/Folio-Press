@@ -8,7 +8,10 @@ import {
 } from 'react';
 import {
   AlignCenterHorizontal,
+  AlignCenterVertical,
+  Crosshair,
   Download,
+  GripHorizontal,
   ImagePlus,
   Move,
   RotateCcw,
@@ -120,6 +123,8 @@ export function CoverAndSpecsView({
   const [draggingKey, setDraggingKey] = useState<LayerKey | null>(null);
   const [fileDropSide, setFileDropSide] = useState<PanelSide | null>(null);
   const [showGuides, setShowGuides] = useState<boolean>(true);
+  const [linkAboutLayers, setLinkAboutLayers] = useState<boolean>(true);
+  const [snapAxis, setSnapAxis] = useState<{ side: PanelSide; x: boolean; y: boolean } | null>(null);
 
   const dragStateRef = useRef<{
     key: LayerKey;
@@ -129,6 +134,8 @@ export function CoverAndSpecsView({
     startClientY: number;
     startX: number;
     startY: number;
+    partnerStartX?: number;
+    partnerStartY?: number;
     panelRect: DOMRect;
   } | null>(null);
 
@@ -220,9 +227,12 @@ export function CoverAndSpecsView({
 
   const effectiveBackHeading = (config.aboutBookHeading ?? backHeading ?? 'About This Book').trim();
   const effectiveBackText = (config.aboutBookText ?? backText ?? '').trim();
-  const showAbout = Boolean(config.showAboutThisBook) && Boolean(effectiveBackText);
-  const resolvedBackHeading = showAbout ? effectiveBackHeading : '';
-  const resolvedBackText = showAbout ? effectiveBackText : '';
+  const hasRealBackText = Boolean(effectiveBackText);
+  const showAbout = Boolean(config.showAboutThisBook) && hasRealBackText;
+  const showAboutOnCanvas = Boolean(config.showAboutThisBook);
+  const isAboutPlaceholder = showAboutOnCanvas && !hasRealBackText;
+  const resolvedBackHeading = showAboutOnCanvas ? effectiveBackHeading || 'About This Book' : '';
+  const resolvedBackText = showAboutOnCanvas ? effectiveBackText : '';
   const coverFontCss = getCssFontFamily(config.coverFontFamily ?? 'serif');
 
   const patchLayer = (key: LayerKey, patch: Partial<CoverImageLayer>) => {
@@ -274,6 +284,27 @@ export function CoverAndSpecsView({
     }
   };
 
+  const getLayerBounds = (key: LayerKey) => {
+    const isImage = key === 'frontImage' || key === 'backImage';
+    const safeMinX = clamp(((safePadX + 0.35) / panelW) * 100, 8, 25);
+    const safeMaxX = 100 - safeMinX;
+    const minX = isImage ? -25 : safeMinX;
+    const maxX = isImage ? 125 : safeMaxX;
+    const maxY = isImage
+      ? 125
+      : key === 'backHeading'
+      ? backHeadingMaxY
+      : key === 'backText'
+      ? backTextMaxY
+      : frontSafeBottomPct - 2;
+    const minY = isImage
+      ? -25
+      : key === 'backHeading' || key === 'backText'
+      ? backSafeTopPct + 3
+      : frontSafeTopPct + 3;
+    return { minX, maxX, minY, maxY, isImage };
+  };
+
   const handleStartDrag = (
     e: ReactPointerEvent<HTMLElement>,
     key: LayerKey,
@@ -286,6 +317,12 @@ export function CoverAndSpecsView({
 
     e.stopPropagation();
     const cur = getLayerLayout(key);
+    const partnerLayout =
+      linkAboutLayers && key === 'backHeading'
+        ? backTextLayout
+        : linkAboutLayers && key === 'backText'
+        ? backHeadingLayout
+        : null;
     setSelectedLayer(key);
     setDraggingKey(key);
     dragStateRef.current = {
@@ -296,6 +333,8 @@ export function CoverAndSpecsView({
       startClientY: e.clientY,
       startX: cur.x,
       startY: cur.y,
+      partnerStartX: partnerLayout?.x,
+      partnerStartY: partnerLayout?.y,
       panelRect: panelEl.getBoundingClientRect(),
     };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -303,30 +342,44 @@ export function CoverAndSpecsView({
 
   const handleDragMove = (e: ReactPointerEvent<HTMLElement>) => {
     const st = dragStateRef.current;
-    if (!st || e.pointerId !== st.pointerId) return;
+    if (!st || e.pointerId !== st.pointerId || !onUpdateCoverDesigner) return;
     e.stopPropagation();
     const dxPct = ((e.clientX - st.startClientX) / Math.max(1, st.panelRect.width)) * 100;
     const dyPct = ((e.clientY - st.startClientY) / Math.max(1, st.panelRect.height)) * 100;
 
-    const isImage = st.key === 'frontImage' || st.key === 'backImage';
-    const safeMinX = clamp(((safePadX + 0.35) / panelW) * 100, 8, 25);
-    const safeMaxX = 100 - safeMinX;
-    const nextX = isImage
-      ? clamp(st.startX + dxPct, -25, 125)
-      : clamp(st.startX + dxPct, safeMinX, safeMaxX);
-    const maxY = isImage
-      ? 125
-      : st.key === 'backHeading'
-      ? backHeadingMaxY
-      : st.key === 'backText'
-      ? backTextMaxY
-      : frontSafeBottomPct - 2;
-    const minY = isImage
-      ? -25
-      : st.key === 'backHeading' || st.key === 'backText'
-      ? backSafeTopPct + 3
-      : frontSafeTopPct + 3;
-    const nextY = clamp(st.startY + dyPct, minY, maxY);
+    const bounds = getLayerBounds(st.key);
+    let nextX = clamp(st.startX + dxPct, bounds.minX, bounds.maxX);
+    let nextY = clamp(st.startY + dyPct, bounds.minY, bounds.maxY);
+
+    // Subtle magnet snap to horizontal & vertical axis centers while dragging
+    const snappedX = Math.abs(nextX - 50) <= 1.4;
+    const snappedY = Math.abs(nextY - 50) <= 1.4;
+    if (snappedX) nextX = 50;
+    if (snappedY) nextY = clamp(50, bounds.minY, bounds.maxY);
+    setSnapAxis({ side: st.side, x: snappedX, y: snappedY });
+
+    const isLinkedAbout =
+      linkAboutLayers &&
+      (st.key === 'backHeading' || st.key === 'backText') &&
+      st.partnerStartX !== undefined &&
+      st.partnerStartY !== undefined;
+
+    if (isLinkedAbout) {
+      const partnerKey: LayerKey = st.key === 'backHeading' ? 'backText' : 'backHeading';
+      const pBounds = getLayerBounds(partnerKey);
+      const appliedDx = nextX - st.startX;
+      const appliedDy = nextY - st.startY;
+      const pNextX = clamp((st.partnerStartX ?? 50) + appliedDx, pBounds.minX, pBounds.maxX);
+      const pNextY = clamp((st.partnerStartY ?? 48) + appliedDy, pBounds.minY, pBounds.maxY);
+      const curSelf = st.key === 'backHeading' ? backHeadingLayout : backTextLayout;
+      const curPartner = partnerKey === 'backHeading' ? backHeadingLayout : backTextLayout;
+      onUpdateCoverDesigner({
+        ...design,
+        [st.key]: { ...curSelf, x: round2(nextX), y: round2(nextY) },
+        [partnerKey]: { ...curPartner, x: round2(pNextX), y: round2(pNextY) },
+      });
+      return;
+    }
 
     patchLayer(st.key, { x: round2(nextX), y: round2(nextY) });
   };
@@ -341,6 +394,7 @@ export function CoverAndSpecsView({
     }
     dragStateRef.current = null;
     setDraggingKey(null);
+    setSnapAxis(null);
   };
 
   const handlePanelDragOver = (side: PanelSide, e: DragEvent<HTMLDivElement>) => {
@@ -366,9 +420,37 @@ export function CoverAndSpecsView({
     }
   };
 
-  const handleCenterSelected = () => {
-    const def = DEFAULT_LAYOUTS[selectedLayer];
-    patchLayer(selectedLayer, { x: 50, y: def.y });
+  const applyAxisCenter = (mode: 'x' | 'y' | 'both') => {
+    if (!onUpdateCoverDesigner) return;
+    const bounds = getLayerBounds(selectedLayer);
+    const cur = getLayerLayout(selectedLayer);
+    const targetX = mode === 'y' ? cur.x : 50;
+    const targetY = mode === 'x' ? cur.y : clamp(50, bounds.minY, bounds.maxY);
+
+    const isLinkedAbout =
+      linkAboutLayers &&
+      (selectedLayer === 'backHeading' || selectedLayer === 'backText') &&
+      showAboutOnCanvas;
+
+    if (isLinkedAbout) {
+      const partnerKey: LayerKey = selectedLayer === 'backHeading' ? 'backText' : 'backHeading';
+      const pBounds = getLayerBounds(partnerKey);
+      const curSelf = selectedLayer === 'backHeading' ? backHeadingLayout : backTextLayout;
+      const curPartner = partnerKey === 'backHeading' ? backHeadingLayout : backTextLayout;
+      const dy = targetY - curSelf.y;
+      onUpdateCoverDesigner({
+        ...design,
+        [selectedLayer]: { ...curSelf, x: round2(targetX), y: round2(targetY) },
+        [partnerKey]: {
+          ...curPartner,
+          x: mode === 'y' ? curPartner.x : 50,
+          y: mode === 'x' ? curPartner.y : round2(clamp(curPartner.y + dy, pBounds.minY, pBounds.maxY)),
+        },
+      });
+      return;
+    }
+
+    patchLayer(selectedLayer, { x: round2(targetX), y: round2(targetY) });
   };
 
   const handleResetLayout = () => {
@@ -598,6 +680,7 @@ export function CoverAndSpecsView({
                     src={resolvedBackUrl}
                     alt="Back cover artwork"
                     draggable={false}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     style={{
                       position: 'absolute',
@@ -631,6 +714,7 @@ export function CoverAndSpecsView({
                     src={resolvedFrontUrl}
                     alt={config.title || 'Front cover artwork'}
                     draggable={false}
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     style={{
                       position: 'absolute',
@@ -688,73 +772,110 @@ export function CoverAndSpecsView({
                   </div>
                 )}
 
-                {resolvedBackHeading && (
-                  <div
-                    onPointerDown={(e) => handleStartDrag(e, 'backHeading', 'back')}
-                    onPointerMove={handleDragMove}
-                    onPointerUp={handleEndDrag}
-                    onPointerCancel={handleEndDrag}
-                    style={{
-                      left: `${backHeadingLayout.x}%`,
-                      top: `${backHeadingLayout.y}%`,
-                      transform: 'translate(-50%, -50%)',
-                      maxWidth: `${(Math.max(1.2, panelW - safePadX * 2 - 0.5) / panelW) * 100}%`,
-                    }}
-                    className={`absolute z-10 cursor-move touch-none text-center ${
-                      selectedLayer === 'backHeading'
-                        ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
-                        : 'hover:ring-1 hover:ring-blue-400/80 rounded'
-                    }`}
-                  >
-                    <p
+                {showAboutOnCanvas && (
+                  <>
+                    <div
+                      onPointerDown={(e) => handleStartDrag(e, 'backHeading', 'back')}
+                      onPointerMove={handleDragMove}
+                      onPointerUp={handleEndDrag}
+                      onPointerCancel={handleEndDrag}
                       style={{
-                        fontSize: `${backHeadFontPx}px`,
-                        lineHeight: 1.32,
-                        letterSpacing: '0.14em',
-                        fontFamily: coverFontCss,
-                        padding: hasBackImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                        left: `${backHeadingLayout.x}%`,
+                        top: `${backHeadingLayout.y}%`,
+                        transform: 'translate(-50%, -50%)',
+                        maxWidth: `${(Math.max(1.2, panelW - safePadX * 2 - 0.5) / panelW) * 100}%`,
                       }}
-                      className={`font-bold uppercase text-slate-900 break-words ${
-                        hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
+                      className={`group absolute z-10 cursor-grab active:cursor-grabbing touch-none text-center rounded ${
+                        selectedLayer === 'backHeading'
+                          ? 'ring-2 ring-blue-600 ring-offset-1'
+                          : isAboutPlaceholder
+                          ? 'ring-1 ring-dashed ring-blue-400/90'
+                          : 'hover:ring-1 hover:ring-blue-400/80'
                       }`}
                     >
-                      {resolvedBackHeading}
-                    </p>
-                  </div>
+                      {(selectedLayer === 'backHeading' || isAboutPlaceholder) && (
+                        <span className="absolute -top-4 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-700 text-white text-[8px] font-sans font-semibold whitespace-nowrap shadow-xs pointer-events-none">
+                          <GripHorizontal className="w-2.5 h-2.5" aria-hidden="true" />
+                          {linkAboutLayers ? 'Drag About' : 'Heading'}
+                        </span>
+                      )}
+                      <p
+                        style={{
+                          fontSize: `${backHeadFontPx}px`,
+                          lineHeight: 1.32,
+                          letterSpacing: '0.14em',
+                          fontFamily: coverFontCss,
+                          padding: hasBackImg || isAboutPlaceholder ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                        }}
+                        className={`font-bold uppercase text-slate-900 break-words ${
+                          hasBackImg ? 'bg-white/90 backdrop-blur-[1px] rounded' : isAboutPlaceholder ? 'bg-blue-50/60 rounded' : ''
+                        }`}
+                      >
+                        {resolvedBackHeading}
+                      </p>
+                    </div>
+
+                    <div
+                      onPointerDown={(e) => handleStartDrag(e, 'backText', 'back')}
+                      onPointerMove={handleDragMove}
+                      onPointerUp={handleEndDrag}
+                      onPointerCancel={handleEndDrag}
+                      style={{
+                        left: `${backTextLayout.x}%`,
+                        top: `${backTextLayout.y}%`,
+                        transform: 'translate(-50%, -50%)',
+                        width: `${(Math.min(panelW - Math.max(1.0, safePadX * 2 + 0.4), 5.2) / panelW) * 100}%`,
+                      }}
+                      className={`group absolute z-10 cursor-grab active:cursor-grabbing touch-none text-center rounded ${
+                        selectedLayer === 'backText'
+                          ? 'ring-2 ring-blue-600 ring-offset-1'
+                          : isAboutPlaceholder
+                          ? 'ring-1 ring-dashed ring-blue-400/90'
+                          : 'hover:ring-1 hover:ring-blue-400/80'
+                      }`}
+                    >
+                      {(selectedLayer === 'backText' || isAboutPlaceholder) && (
+                        <span className="absolute -top-4 left-1/2 -translate-x-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-blue-700 text-white text-[8px] font-sans font-semibold whitespace-nowrap shadow-xs pointer-events-none">
+                          <GripHorizontal className="w-2.5 h-2.5" aria-hidden="true" />
+                          {linkAboutLayers ? 'Drag About This Book' : 'Drag Text'}
+                        </span>
+                      )}
+                      {isAboutPlaceholder ? (
+                        <p
+                          style={{
+                            fontSize: `${Math.max(10, backTextFontPx * 0.92)}px`,
+                            lineHeight: 1.4,
+                            fontFamily: coverFontCss,
+                            padding: `${ptToPx(10)}px ${ptToPx(14)}px`,
+                          }}
+                          className="text-slate-500 italic bg-white/85 rounded border border-dashed border-slate-300"
+                        >
+                          Type your blurb below — drag here to place it anywhere on the back cover. (Won&apos;t print until you add text.)
+                        </p>
+                      ) : (
+                        <p
+                          style={{
+                            fontSize: `${backTextFontPx}px`,
+                            lineHeight: 1.44,
+                            fontFamily: coverFontCss,
+                            padding: hasBackImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                          }}
+                          className={`text-slate-800 whitespace-pre-wrap break-words ${
+                            hasBackImg ? 'bg-white/90 backdrop-blur-[1px] rounded' : ''
+                          }`}
+                        >
+                          {resolvedBackText}
+                        </p>
+                      )}
+                    </div>
+                  </>
                 )}
 
-                {resolvedBackText && (
-                  <div
-                    onPointerDown={(e) => handleStartDrag(e, 'backText', 'back')}
-                    onPointerMove={handleDragMove}
-                    onPointerUp={handleEndDrag}
-                    onPointerCancel={handleEndDrag}
-                    style={{
-                      left: `${backTextLayout.x}%`,
-                      top: `${backTextLayout.y}%`,
-                      transform: 'translate(-50%, -50%)',
-                      width: `${(Math.min(panelW - Math.max(1.0, safePadX * 2 + 0.4), 5.2) / panelW) * 100}%`,
-                    }}
-                    className={`absolute z-10 cursor-move touch-none text-center ${
-                      selectedLayer === 'backText'
-                        ? 'ring-2 ring-blue-600 ring-offset-1 rounded'
-                        : 'hover:ring-1 hover:ring-blue-400/80 rounded'
-                    }`}
-                  >
-                    <p
-                      style={{
-                        fontSize: `${backTextFontPx}px`,
-                        lineHeight: 1.44,
-                        fontFamily: coverFontCss,
-                        padding: hasBackImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
-                      }}
-                      className={`text-slate-800 whitespace-pre-wrap break-words ${
-                        hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                      }`}
-                    >
-                      {resolvedBackText}
-                    </p>
-                  </div>
+                {snapAxis?.side === 'back' && snapAxis.x && (
+                  <div className="absolute top-0 bottom-0 left-1/2 -translate-x-px w-0 border-l border-dashed border-blue-600/90 z-20 pointer-events-none" />
+                )}
+                {snapAxis?.side === 'back' && snapAxis.y && (
+                  <div className="absolute left-0 right-0 top-1/2 -translate-y-px h-0 border-t border-dashed border-blue-600/90 z-20 pointer-events-none" />
                 )}
 
                 {fileDropSide === 'back' && (
@@ -949,6 +1070,13 @@ export function CoverAndSpecsView({
                   </div>
                 )}
 
+                {snapAxis?.side === 'front' && snapAxis.x && (
+                  <div className="absolute top-0 bottom-0 left-1/2 -translate-x-px w-0 border-l border-dashed border-blue-600/90 z-20 pointer-events-none" />
+                )}
+                {snapAxis?.side === 'front' && snapAxis.y && (
+                  <div className="absolute left-0 right-0 top-1/2 -translate-y-px h-0 border-t border-dashed border-blue-600/90 z-20 pointer-events-none" />
+                )}
+
                 {fileDropSide === 'front' && (
                   <div className="absolute inset-0 z-40 bg-blue-700/15 backdrop-blur-[1px] flex items-center justify-center pointer-events-none">
                     <span className="px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-semibold shadow-sm">
@@ -1067,8 +1195,8 @@ export function CoverAndSpecsView({
                     const isHidden =
                       (layer.key === 'frontSubtitle' && !config.subtitle?.trim()) ||
                       (layer.key === 'frontAuthor' && !config.author?.trim()) ||
-                      (layer.key === 'backHeading' && !resolvedBackHeading) ||
-                      (layer.key === 'backText' && !resolvedBackText);
+                      (layer.key === 'backHeading' && !showAboutOnCanvas) ||
+                      (layer.key === 'backText' && !showAboutOnCanvas);
                     if (isHidden) return null;
                     const active = selectedLayer === layer.key;
                     return (
@@ -1179,7 +1307,7 @@ export function CoverAndSpecsView({
                   </select>
                 </label>
 
-                <div className="flex items-center gap-1.5 ml-auto">
+                <div className="flex flex-wrap items-center gap-1.5 ml-auto">
                   <button
                     type="button"
                     onClick={() => setShowGuides((v) => !v)}
@@ -1191,21 +1319,42 @@ export function CoverAndSpecsView({
                   >
                     {showGuides ? 'Hide Guides' : 'Show Guides'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleCenterSelected}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded whitespace-nowrap"
-                  >
-                    <AlignCenterHorizontal className="w-3 h-3" aria-hidden="true" />
-                    Center
-                  </button>
+                  <div className="inline-flex items-center rounded border border-slate-300 bg-white overflow-hidden">
+                    <button
+                      type="button"
+                      title="Center sideways (horizontal X-axis)"
+                      onClick={() => applyAxisCenter('x')}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 border-r border-slate-200 whitespace-nowrap"
+                    >
+                      <AlignCenterHorizontal className="w-3 h-3" aria-hidden="true" />
+                      Center X
+                    </button>
+                    <button
+                      type="button"
+                      title="Center up & down (vertical Y-axis)"
+                      onClick={() => applyAxisCenter('y')}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 border-r border-slate-200 whitespace-nowrap"
+                    >
+                      <AlignCenterVertical className="w-3 h-3" aria-hidden="true" />
+                      Middle Y
+                    </button>
+                    <button
+                      type="button"
+                      title="Snap to exact middle (both X & Y axes)"
+                      onClick={() => applyAxisCenter('both')}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      <Crosshair className="w-3 h-3" aria-hidden="true" />
+                      Middle
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={handleResetLayout}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded whitespace-nowrap"
                   >
                     <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    Reset Cover Layout
+                    Reset Layout
                   </button>
                 </div>
               </div>
@@ -1225,7 +1374,10 @@ export function CoverAndSpecsView({
                       <input
                         type="checkbox"
                         checked={Boolean(config.showAboutThisBook)}
-                        onChange={(e) => onUpdateConfig({ showAboutThisBook: e.target.checked })}
+                        onChange={(e) => {
+                          onUpdateConfig({ showAboutThisBook: e.target.checked });
+                          if (e.target.checked) setSelectedLayer('backText');
+                        }}
                         className="w-3.5 h-3.5 accent-blue-700 rounded"
                       />
                       Show on cover &amp; PDF
@@ -1252,10 +1404,36 @@ export function CoverAndSpecsView({
                       }}
                       className="w-full p-2 text-xs bg-white border border-slate-300 rounded leading-relaxed"
                     />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                        <input
+                          type="checkbox"
+                          checked={linkAboutLayers}
+                          onChange={(e) => setLinkAboutLayers(e.target.checked)}
+                          className="w-3.5 h-3.5 accent-blue-700 rounded"
+                        />
+                        Drag heading &amp; text together
+                      </label>
+                      {showAboutOnCanvas && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedLayer('backText');
+                            wrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-blue-700 bg-white border border-blue-200 hover:bg-blue-50 rounded whitespace-nowrap"
+                        >
+                          <Move className="w-3 h-3" aria-hidden="true" />
+                          Drag on Back Cover
+                        </button>
+                      )}
+                    </div>
                     <p className="text-[10.5px] text-slate-500">
                       {showAbout
-                        ? 'Showing live on the Back Cover preview above and included in your Cover Wrap PDF.'
-                        : 'Leave blank (or uncheck above) to keep your Back Cover clean with zero blurb.'}
+                        ? 'Live on the Back Cover above — drag it anywhere and it exports at that exact spot in your PDF.'
+                        : showAboutOnCanvas
+                        ? 'Preview box is live on the Back Cover above — drag it now, then type your blurb above to include it in the PDF.'
+                        : 'Check "Show on cover & PDF" (or type text above) to place a draggable About This Book box on the Back Cover.'}
                     </p>
                   </div>
                 </div>

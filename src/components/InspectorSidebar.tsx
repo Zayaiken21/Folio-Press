@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import {
   AlignCenter,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
   AlignLeft,
   AlignRight,
   Bold,
   BookOpen,
+  Crosshair,
   ImagePlus,
   Italic,
   Pencil,
   Plus,
+  RotateCcw,
   RotateCw,
   Scissors,
   Trash2,
@@ -1067,33 +1071,72 @@ export function InspectorSidebar({
                         />
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdatePage(activePage.id, {
-                              imageRotation: ((activePage.imageRotation || 0) + 90) % 360,
-                            })
-                          }
-                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md"
-                        >
-                          <RotateCw className="w-3.5 h-3.5" />
-                          Rotate 90° ({activePage.imageRotation || 0}°)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdatePage(activePage.id, {
-                              imageScale: 1,
-                              imageOffsetX: 0,
-                              imageOffsetY: 0,
-                              imageRotation: 0,
-                            })
-                          }
-                          className="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md"
-                        >
-                          Center
-                        </button>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdatePage(activePage.id, {
+                                imageRotation: ((activePage.imageRotation || 0) + 90) % 360,
+                              })
+                            }
+                            className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-300 hover:bg-slate-50 rounded-md"
+                          >
+                            <RotateCw className="w-3.5 h-3.5" />
+                            Rotate 90° ({activePage.imageRotation || 0}°)
+                          </button>
+                          <button
+                            type="button"
+                            title="Reset zoom, position & rotation"
+                            onClick={() =>
+                              onUpdatePage(activePage.id, {
+                                imageScale: 1,
+                                imageOffsetX: 0,
+                                imageOffsetY: 0,
+                                imageRotation: 0,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Reset
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1">
+                          <button
+                            type="button"
+                            title="Center sideways (X-axis)"
+                            onClick={() =>
+                              onUpdatePage(activePage.id, { imageOffsetX: 0 })
+                            }
+                            className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
+                          >
+                            <AlignCenterHorizontal className="w-3 h-3" />
+                            Center X
+                          </button>
+                          <button
+                            type="button"
+                            title="Center up & down (Y-axis)"
+                            onClick={() =>
+                              onUpdatePage(activePage.id, { imageOffsetY: 0 })
+                            }
+                            className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
+                          >
+                            <AlignCenterVertical className="w-3 h-3" />
+                            Middle Y
+                          </button>
+                          <button
+                            type="button"
+                            title="Snap to exact middle (X & Y)"
+                            onClick={() =>
+                              onUpdatePage(activePage.id, { imageOffsetX: 0, imageOffsetY: 0 })
+                            }
+                            className="inline-flex items-center justify-center gap-1 py-1.5 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
+                          >
+                            <Crosshair className="w-3 h-3" />
+                            Middle
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </>

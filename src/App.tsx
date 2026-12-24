@@ -29,18 +29,26 @@ import {
   SVG_ACTIVITY_LIBRARY,
   buildCompleteManuscriptSequence,
   buildRenderedSequence,
+  clearLegacyLocalStorageLibrary,
   createNewDraft,
   downloadDraftAsJson,
   loadDeviceLibrary,
   makeDefaultPage,
   migrateLegacyCoversToConfig,
+  normalizeDraft,
   resolveAboutThisBook,
-  saveDeviceLibrary,
   type ActivityTemplateId,
   type ActivityType,
   type BookDraft,
   type BookPageItem,
 } from './lib/bookModel';
+import {
+  getSavedActiveDraftId,
+  loadAllDraftsFromDb,
+  requestPersistentStorage,
+  saveDraftsDiffToDb,
+  setSavedActiveDraftId,
+} from './lib/deviceStorage';
 import { exportKdpCoverWrapPdf, exportKdpPdf } from './lib/pdfExport';
 import type { PromptPackResult } from './lib/promptGenerator';
 
@@ -77,9 +85,9 @@ async function readImageFile(file: File): Promise<{
 }
 
 export default function App() {
-  const initialDrafts = useMemo(() => loadDeviceLibrary(), []);
-  const [drafts, setDrafts] = useState<BookDraft[]>(initialDrafts);
-  const [activeDraftId, setActiveDraftId] = useState<string>(initialDrafts[0]?.id ?? '');
+  const [drafts, setDrafts] = useState<BookDraft[]>([]);
+  const [activeDraftId, setActiveDraftId] = useState<string>('');
+  const [isStorageReady, setIsStorageReady] = useState(false);
   const [activeView, setActiveView] = useState<StudioView>('studio');
   const [selectedPageIndex, setSelectedPageIndex] = useState<number>(0);
   const [isNewStoryOpen, setIsNewStoryOpen] = useState(false);
@@ -97,6 +105,129 @@ export default function App() {
   const replaceTargetPageIdRef = useRef<string | null>(null);
   const backPageTargetIdRef = useRef<string | null>(null);
   const storyImageTargetIdRef = useRef<string | null>(null);
+  const persistedMetaRef = useRef<Map<string, number>>(new Map());
+  const latestDraftsRef = useRef<BookDraft[]>([]);
+  const saveTimerRef = useRef<number | null>(null);
+
+  // Fast async hydration from IndexedDB (+ one-time migration off 5 MB localStorage)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const dbDrafts = await loadAllDraftsFromDb();
+      let resolved: BookDraft[] = dbDrafts.map((d) => normalizeDraft(d));
+
+      if (resolved.length === 0) {
+        const legacy = loadDeviceLibrary();
+        if (legacy.length > 0) {
+          resolved = legacy;
+          const migrated = await saveDraftsDiffToDb(legacy, []);
+          if (migrated.ok) {
+            clearLegacyLocalStorageLibrary();
+          }
+        }
+      } else {
+        // Ensure any leftover legacy localStorage blob is cleared so quota never fills
+        clearLegacyLocalStorageLibrary();
+      }
+
+      if (cancelled) return;
+      const meta = new Map<string, number>();
+      for (const d of resolved) {
+        meta.set(d.id, d.updatedAt || 0);
+      }
+      persistedMetaRef.current = meta;
+      latestDraftsRef.current = resolved;
+
+      const savedActiveId = getSavedActiveDraftId();
+      const nextActiveId =
+        resolved.find((d) => d.id === savedActiveId)?.id ?? resolved[0]?.id ?? '';
+
+      setDrafts(resolved);
+      setActiveDraftId(nextActiveId);
+      setIsStorageReady(true);
+      void requestPersistentStorage();
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist tiny activeDraftId pointer
+  useEffect(() => {
+    if (!isStorageReady) return;
+    setSavedActiveDraftId(activeDraftId);
+  }, [activeDraftId, isStorageReady]);
+
+  const flushPendingSaves = () => {
+    if (!isStorageReady) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const current = latestDraftsRef.current;
+    const prevMeta = persistedMetaRef.current;
+    const changed: BookDraft[] = [];
+    const seen = new Set<string>();
+
+    for (const d of current) {
+      seen.add(d.id);
+      const stamp = d.updatedAt || 0;
+      if (prevMeta.get(d.id) !== stamp) {
+        changed.push(d);
+      }
+    }
+    const deletedIds: string[] = [];
+    for (const oldId of prevMeta.keys()) {
+      if (!seen.has(oldId)) deletedIds.push(oldId);
+    }
+
+    if (changed.length === 0 && deletedIds.length === 0) return;
+
+    const nextMeta = new Map<string, number>();
+    for (const d of current) {
+      nextMeta.set(d.id, d.updatedAt || 0);
+    }
+    persistedMetaRef.current = nextMeta;
+
+    void saveDraftsDiffToDb(changed, deletedIds).then((res) => {
+      if (!res.ok && res.error) {
+        setNotice({ kind: 'error', text: res.error });
+      }
+    });
+  };
+
+  // Debounced incremental diff saves to IndexedDB (keeps dragging & typing silky smooth)
+  useEffect(() => {
+    latestDraftsRef.current = drafts;
+    if (!isStorageReady) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      flushPendingSaves();
+    }, 280);
+    return () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+    };
+  }, [drafts, isStorageReady]);
+
+  // Flush pending IndexedDB writes immediately when tab closes or backgrounds
+  useEffect(() => {
+    const onHide = () => flushPendingSaves();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushPendingSaves();
+    };
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isStorageReady]);
 
   const activeDraft: BookDraft | null = useMemo(() => {
     if (drafts.length === 0) return null;
@@ -105,13 +236,6 @@ export default function App() {
 
   const config = activeDraft ? activeDraft.config : DEFAULT_BOOK_CONFIG;
   const pages = activeDraft ? activeDraft.pages : [];
-
-  useEffect(() => {
-    const res = saveDeviceLibrary(drafts);
-    if (!res.ok && res.error) {
-      setNotice({ kind: 'error', text: res.error });
-    }
-  }, [drafts]);
 
   useEffect(() => {
     if (!notice) return;
@@ -1045,7 +1169,11 @@ export default function App() {
         ))}
       </div>
 
-      {activeView !== 'drafts' && !activeDraft ? (
+      {!isStorageReady ? (
+        <main className="flex-1 flex items-center justify-center p-8">
+          <div className="text-xs font-medium text-slate-400">Loading library…</div>
+        </main>
+      ) : activeView !== 'drafts' && !activeDraft ? (
         <main className="flex-1 flex items-center justify-center p-8">
           <div className="max-w-md w-full bg-white border border-dashed border-slate-300 rounded-lg p-10 text-center space-y-4">
             <h1 className="font-display text-xl font-bold text-slate-900">
