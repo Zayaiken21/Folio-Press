@@ -144,16 +144,16 @@ export function ChecklistView({
               <FileCheck2 className="w-4 h-4 text-blue-700" aria-hidden="true" />
               Clean KDP PDF
               <InfoTip
-                title="Clean Upload PDF"
+                title="Final Sell-Ready Upload PDF"
                 description={
                   isCutoutMode
-                    ? 'Use this file to upload directly to Amazon KDP. It hides proof guides while keeping exact trim/bleed sizes, mirrored gutters, and printable cutout lines.'
-                    : 'Use this file to upload directly to Amazon KDP. It hides proof guides while keeping exact trim/bleed sizes and mirrored inside gutter margins.'
+                    ? 'Final work only — ready to upload for sale on Amazon KDP. Proof guides, gutter shading, crop marks, and placeholder labels are automatically stripped while keeping exact trim size, mirrored gutters, blank backs, and your chosen customer cut line.'
+                    : 'Final work only — ready to upload for sale on Amazon KDP. Proof guides, gutter shading, and crop marks are automatically stripped while keeping exact trim/bleed sizes and mirrored margins.'
                 }
               />
             </h3>
             <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-              {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot; · {renderedPageCount} pages rendered.
+              {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot; · {renderedPageCount} pages. Final artwork only — no crop marks, proof guides, or placeholder labels.
             </p>
           </div>
           <button

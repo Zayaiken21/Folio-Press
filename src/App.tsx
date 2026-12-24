@@ -608,6 +608,7 @@ export default function App() {
             <div className="flex-1">
               <TearOutGallery
                 pages={pages}
+                sequence={sequence}
                 config={config}
                 metrics={metrics}
                 renderedPageCount={sequence.length}

@@ -124,20 +124,22 @@ export function ProofCanvas({
     if (files.length) onDropImageFiles(files);
   };
 
+  const isFrontSide = (page: RenderedSpreadPage) =>
+    config.readingDirection === 'ltr' ? page.side === 'recto' : page.side === 'verso';
+
   const describeSide = (page: RenderedSpreadPage) => {
-    const isFrontFlipSide =
-      config.readingDirection === 'ltr' ? page.side === 'recto' : page.side === 'verso';
+    const front = isFrontSide(page);
     if (page.item.kind === 'backing') {
-      return `p. ${page.pageNumber} · Back Side (blank reverse)`;
+      return `PDF p. ${page.pageNumber} · BACK (Blank Reverse)`;
     }
-    if (isCutoutMode && page.item.isTearOut && isFrontFlipSide) {
+    if (isCutoutMode && page.item.isTearOut && front) {
       return config.readingDirection === 'ltr'
-        ? `p. ${page.pageNumber} · Flip Side (Right · Cutout)`
-        : `p. ${page.pageNumber} · Flip Side (Left · Cutout)`;
+        ? `PDF p. ${page.pageNumber} · FRONT (Flip Side · Right)`
+        : `PDF p. ${page.pageNumber} · FRONT (Flip Side · Left)`;
     }
-    return page.side === 'recto'
-      ? `p. ${page.pageNumber} · Right Page (spine left)`
-      : `p. ${page.pageNumber} · Left Page (spine right)`;
+    return front
+      ? `PDF p. ${page.pageNumber} · FRONT (${page.side === 'recto' ? 'Right' : 'Left'})`
+      : `PDF p. ${page.pageNumber} · BACK (${page.side === 'recto' ? 'Right' : 'Left'})`;
   };
 
   return (
@@ -368,6 +370,19 @@ export function ProofCanvas({
             <div className="inline-flex items-start">
               {spreadPair.left ? (
                 <div className="flex flex-col items-center">
+                  <span
+                    className={`mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
+                      isFrontSide(spreadPair.left)
+                        ? 'bg-blue-700 text-white'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {isFrontSide(spreadPair.left)
+                      ? 'Front · Flip Side'
+                      : spreadPair.left.item.kind === 'backing'
+                      ? 'Back · Blank Reverse'
+                      : 'Back Side'}
+                  </span>
                   <PageSheet
                     page={spreadPair.left}
                     config={config}
@@ -381,26 +396,44 @@ export function ProofCanvas({
                       )
                     }
                   />
-                  <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                  <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
                     {describeSide(spreadPair.left)}
                   </span>
                 </div>
               ) : (
-                <div
-                  style={{
-                    width: sheetWidthPx,
-                    height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                  }}
-                  className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
-                >
-                  Inside front cover
+                <div className="flex flex-col items-center">
+                  <span className="mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-semibold tracking-wider uppercase text-slate-400">
+                    Inside Cover
+                  </span>
+                  <div
+                    style={{
+                      width: sheetWidthPx,
+                      height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
+                    }}
+                    className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+                  >
+                    Inside front cover
+                  </div>
                 </div>
               )}
 
-              <div aria-hidden="true" className="w-[2px] self-stretch bg-slate-400/60" />
+              <div aria-hidden="true" className="w-[2px] self-stretch bg-slate-400/60 mt-6" />
 
               {spreadPair.right ? (
                 <div className="flex flex-col items-center">
+                  <span
+                    className={`mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
+                      isFrontSide(spreadPair.right)
+                        ? 'bg-blue-700 text-white'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {isFrontSide(spreadPair.right)
+                      ? 'Front · Flip Side'
+                      : spreadPair.right.item.kind === 'backing'
+                      ? 'Back · Blank Reverse'
+                      : 'Back Side'}
+                  </span>
                   <PageSheet
                     page={spreadPair.right}
                     config={config}
@@ -414,25 +447,43 @@ export function ProofCanvas({
                       )
                     }
                   />
-                  <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                  <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
                     {describeSide(spreadPair.right)}
                   </span>
                 </div>
               ) : (
-                <div
-                  style={{
-                    width: sheetWidthPx,
-                    height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                  }}
-                  className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
-                >
-                  Inside back cover
+                <div className="flex flex-col items-center">
+                  <span className="mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-semibold tracking-wider uppercase text-slate-400">
+                    Inside Cover
+                  </span>
+                  <div
+                    style={{
+                      width: sheetWidthPx,
+                      height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
+                    }}
+                    className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+                  >
+                    Inside back cover
+                  </div>
                 </div>
               )}
             </div>
           ) : (
             currentPage && (
               <div className="flex flex-col items-center">
+                <span
+                  className={`mb-1.5 px-2.5 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
+                    isFrontSide(currentPage)
+                      ? 'bg-blue-700 text-white'
+                      : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {isFrontSide(currentPage)
+                    ? 'Front · Flip Side'
+                    : currentPage.item.kind === 'backing'
+                    ? 'Back · Blank Reverse'
+                    : 'Back Side'}
+                </span>
                 <PageSheet
                   page={currentPage}
                   config={config}
@@ -441,7 +492,7 @@ export function ProofCanvas({
                   widthPx={sheetWidthPx}
                   onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
                 />
-                <span className="mt-2 font-mono text-[11px] text-slate-500 tabular-nums">
+                <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
                   {describeSide(currentPage)}
                 </span>
               </div>
@@ -454,6 +505,7 @@ export function ProofCanvas({
       <div className="bg-white border-t border-slate-200 px-5 py-3 flex items-center gap-3 overflow-x-auto shrink-0">
         {sequence.map((page, idx) => {
           const isSelected = idx === safeIndex;
+          const front = isFrontSide(page);
           return (
             <button
               key={`${page.item.id}-${page.pageNumber}`}
@@ -478,13 +530,15 @@ export function ProofCanvas({
                 isSelected={isSelected}
               />
               <span
-                className={`font-mono text-[10px] tabular-nums ${
+                className={`font-mono text-[10px] tabular-nums whitespace-nowrap ${
                   isSelected
-                    ? 'text-blue-700 font-semibold'
-                    : 'text-slate-500 group-hover:text-slate-800'
+                    ? 'text-blue-700 font-bold'
+                    : front
+                    ? 'text-slate-700 group-hover:text-slate-900 font-medium'
+                    : 'text-slate-400 group-hover:text-slate-700'
                 }`}
               >
-                {page.pageNumber}
+                {page.pageNumber} · {front ? 'FRONT' : 'BACK'}
               </span>
             </button>
           );

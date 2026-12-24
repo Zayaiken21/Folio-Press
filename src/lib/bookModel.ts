@@ -8,6 +8,7 @@ import {
   type BookConfig,
   type BookFormatType,
 } from './kdpSpecs';
+import firstCutoutGodUrl from '../assets/images/first_cutout_god_1798136434715.jpg';
 
 export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing';
 
@@ -86,9 +87,10 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
       makeDefaultPage({
         id: `page-cutout-1-${Date.now()}`,
         kind: 'artwork',
-        title: 'Page 1',
+        title: 'Creation — Dove & Garden',
         caption: '',
-        category: 'Empty Cutout Slot',
+        category: 'Cutout Artwork',
+        imageUrl: firstCutoutGodUrl,
         isTearOut: true,
         scaleMode: 'contain',
         showHeaderText: false,
@@ -220,13 +222,37 @@ export function loadDeviceLibrary(): BookDraft[] {
     if (!Array.isArray(parsed)) {
       return [];
     }
-    return (parsed as BookDraft[]).map((d) => ({
-      ...d,
-      config: {
+    return (parsed as BookDraft[]).map((d) => {
+      const mergedConfig: BookConfig = {
         ...DEFAULT_BOOK_CONFIG,
         ...d.config,
-      },
-    }));
+      };
+      const isUntouchedEmptyCutoutStarter =
+        mergedConfig.formatType === 'kids_cutout' &&
+        Array.isArray(d.pages) &&
+        d.pages.length === 1 &&
+        d.pages[0].kind === 'artwork' &&
+        !d.pages[0].imageUrl;
+      const pages = isUntouchedEmptyCutoutStarter
+        ? [
+            {
+              ...d.pages[0],
+              title: 'Creation — Dove & Garden',
+              caption: '',
+              category: 'Cutout Artwork',
+              imageUrl: firstCutoutGodUrl,
+              isTearOut: true,
+              scaleMode: 'contain' as const,
+              showHeaderText: false,
+            },
+          ]
+        : d.pages;
+      return {
+        ...d,
+        config: mergedConfig,
+        pages,
+      };
+    });
   } catch {
     return [];
   }

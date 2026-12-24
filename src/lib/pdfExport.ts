@@ -119,7 +119,9 @@ async function loadImageTransformed(
 ): Promise<{ dataUrl: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (!url.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       const srcW = img.naturalWidth || 1200;
       const srcH = img.naturalHeight || 1600;
@@ -398,8 +400,8 @@ export async function exportKdpPdf(
         pdf.addImage(pngData, 'PNG', drawX, drawY, drawW, drawH, undefined, 'FAST');
       }
 
-      // 2. Optional precision corner registration marks around artwork box
-      if (showCutoutFrame && showCornerMarks && !isFullBleed) {
+      // 2. Corner registration ticks ONLY in Proof PDF (Amazon KDP rejects crop/registration marks in final uploads)
+      if (includeGuides && showCutoutFrame && showCornerMarks && !isFullBleed) {
         drawCornerTicks(pdf, boxX, boxY, boxW, boxH, 0.14);
       }
 

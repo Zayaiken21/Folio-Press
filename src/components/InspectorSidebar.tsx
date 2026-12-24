@@ -640,7 +640,13 @@ export function InspectorSidebar({
                       </label>
 
                       <label className="flex items-center justify-between text-xs text-slate-700">
-                        <span className="font-medium text-slate-900">Corner crop ticks</span>
+                        <span className="flex items-center">
+                          <span className="font-medium text-slate-900">Corner ticks (Proof PDF only)</span>
+                          <InfoTip
+                            title="Proof Registration Marks"
+                            description="Shown in the live preview and Proof PDF only — automatically stripped from your Clean KDP Upload PDF because Amazon KDP rejects crop and registration marks."
+                          />
+                        </span>
                         <input
                           type="checkbox"
                           checked={config.showCornerMarks ?? false}

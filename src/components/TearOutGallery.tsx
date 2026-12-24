@@ -14,11 +14,13 @@ import {
   estimateImageDpi,
   type BookPageItem,
   type ImageFitMode,
+  type RenderedSpreadPage,
 } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 
 interface TearOutGalleryProps {
   pages: BookPageItem[];
+  sequence: RenderedSpreadPage[];
   config: BookConfig;
   metrics: KdpMetrics;
   renderedPageCount: number;
@@ -38,6 +40,7 @@ interface TearOutGalleryProps {
 
 export function TearOutGallery({
   pages,
+  sequence,
   config,
   metrics,
   renderedPageCount,
@@ -203,6 +206,16 @@ export function TearOutGallery({
               isCutoutMode && page.isTearOut ? metrics.tearOutFrameHeight : metrics.safeHeight
             );
 
+            const renderedEntry = sequence.find((s) => s.item.id === page.id && !s.isAutoInsertedBacking);
+            const isFront = renderedEntry
+              ? config.readingDirection === 'ltr'
+                ? renderedEntry.side === 'recto'
+                : renderedEntry.side === 'verso'
+              : true;
+            const hasAutoBlankBack = Boolean(
+              renderedEntry &&
+                sequence[renderedEntry.pageNumber]?.isAutoInsertedBacking
+            );
             return (
               <div
                 key={page.id}
@@ -236,11 +249,26 @@ export function TearOutGallery({
                 {/* Title & Caption */}
                 <div className="flex-1 min-w-0 grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                      Page {index + 1} · {page.category}
+                    <label className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-slate-500 mb-1">
+                      {renderedEntry && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold uppercase tracking-wider ${
+                            isFront
+                              ? 'bg-blue-700 text-white'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {isFront ? 'FRONT' : 'BACK'} · PDF p.{renderedEntry.pageNumber}
+                        </span>
+                      )}
+                      <span>
+                        {hasAutoBlankBack
+                          ? `+ blank BACK (PDF p.${renderedEntry!.pageNumber + 1})`
+                          : page.category}
+                      </span>
                       {dpi !== null && (
                         <span
-                          className={`ml-2 font-mono tabular-nums ${
+                          className={`font-mono tabular-nums ${
                             dpi >= 260 ? 'text-emerald-700' : dpi >= 150 ? 'text-amber-700' : 'text-red-700'
                           }`}
                         >
