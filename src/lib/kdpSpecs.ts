@@ -17,6 +17,30 @@ export type CutLineMode = 'single_edge' | 'frame' | 'none';
 export type CutLineSide = 'flip_edge' | 'spine_edge';
 export type CutLineStyle = 'perforated' | 'dashed' | 'dotted';
 export type CutLineWeight = 'fine' | 'standard' | 'bold';
+export type BackDesignId =
+  | 'blank'
+  | 'frame_note'
+  | 'stars'
+  | 'polka'
+  | 'hearts'
+  | 'grid'
+  | 'rays'
+  | 'custom_image';
+
+export type FontFamilyId = 'serif' | 'sans' | 'mono';
+
+export type TextAlignMode = 'left' | 'center' | 'right';
+
+export interface PageTypography {
+  fontFamily: FontFamilyId;
+  titleSizePt?: number;
+  bodySizePt?: number;
+  textAlign?: TextAlignMode;
+  textColor?: string;
+  isBold?: boolean;
+  isItalic?: boolean;
+  lineHeight?: number;
+}
 
 export interface TrimPreset {
   id: string;
@@ -97,6 +121,11 @@ export interface BookConfig {
   aboutBookText?: string;
   // Lock cover wrap size to targetPageCount/exact metrics to prevent unintended shifts on submission
   lockCoverSize?: boolean;
+  // Book-wide default design printed on the BACK side of cutout/coloring sheets
+  defaultBackDesign?: BackDesignId;
+  // Book-wide default typography for interior pages and cover wrap
+  defaultFontFamily?: FontFamilyId;
+  coverFontFamily?: FontFamilyId;
 }
 
 export interface KdpMetrics {
@@ -588,6 +617,9 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   aboutBookHeading: 'About This Book',
   aboutBookText: '',
   lockCoverSize: true,
+  defaultBackDesign: 'frame_note',
+  defaultFontFamily: 'sans',
+  coverFontFamily: 'serif',
 };
 
 export function getAvailableTrims(binding: BindingType): TrimPreset[] {

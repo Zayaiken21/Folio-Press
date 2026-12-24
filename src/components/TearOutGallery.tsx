@@ -16,12 +16,12 @@ import {
   SVG_ACTIVITY_LIBRARY,
   estimateImageDpi,
   isPageOnFrontSide,
+  shouldShowCutoutLine,
   splitBookPages,
   type ActivityTemplateId,
   type ActivityType,
   type BookPageItem,
   type ImageFitMode,
-  type PageRole,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
@@ -34,19 +34,18 @@ interface TearOutGalleryProps {
   renderedPageCount: number;
   onTriggerBulkUpload: () => void;
   onTriggerPageUpload: (pageId: string) => void;
-  onTriggerCoverUpload: (side: 'front' | 'back') => void;
   onAddEmptyCutoutPage: (activityType?: ActivityType) => void;
   onAddSvgTemplatePage: (templateId: ActivityTemplateId) => void;
   onAddStoryTextPage: () => void;
   onAddTitlePage: () => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
-  onSetPageRole: (id: string, role: PageRole) => void;
   onClearPageImage: (id: string) => void;
   onMovePage: (id: string, dir: -1 | 1) => void;
   onDeletePage: (id: string) => void;
   onClearAllPages: () => void;
   onFillToMinimum: () => void;
   onJumpToPageInStudio: (pageId: string) => void;
+  onOpenStoryEditor: (pageId: string) => void;
   onOpenSpecs: () => void;
 }
 
@@ -58,19 +57,18 @@ export function TearOutGallery({
   renderedPageCount,
   onTriggerBulkUpload,
   onTriggerPageUpload,
-  onTriggerCoverUpload,
   onAddEmptyCutoutPage,
   onAddSvgTemplatePage,
   onAddStoryTextPage,
   onAddTitlePage,
   onUpdatePage,
-  onSetPageRole,
   onClearPageImage,
   onMovePage,
   onDeletePage,
   onClearAllPages,
   onFillToMinimum,
   onJumpToPageInStudio,
+  onOpenStoryEditor,
   onOpenSpecs,
 }: TearOutGalleryProps) {
   const [confirmClear, setConfirmClear] = useState(false);
@@ -81,67 +79,7 @@ export function TearOutGallery({
   const activeAreaH = isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight;
   const activeGutter = isCutoutMode ? metrics.tearOutGutterEdge : metrics.effectiveInsideMargin;
 
-  const { frontCover, backCover, interior } = splitBookPages(pages);
-
-  const renderCoverCard = (side: 'front' | 'back', page: BookPageItem | null) => {
-    const label = side === 'front' ? 'Page 1 · Front Cover' : 'Page 2 · Back Cover';
-    const desc =
-      side === 'front'
-        ? 'Exports on the Cover Wrap PDF front panel (full bleed, no cut line).'
-        : 'Exports on the Cover Wrap PDF back panel with fixed 2.0×1.2" barcode space.';
-    const resolvedUrl =
-      side === 'front'
-        ? config.coverDesigner?.frontImage?.url === ''
-          ? undefined
-          : config.coverDesigner?.frontImage?.url || page?.imageUrl || config.coverImageUrl
-        : config.coverDesigner?.backImage?.url === ''
-        ? undefined
-        : config.coverDesigner?.backImage?.url || page?.imageUrl;
-
-    return (
-      <div className="bg-white border border-slate-200 rounded-md p-4 flex items-center gap-4">
-        <div className="w-16 h-[86px] shrink-0 bg-slate-50 border border-slate-300 rounded-xs overflow-hidden flex items-center justify-center">
-          {resolvedUrl ? (
-            <img
-              src={resolvedUrl}
-              alt={label}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <span className="text-[9px] font-mono text-slate-400 text-center px-1 leading-tight">
-              {side === 'front' ? 'FRONT COVER' : 'BACK COVER'}
-            </span>
-          )}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="px-1.5 py-0.5 rounded bg-slate-900 text-white font-mono text-[9.5px] font-bold uppercase tracking-wider">
-              {label}
-            </span>
-            <span className="text-[10.5px] font-medium text-emerald-700">No cut line</span>
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1 leading-snug">{desc}</p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => (page ? onTriggerPageUpload(page.id) : onTriggerCoverUpload(side))}
-              className="px-2.5 py-1 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded"
-            >
-              {resolvedUrl ? 'Replace Cover Art' : 'Upload Cover Art'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSpecs}
-              className="px-2.5 py-1 text-[11px] font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded"
-            >
-              Open Cover Designer
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  };
+  const { interior } = splitBookPages(pages);
 
   return (
     <main className="max-w-6xl mx-auto px-5 md:px-8 py-8 space-y-8">
@@ -149,10 +87,10 @@ export function TearOutGallery({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
         <div>
           <h1 className="font-display text-2xl md:text-3xl font-bold text-slate-900 tracking-tight flex items-center">
-            Covers &amp; Interior Pages
+            Interior Pages
             <InfoTip
-              title="First 2 Pages Are Covers, Everything Else Is Interior"
-              description="Front Cover and Back Cover stay cleanly pinned at the top and export in your KDP Cover Wrap PDF. Every page after them starts cleanly at Interior PDF p. 1, with cutout lines shown strictly on FRONT cutout pages only (never on back pages)."
+              title="Interior Manuscript Only — Covers Live in Book Specs"
+              description="Edit your Front Cover, Back Cover, and optional About This Book blurb inside Book Specs. Every page here starts cleanly at Interior PDF p. 1, so cutout books can cut pages 1 & 2 too."
             />
           </h1>
           <p className="text-sm text-slate-600 mt-1.5 max-w-2xl leading-relaxed">
@@ -266,19 +204,22 @@ export function TearOutGallery({
         </section>
       )}
 
-      {/* Section 1: First 2 Pages = Front Cover & Back Cover */}
-      <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-            <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            Book Covers (First 2 Pages — Exported in Cover Wrap PDF)
-          </h2>
+      {/* Concise link banner to Cover Designer in Book Specs */}
+      <div className="bg-slate-50 border border-slate-200 rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-xs text-slate-700">
+          <BookOpen className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+          <span>
+            <strong>Front &amp; Back Covers</strong> (plus <em>About This Book</em>) are edited strictly inside <strong>Book Specs</strong> so Interior Page 1 &amp; 2 stay ready for your book content{isCutoutMode ? ' and cutout lines' : ''}.
+          </span>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {renderCoverCard('front', frontCover)}
-          {renderCoverCard('back', backCover)}
-        </div>
-      </section>
+        <button
+          type="button"
+          onClick={onOpenSpecs}
+          className="px-3 py-1.5 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-md whitespace-nowrap"
+        >
+          Edit Covers in Book Specs →
+        </button>
+      </div>
 
       {/* Section 2: Utility Strip for Interior Pages */}
       <section className="space-y-3">
@@ -394,7 +335,9 @@ export function TearOutGallery({
                   ? 'cutout'
                   : 'coloring');
 
-              const showCutBadge = isCutoutMode && isFront && page.isTearOut && !page.isFrontPage && actType !== 'coloring';
+              const showCutBadge = renderedEntry
+                ? shouldShowCutoutLine(renderedEntry, config)
+                : false;
 
               return (
                 <div key={page.id} className="divide-y divide-slate-100">
@@ -503,6 +446,17 @@ export function TearOutGallery({
 
                     {/* Controls */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {page.kind === 'story_text' && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenStoryEditor(page.id)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap"
+                        >
+                          <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                          Edit Story
+                        </button>
+                      )}
+
                       {(page.kind === 'artwork' || page.kind === 'svg_activity') && (
                         <>
                           {page.kind === 'artwork' && (
@@ -568,18 +522,6 @@ export function TearOutGallery({
                             <option value="cutout_and_color">Cut &amp; Color</option>
                             <option value="activity">Activity</option>
                           </select>
-
-                          <select
-                            aria-label="Page role"
-                            value={page.role ?? 'interior'}
-                            onChange={(e) => onSetPageRole(page.id, e.target.value as PageRole)}
-                            className="h-7 px-2 text-[11px] bg-white border border-slate-200 rounded text-slate-600"
-                            title="Move this page to Front Cover or Back Cover"
-                          >
-                            <option value="interior">Interior</option>
-                            <option value="front_cover">→ Front Cover</option>
-                            <option value="back_cover">→ Back Cover</option>
-                          </select>
                         </>
                       )}
 
@@ -623,7 +565,11 @@ export function TearOutGallery({
                         </span>
                         <span>
                           {nextRendered.item.bodyText?.trim()
-                            ? `Reverse note: "${nextRendered.item.title}" (no cut line)`
+                            ? `Reverse note: "${nextRendered.item.title || 'Message'}" (no cut line)`
+                            : nextRendered.item.backImageUrl
+                            ? 'Back design: Custom uploaded artwork (no cut line)'
+                            : nextRendered.item.backDesign && nextRendered.item.backDesign !== 'blank'
+                            ? `Back design: ${nextRendered.item.title || 'Pattern'} (no cut line)`
                             : 'Blank reverse sheet for marker bleed protection (no cut line)'}
                         </span>
                       </div>
@@ -632,7 +578,7 @@ export function TearOutGallery({
                         onClick={() => onJumpToPageInStudio(nextRendered.item.id)}
                         className="text-[10.5px] font-medium text-blue-700 hover:underline whitespace-nowrap"
                       >
-                        Preview back
+                        Edit / Preview back
                       </button>
                     </div>
                   )}

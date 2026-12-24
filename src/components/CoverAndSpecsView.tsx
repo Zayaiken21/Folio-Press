@@ -27,8 +27,10 @@ import {
   type CoverDesignerState,
   type CoverElementLayout,
   type CoverImageLayer,
+  type FontFamilyId,
   type KdpMetrics,
 } from '../lib/kdpSpecs';
+import { FONT_FAMILY_OPTIONS, getCssFontFamily } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
 
@@ -186,8 +188,12 @@ export function CoverAndSpecsView({
   const hasFrontImg = Boolean(resolvedFrontUrl);
   const hasBackImg = Boolean(resolvedBackUrl);
 
-  const resolvedBackHeading = config.showAboutThisBook && (backText || '').trim() ? (backHeading || 'About This Book').trim() : '';
-  const resolvedBackText = config.showAboutThisBook ? (backText || '').trim() : '';
+  const effectiveBackHeading = (config.aboutBookHeading ?? backHeading ?? 'About This Book').trim();
+  const effectiveBackText = (config.aboutBookText ?? backText ?? '').trim();
+  const showAbout = Boolean(config.showAboutThisBook) && Boolean(effectiveBackText);
+  const resolvedBackHeading = showAbout ? effectiveBackHeading : '';
+  const resolvedBackText = showAbout ? effectiveBackText : '';
+  const coverFontCss = getCssFontFamily(config.coverFontFamily ?? 'serif');
 
   const patchLayer = (key: LayerKey, patch: Partial<CoverImageLayer>) => {
     if (!onUpdateCoverDesigner) return;
@@ -634,9 +640,10 @@ export function CoverAndSpecsView({
                           fontSize: `${backHeadFontPx}px`,
                           lineHeight: 1.25,
                           letterSpacing: '0.14em',
+                          fontFamily: coverFontCss,
                           padding: hasBackImg ? `${ptToPx(8)}px ${ptToPx(16)}px` : '2px 4px',
                         }}
-                        className={`font-serif font-bold uppercase text-slate-900 whitespace-nowrap ${
+                        className={`font-bold uppercase text-slate-900 whitespace-nowrap ${
                           hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                         }`}
                       >
@@ -668,9 +675,10 @@ export function CoverAndSpecsView({
                         style={{
                           fontSize: `${backTextFontPx}px`,
                           lineHeight: 1.44,
+                          fontFamily: coverFontCss,
                           padding: hasBackImg ? `${ptToPx(9)}px ${ptToPx(17)}px` : '2px 4px',
                         }}
-                        className={`font-serif text-slate-800 whitespace-pre-wrap break-words ${
+                        className={`text-slate-800 whitespace-pre-wrap break-words ${
                           hasBackImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                         }`}
                       >
@@ -831,9 +839,10 @@ export function CoverAndSpecsView({
                       style={{
                         fontSize: `${frontTitleFontPx}px`,
                         lineHeight: 1.2,
+                        fontFamily: coverFontCss,
                         padding: hasFrontImg ? `${ptToPx(8)}px ${ptToPx(17)}px` : '2px 4px',
                       }}
-                      className={`font-serif font-bold text-slate-900 break-words ${
+                      className={`font-bold text-slate-900 break-words ${
                         hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                       }`}
                     >
@@ -864,9 +873,10 @@ export function CoverAndSpecsView({
                         style={{
                           fontSize: `${frontSubFontPx}px`,
                           lineHeight: 1.3,
+                          fontFamily: coverFontCss,
                           padding: hasFrontImg ? `${ptToPx(7)}px ${ptToPx(15)}px` : '2px 4px',
                         }}
-                        className={`font-serif italic text-slate-700 break-words ${
+                        className={`italic text-slate-700 break-words ${
                           hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                         }`}
                       >
@@ -898,9 +908,10 @@ export function CoverAndSpecsView({
                         style={{
                           fontSize: `${frontAuthorFontPx}px`,
                           lineHeight: 1.25,
+                          fontFamily: coverFontCss,
                           padding: hasFrontImg ? `${ptToPx(7)}px ${ptToPx(16)}px` : '2px 4px',
                         }}
-                        className={`font-serif text-slate-900 whitespace-nowrap ${
+                        className={`text-slate-900 whitespace-nowrap ${
                           hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
                         }`}
                       >
@@ -1028,6 +1039,24 @@ export function CoverAndSpecsView({
                   </>
                 )}
 
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 shrink-0">
+                  <span className="font-medium whitespace-nowrap">Cover Font</span>
+                  <select
+                    aria-label="Cover font family"
+                    value={config.coverFontFamily ?? 'serif'}
+                    onChange={(e) =>
+                      onUpdateConfig({ coverFontFamily: e.target.value as FontFamilyId })
+                    }
+                    className="h-7 px-2 text-[11px] font-medium bg-white border border-slate-300 rounded text-slate-800"
+                  >
+                    {FONT_FAMILY_OPTIONS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
                 <div className="flex items-center gap-1.5 ml-auto">
                   <button
                     type="button"
@@ -1049,7 +1078,7 @@ export function CoverAndSpecsView({
               </div>
 
               <p className="text-[11px] text-slate-500 text-center">
-                Drag words or images inside the Front or Back Cover — or drop an image file directly onto either cover. Full-bleed cover art extends into the red bleed strip and matches your exported PDF 1:1.
+                Front &amp; Back Covers are edited right here in Book Specs. Drag words or images inside either cover — or drop an image file directly onto the Front or Back Cover.
               </p>
 
               {/* Explicit Cover Size Lock + Optional Back Cover "About This Book" Editor */}
@@ -1069,28 +1098,33 @@ export function CoverAndSpecsView({
                       Show on cover &amp; PDF
                     </label>
                   </div>
-                  {config.showAboutThisBook ? (
-                    <div className="space-y-2">
-                      <input
-                        type="text"
-                        placeholder="Heading (e.g., About This Book)"
-                        value={config.aboutBookHeading ?? 'About This Book'}
-                        onChange={(e) => onUpdateConfig({ aboutBookHeading: e.target.value })}
-                        className="w-full h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded"
-                      />
-                      <textarea
-                        rows={3}
-                        placeholder="Write your back cover blurb here. It appears live on the preview AND in your exported Cover Wrap PDF."
-                        value={config.aboutBookText ?? ''}
-                        onChange={(e) => onUpdateConfig({ aboutBookText: e.target.value })}
-                        className="w-full p-2 text-xs bg-white border border-slate-300 rounded leading-relaxed"
-                      />
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-slate-500 leading-relaxed">
-                      Off by default — nothing is added to your back cover preview or exported PDF unless you turn this on and write a blurb.
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      placeholder="Heading (e.g., About This Book)"
+                      value={config.aboutBookHeading ?? 'About This Book'}
+                      onChange={(e) => onUpdateConfig({ aboutBookHeading: e.target.value })}
+                      className="w-full h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded"
+                    />
+                    <textarea
+                      rows={3}
+                      placeholder="Write your back cover blurb here. It appears live on the Back Cover preview above AND in your real Cover Wrap PDF."
+                      value={config.aboutBookText ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        onUpdateConfig({
+                          aboutBookText: val,
+                          ...(val.trim() ? { showAboutThisBook: true } : {}),
+                        });
+                      }}
+                      className="w-full p-2 text-xs bg-white border border-slate-300 rounded leading-relaxed"
+                    />
+                    <p className="text-[10.5px] text-slate-500">
+                      {showAbout
+                        ? 'Showing live on the Back Cover preview above and included in your Cover Wrap PDF.'
+                        : 'Leave blank (or uncheck above) to keep your Back Cover clean with zero blurb.'}
                     </p>
-                  )}
+                  </div>
                 </div>
 
                 <div className="bg-blue-50/50 border border-blue-200 rounded-md p-3.5 space-y-2">
@@ -1174,11 +1208,11 @@ export function CoverAndSpecsView({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
           {[
-            { tag: 'PAGE 1 · COVER', title: 'Front Cover', note: 'First project page → Cover Wrap Front panel (full bleed, no cut line).' },
-            { tag: 'PAGE 2 · COVER', title: 'Back Cover', note: 'Second project page → Cover Wrap Back panel + fixed 2.0×1.2" barcode.' },
-            { tag: 'PDF p. 1 · FRONT', title: 'First Interior Page', note: 'Right-hand page. Starts the Manuscript PDF cleanly.' },
-            { tag: 'PDF p. 2 · BACK', title: 'Blank Reverse', note: 'Pure white marker-bleed back (never shows a cut line).' },
-            { tag: 'PDF p. 3+ · MIX', title: 'Cutouts & Coloring', note: 'Cut lines ONLY on FRONT cutout sheets; coloring stays clean.' },
+            { tag: 'BOOK SPECS · FRONT', title: 'Front Cover', note: 'Edited strictly here in Book Specs → Cover Wrap Front panel (full bleed).' },
+            { tag: 'BOOK SPECS · BACK', title: 'Back Cover', note: 'Edited here with optional About This Book + fixed 2.0×1.2" barcode space.' },
+            { tag: 'PDF p. 1 · FRONT', title: 'Interior Page 1', note: 'Right-hand page. Cutout books CAN place a cut line here!' },
+            { tag: 'PDF p. 2 · BACK', title: 'Back Side Design', note: 'Keepsake pattern, custom image, or clean white bleed guard.' },
+            { tag: 'PDF p. 3+ · MIX', title: 'Interior Content', note: 'Cutouts, coloring, or full formatted story chapters with images.' },
             { tag: 'FINAL LEAF', title: 'Reserved KDP Barcode', note: 'Dedicated blank end leaf so new backs never push the barcode.' },
           ].map((step) => (
             <div key={step.tag} className="bg-white border border-slate-200 rounded-md p-3 flex flex-col items-center">

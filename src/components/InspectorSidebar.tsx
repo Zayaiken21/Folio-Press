@@ -1,10 +1,18 @@
 import { useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  BookOpen,
+  ImagePlus,
+  Italic,
   Pencil,
   Plus,
   RotateCw,
   Scissors,
   Trash2,
+  Type,
   Upload,
 } from 'lucide-react';
 import {
@@ -12,6 +20,7 @@ import {
   PAPER_SPECS,
   getAvailablePapers,
   getAvailableTrims,
+  type BackDesignId,
   type BindingType,
   type BookConfig,
   type BookFormatType,
@@ -20,16 +29,21 @@ import {
   type CutLineSide,
   type CutLineStyle,
   type CutLineWeight,
+  type FontFamilyId,
   type KdpMetrics,
   type PaperType,
   type ReadingDirection,
+  type TextAlignMode,
 } from '../lib/kdpSpecs';
 import {
+  BACK_DESIGN_OPTIONS,
+  FONT_FAMILY_OPTIONS,
+  TEXT_COLOR_SWATCHES,
   estimateImageDpi,
+  resolvePageTypography,
   type ActivityType,
   type BookPageItem,
   type ImageFitMode,
-  type PageRole,
 } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 
@@ -40,8 +54,11 @@ interface InspectorSidebarProps {
   onSwitchFormat: (formatType: BookFormatType) => void;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
-  onSetPageRole?: (id: string, role: PageRole) => void;
   onUploadForPage: (pageId: string) => void;
+  onUploadBackPageImage?: (pageId: string) => void;
+  onClearBackPageImage?: (pageId: string) => void;
+  onUploadStoryImage?: (pageId: string) => void;
+  onOpenStoryEditor?: (pageId: string) => void;
   onBulkUpload: () => void;
   onClearPageImage: (pageId: string) => void;
   onDeletePage: (pageId: string) => void;
@@ -56,8 +73,11 @@ export function InspectorSidebar({
   onSwitchFormat,
   onUpdateConfig,
   onUpdatePage,
-  onSetPageRole,
   onUploadForPage,
+  onUploadBackPageImage,
+  onClearBackPageImage,
+  onUploadStoryImage,
+  onOpenStoryEditor,
   onBulkUpload,
   onClearPageImage,
   onDeletePage,
@@ -738,21 +758,54 @@ export function InspectorSidebar({
               </div>
 
               {isCutoutFormat && (
-                <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
-                  <span className="flex items-center">
-                    <span className="font-medium text-slate-900">Flip side only (blank backs)</span>
-                    <InfoTip
-                      title="One-Sided Cutout Pages"
-                      description="Keeps every cutout strictly on the front/flip side facing you (right page for LTR, left page for RTL) with a blank reverse side so cutting or tearing never ruins the next page."
+                <div className="space-y-2.5">
+                  <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
+                    <span className="flex items-center">
+                      <span className="font-medium text-slate-900">1-sided cutout sheets (front + back)</span>
+                      <InfoTip
+                        title="One Physical Cutout Sheet = Front + Back"
+                        description="Puts your coloring or cutout art strictly on the FRONT side so cutting never ruins the next page, and prints your chosen Back Side Design (or blank white) on the reverse."
+                      />
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={config.singleSidedTearOut}
+                      onChange={(e) => onUpdateConfig({ singleSidedTearOut: e.target.checked })}
+                      className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
                     />
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={config.singleSidedTearOut}
-                    onChange={(e) => onUpdateConfig({ singleSidedTearOut: e.target.checked })}
-                    className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
-                  />
-                </label>
+                  </label>
+
+                  {config.singleSidedTearOut && (
+                    <div>
+                      <div className="flex items-center mb-1">
+                        <label htmlFor="default-back-design" className="text-[11px] font-medium text-slate-700">
+                          Default Back Side Design
+                        </label>
+                        <InfoTip
+                          title="Decorative Back for Cut-Out Sheets"
+                          description="Prints a gentle, marker-friendly design on the back of every cutout/coloring sheet so cut-outs look finished on both sides. Override any single page or upload custom back artwork under Selected Page."
+                        />
+                      </div>
+                      <select
+                        id="default-back-design"
+                        value={config.defaultBackDesign ?? 'frame_note'}
+                        onChange={(e) =>
+                          onUpdateConfig({ defaultBackDesign: e.target.value as BackDesignId })
+                        }
+                        className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
+                      >
+                        {BACK_DESIGN_OPTIONS.filter((o) => o.id !== 'custom_image').map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="text-[10.5px] text-slate-500 mt-1">
+                        Front = coloring/cutout art · Back = chosen design (no cut line).
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
 
               <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
@@ -770,6 +823,32 @@ export function InspectorSidebar({
                   className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
                 />
               </label>
+
+              <div>
+                <div className="flex items-center mb-1">
+                  <label htmlFor="default-book-font" className="text-[11px] font-medium text-slate-700">
+                    Default Interior Font
+                  </label>
+                  <InfoTip
+                    title="Book-Wide Interior Font"
+                    description="Sets the default font for titles, story text, and captions. Override any single page under Selected Page."
+                  />
+                </div>
+                <select
+                  id="default-book-font"
+                  value={config.defaultFontFamily ?? (config.formatType === 'regular' ? 'serif' : 'sans')}
+                  onChange={(e) =>
+                    onUpdateConfig({ defaultFontFamily: e.target.value as FontFamilyId })
+                  }
+                  className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
+                >
+                  {FONT_FAMILY_OPTIONS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </section>
 
             <hr className="border-slate-100" />
@@ -1026,58 +1105,35 @@ export function InspectorSidebar({
 
             <div className="space-y-3">
               {(activePage.kind === 'artwork' || activePage.kind === 'svg_activity') && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-medium text-slate-500 mb-1">
-                      Page Role
-                    </label>
-                    <select
-                      value={activePage.role ?? 'interior'}
-                      onChange={(e) => {
-                        const nextRole = e.target.value as PageRole;
-                        if (onSetPageRole) {
-                          onSetPageRole(activePage.id, nextRole);
-                        } else {
-                          onUpdatePage(activePage.id, { role: nextRole });
-                        }
-                      }}
-                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
-                    >
-                      <option value="interior">Interior Page</option>
-                      <option value="front_cover">Front Cover (p.1)</option>
-                      <option value="back_cover">Back Cover (p.2)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-medium text-slate-500 mb-1">
-                      Activity Type
-                    </label>
-                    <select
-                      value={activePage.activityType ?? (activePage.isTearOut ? 'cutout' : 'coloring')}
-                      onChange={(e) => {
-                        const nextType = e.target.value as ActivityType;
-                        onUpdatePage(activePage.id, {
-                          activityType: nextType,
-                          isTearOut: nextType === 'cutout' || nextType === 'cutout_and_color',
-                          isFrontPage: false,
-                          category:
-                            nextType === 'coloring'
-                              ? 'Coloring Sheet'
-                              : nextType === 'cutout_and_color'
-                              ? 'Cut & Color'
-                              : nextType === 'activity'
-                              ? 'Activity Sheet'
-                              : 'Cutout Sheet',
-                        });
-                      }}
-                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
-                    >
-                      <option value="cutout">Cutout</option>
-                      <option value="coloring">Coloring</option>
-                      <option value="cutout_and_color">Cut &amp; Color</option>
-                      <option value="activity">Activity</option>
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                    Activity Type
+                  </label>
+                  <select
+                    value={activePage.activityType ?? (activePage.isTearOut ? 'cutout' : 'coloring')}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ActivityType;
+                      onUpdatePage(activePage.id, {
+                        activityType: nextType,
+                        isTearOut: nextType === 'cutout' || nextType === 'cutout_and_color',
+                        isFrontPage: false,
+                        category:
+                          nextType === 'coloring'
+                            ? 'Coloring Sheet'
+                            : nextType === 'cutout_and_color'
+                            ? 'Cut & Color'
+                            : nextType === 'activity'
+                            ? 'Activity Sheet'
+                            : 'Cutout Sheet',
+                      });
+                    }}
+                    className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                  >
+                    <option value="cutout">Cutout</option>
+                    <option value="coloring">Coloring</option>
+                    <option value="cutout_and_color">Cut &amp; Color</option>
+                    <option value="activity">Activity</option>
+                  </select>
                 </div>
               )}
 
@@ -1085,10 +1141,10 @@ export function InspectorSidebar({
                 <div className="space-y-2">
                   <label className="flex items-center justify-between text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
-                      Front Page (no cut line)
+                      Clean Page (no cut line)
                       <InfoTip
-                        title="Clean Opening / Front Page"
-                        description="Hides all cutout perforation lines so any opening or title page prints cleanly like a published Amazon KDP book."
+                        title="Clean Opening / Feature Page"
+                        description="Hides cutout perforation lines on this specific interior page while keeping the rest of your cutout book active."
                       />
                     </span>
                     <input
@@ -1126,7 +1182,7 @@ export function InspectorSidebar({
                     />
                   </label>
                   <p className="text-[10.5px] text-slate-500 leading-snug">
-                    Cutout lines never appear on BACK pages, covers, or Coloring-only sheets.
+                    Covers live in Book Specs. Cutout lines appear on FRONT cutout &amp; cut-and-color pages (including interior p.1–2) — never on BACK pages or Coloring-only sheets.
                   </p>
                 </div>
               )}
@@ -1146,18 +1202,38 @@ export function InspectorSidebar({
               </div>
 
               {activePage.kind === 'story_text' ? (
-                <div>
-                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Chapter / Story Text
-                  </label>
-                  <textarea
-                    rows={8}
-                    value={activePage.bodyText || ''}
-                    onChange={(e) =>
-                      onUpdatePage(activePage.id, { bodyText: e.target.value })
-                    }
-                    className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
-                  />
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onOpenStoryEditor?.(activePage.id)}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                    Open Full Story Editor
+                  </button>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Chapter / Story Text
+                    </label>
+                    <textarea
+                      rows={6}
+                      value={activePage.bodyText || ''}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { bodyText: e.target.value })
+                      }
+                      className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onUploadStoryImage?.(activePage.id)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                    >
+                      <ImagePlus className="w-3 h-3" aria-hidden="true" />
+                      {activePage.storyImageUrl ? 'Replace Story Image' : 'Add Image to Story'}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div>
@@ -1175,37 +1251,235 @@ export function InspectorSidebar({
                   />
                 </div>
               )}
-              {isCutoutFormat && config.singleSidedTearOut && (activePage.isTearOut || activePage.isFrontPage || Boolean(activePage.backText)) && (
-                <div className="pt-2 border-t border-slate-100 space-y-2">
-                  <div className="flex items-center">
-                    <span className="text-xs font-semibold text-slate-900">Back Side Words</span>
-                    <InfoTip
-                      title="Reverse (BACK) Page Text"
-                      description="Optional dedication, verse, or author note printed centered on the BACK side of this cutout sheet (leave blank for pure marker bleed protection)."
+
+              {/* Per-Page Font & Text Style Editor (Every Page!) */}
+              {(() => {
+                const typo = resolvePageTypography(activePage, config);
+                const patchTypo = (patch: Partial<typeof typo>) => {
+                  onUpdatePage(activePage.id, {
+                    typography: { ...typo, ...patch },
+                  });
+                };
+                return (
+                  <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center gap-1.5">
+                      <Type className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                      <span className="text-xs font-semibold text-slate-900">Font &amp; Text Style</span>
+                    </div>
+
+                    <select
+                      aria-label="Page font family"
+                      value={typo.fontFamily}
+                      onChange={(e) => patchTypo({ fontFamily: e.target.value as FontFamilyId })}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                    >
+                      {FONT_FAMILY_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[10.5px] text-slate-600">
+                        <span className="block mb-0.5">Heading (pt)</span>
+                        <input
+                          type="number"
+                          min={8}
+                          max={40}
+                          value={typo.titleSizePt}
+                          onChange={(e) =>
+                            patchTypo({ titleSizePt: Math.min(40, Math.max(8, Number(e.target.value) || 18)) })
+                          }
+                          className="w-full h-8 px-2 font-mono text-xs border border-slate-300 rounded-md"
+                        />
+                      </label>
+                      <label className="text-[10.5px] text-slate-600">
+                        <span className="block mb-0.5">Body / Caption (pt)</span>
+                        <input
+                          type="number"
+                          min={7.5}
+                          max={24}
+                          step={0.5}
+                          value={typo.bodySizePt}
+                          onChange={(e) =>
+                            patchTypo({ bodySizePt: Math.min(24, Math.max(7.5, Number(e.target.value) || 11.5)) })
+                          }
+                          className="w-full h-8 px-2 font-mono text-xs border border-slate-300 rounded-md"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="inline-flex items-center rounded border border-slate-300 bg-white overflow-hidden">
+                        <button
+                          type="button"
+                          aria-label="Bold"
+                          onClick={() => patchTypo({ isBold: !typo.isBold })}
+                          className={`p-1.5 ${typo.isBold ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
+                        >
+                          <Bold className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Italic"
+                          onClick={() => patchTypo({ isItalic: !typo.isItalic })}
+                          className={`p-1.5 border-l border-slate-200 ${typo.isItalic ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
+                        >
+                          <Italic className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      <div className="inline-flex items-center rounded border border-slate-300 bg-white overflow-hidden">
+                        {([
+                          ['left', AlignLeft],
+                          ['center', AlignCenter],
+                          ['right', AlignRight],
+                        ] as Array<[TextAlignMode, typeof AlignLeft]>).map(([mode, Icon]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-label={`Align ${mode}`}
+                            onClick={() => patchTypo({ textAlign: mode })}
+                            className={`p-1.5 ${mode !== 'left' ? 'border-l border-slate-200' : ''} ${
+                              typo.textAlign === mode ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10.5px] text-slate-500 mr-1">Ink</span>
+                      {TEXT_COLOR_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.label}
+                          onClick={() => patchTypo({ textColor: sw.hex })}
+                          style={{ backgroundColor: sw.hex }}
+                          className={`w-4 h-4 rounded-full border ${
+                            typo.textColor.toLowerCase() === sw.hex.toLowerCase()
+                              ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
+                              : 'border-slate-300'
+                          }`}
+                        />
+                      ))}
+                    </div>
+
+                    {activePage.kind === 'story_text' && (
+                      <div>
+                        <div className="flex justify-between text-[10.5px] text-slate-600 mb-0.5">
+                          <span>Line Spacing</span>
+                          <span className="font-mono text-slate-900 tabular-nums">
+                            {typo.lineHeight.toFixed(2)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1.15}
+                          max={2.0}
+                          step={0.05}
+                          value={typo.lineHeight}
+                          onChange={(e) => patchTypo({ lineHeight: Number(e.target.value) })}
+                          className="w-full accent-blue-700"
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+              {isCutoutFormat &&
+                config.singleSidedTearOut &&
+                activePage.role !== 'front_cover' &&
+                activePage.role !== 'back_cover' &&
+                activePage.kind !== 'story_text' &&
+                activePage.kind !== 'title' && (
+                  <div className="pt-2.5 border-t border-slate-100 space-y-2.5">
+                    <div className="flex items-center">
+                      <span className="text-xs font-semibold text-slate-900">Back Side Design &amp; Note</span>
+                      <InfoTip
+                        title="Finished Reverse Side for This Cut-Out"
+                        description="Choose a gentle keepsake pattern, upload custom back-side artwork (like a card back or pattern), or add centered words printed on the back of this exact sheet. No cut line prints on the back."
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                        Design on Reverse Side
+                      </label>
+                      <select
+                        aria-label="Back side design"
+                        value={
+                          activePage.backImageUrl
+                            ? 'custom_image'
+                            : activePage.backDesign ?? ''
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          if (val === '') {
+                            onUpdatePage(activePage.id, { backDesign: undefined });
+                          } else {
+                            onUpdatePage(activePage.id, { backDesign: val as BackDesignId });
+                          }
+                        }}
+                        className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                      >
+                        <option value="">Use Book Default ({BACK_DESIGN_OPTIONS.find((o) => o.id === (config.defaultBackDesign ?? 'frame_note'))?.label})</option>
+                        {BACK_DESIGN_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {(activePage.backDesign === 'custom_image' || activePage.backImageUrl) && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onUploadBackPageImage?.(activePage.id)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                        >
+                          <Upload className="w-3 h-3" />
+                          {activePage.backImageUrl ? 'Replace Back Art' : 'Upload Back Art'}
+                        </button>
+                        {activePage.backImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => onClearBackPageImage?.(activePage.id)}
+                            className="px-2.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 border border-slate-200 rounded-md"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      aria-label="Back side heading"
+                      placeholder="Optional heading (e.g., Created With Love)"
+                      value={activePage.backHeading || ''}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { backHeading: e.target.value })
+                      }
+                      className="w-full h-8 px-2.5 text-xs font-medium border border-slate-300 rounded-md"
+                    />
+                    <textarea
+                      rows={4}
+                      aria-label="Back side message"
+                      placeholder="Optional dedication, Bible verse, or craft instructions printed on the back..."
+                      value={activePage.backText || ''}
+                      onChange={(e) =>
+                        onUpdatePage(activePage.id, { backText: e.target.value })
+                      }
+                      className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
                     />
                   </div>
-                  <input
-                    type="text"
-                    aria-label="Back side heading"
-                    placeholder="Heading (e.g., Dedication)"
-                    value={activePage.backHeading || ''}
-                    onChange={(e) =>
-                      onUpdatePage(activePage.id, { backHeading: e.target.value })
-                    }
-                    className="w-full h-8 px-2.5 text-xs font-medium border border-slate-300 rounded-md"
-                  />
-                  <textarea
-                    rows={6}
-                    aria-label="Back side message"
-                    placeholder="Leave blank for a pure white reverse page, or type words to print centered on the back..."
-                    value={activePage.backText || ''}
-                    onChange={(e) =>
-                      onUpdatePage(activePage.id, { backText: e.target.value })
-                    }
-                    className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
-                  />
-                </div>
-              )}
+                )}
             </div>
           </div>
         ) : (

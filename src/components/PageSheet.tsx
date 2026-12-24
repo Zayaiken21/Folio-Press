@@ -3,8 +3,11 @@ import { ImagePlus } from 'lucide-react';
 import type { BookConfig, CutLineWeight, KdpMetrics } from '../lib/kdpSpecs';
 import {
   buildActivitySvgMarkup,
+  buildBackDesignSvgMarkup,
   computePageBoxIn,
+  getCssFontFamily,
   isReservedBarcodeLeaf,
+  resolvePageTypography,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 
@@ -149,6 +152,8 @@ export function PageSheet({
   const cutLineBottom = heightPx - bottomPx;
   const scissorSizePx = Math.max(14, Math.min(28, 0.36 * scale));
   const isRotatedQuarter = ((page.item.imageRotation || 0) % 180 + 180) % 180 === 90;
+  const typo = resolvePageTypography(page.item, config);
+  const cssFont = getCssFontFamily(typo.fontFamily);
 
   return (
     <div
@@ -183,6 +188,7 @@ export function PageSheet({
             left: safeLeftPx,
             right: safeRightPx,
             padding: Math.max(8, 0.26 * scale),
+            fontFamily: cssFont,
           }}
           className={`absolute flex flex-col items-center justify-between text-center ${
             config.formatType === 'regular' ? '' : 'border border-slate-900'
@@ -190,16 +196,21 @@ export function PageSheet({
         >
           <div className="pt-[18%]">
             <p
-              style={{ fontSize: ptToPx(26) }}
-              className="font-display font-bold text-slate-900 leading-tight text-balance"
+              style={{
+                fontSize: ptToPx(typo.titleSizePt),
+                color: typo.textColor,
+                fontStyle: typo.isItalic ? 'italic' : 'normal',
+              }}
+              className="font-bold leading-tight text-balance"
             >
               {config.title || 'My Book'}
             </p>
             {config.subtitle && (
               <p
                 style={{
-                  fontSize: ptToPx(13),
+                  fontSize: ptToPx(Math.max(10, typo.bodySizePt + 1.5)),
                   marginTop: Math.max(3, 0.12 * scale),
+                  fontStyle: typo.isItalic ? 'italic' : 'normal',
                 }}
                 className="text-slate-600 leading-snug max-w-[90%] mx-auto"
               >
@@ -238,103 +249,227 @@ export function PageSheet({
         </div>
       )}
 
-      {/* Regular / Story Text Page */}
-      {page.item.kind === 'story_text' && (
-        <div
-          style={{
-            top: topPx,
-            bottom: bottomPx,
-            left: safeLeftPx,
-            right: safeRightPx,
-            padding: Math.max(4, 0.1 * scale),
-          }}
-          className="absolute flex flex-col overflow-hidden"
-        >
-          <p
-            style={{ fontSize: ptToPx(20) }}
-            className="font-display font-bold text-slate-900 pb-2 border-b border-slate-200"
-          >
-            {page.item.title || 'Chapter'}
-          </p>
-          <p
-            style={{
-              fontSize: ptToPx(11.5),
-              marginTop: Math.max(4, 0.18 * scale),
-            }}
-            className="text-slate-700 leading-relaxed whitespace-pre-wrap overflow-hidden"
-          >
-            {page.item.bodyText || ''}
-          </p>
-        </div>
-      )}
+      {/* Regular / Story Text Page (Full Typography + Inline Story Image) */}
+      {page.item.kind === 'story_text' && (() => {
+        const hasStoryImg = Boolean(page.item.storyImageUrl);
+        const imgPos = page.item.storyImagePosition ?? 'top';
+        const imgWidthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
+        const rawBody = page.item.bodyText || '';
+        const paras = rawBody.split(/\n{2,}/);
+        const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
+        const topText = paras.slice(0, splitIdx).join('\n\n');
+        const bottomText = paras.slice(splitIdx).join('\n\n');
 
-      {/* Backing / Reverse Sheet (dedication text or blank bleed-protection side) */}
-      {page.item.kind === 'backing' && (
+        const textStyle = {
+          fontSize: ptToPx(typo.bodySizePt),
+          lineHeight: typo.lineHeight,
+          color: typo.textColor,
+          textAlign: typo.textAlign as 'left' | 'center' | 'right',
+          fontWeight: typo.isBold ? 700 : 400,
+          fontStyle: typo.isItalic ? 'italic' : 'normal',
+        };
+
+        const renderStoryImg = () =>
+          hasStoryImg ? (
+            <div
+              style={{
+                width: `${imgWidthPct}%`,
+                marginTop: Math.max(3, 0.1 * scale),
+                marginBottom: Math.max(3, 0.1 * scale),
+              }}
+              className="mx-auto shrink-0 flex flex-col items-center"
+            >
+              <img
+                src={page.item.storyImageUrl}
+                alt={page.item.storyImageCaption || page.item.title || 'Story illustration'}
+                referrerPolicy="no-referrer"
+                style={{ maxHeight: Math.max(24, frameHIn * 0.48 * scale) }}
+                className="w-full object-contain bg-white rounded-[2px]"
+              />
+              {page.item.storyImageCaption?.trim() && !compact && (
+                <p
+                  style={{ fontSize: ptToPx(Math.max(8, typo.bodySizePt - 2)) }}
+                  className="text-slate-500 italic text-center mt-1 leading-snug"
+                >
+                  {page.item.storyImageCaption.trim()}
+                </p>
+              )}
+            </div>
+          ) : null;
+
+        return (
+          <div
+            style={{
+              top: topPx,
+              bottom: bottomPx,
+              left: safeLeftPx,
+              right: safeRightPx,
+              padding: Math.max(3, 0.1 * scale),
+              fontFamily: cssFont,
+            }}
+            className="absolute flex flex-col overflow-hidden"
+          >
+            {page.item.title?.trim() && (
+              <p
+                style={{
+                  fontSize: ptToPx(typo.titleSizePt),
+                  color: typo.textColor,
+                  textAlign: typo.textAlign,
+                  fontStyle: typo.isItalic ? 'italic' : 'normal',
+                  marginBottom: Math.max(3, 0.12 * scale),
+                  paddingBottom: Math.max(2, 0.06 * scale),
+                }}
+                className="font-bold border-b border-slate-200 leading-tight shrink-0"
+              >
+                {page.item.title.trim()}
+              </p>
+            )}
+
+            {hasStoryImg && imgPos === 'top' && (
+              <>
+                {renderStoryImg()}
+                <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
+                  {rawBody}
+                </p>
+              </>
+            )}
+
+            {hasStoryImg && imgPos === 'middle' && (
+              <div className="flex flex-col overflow-hidden flex-1">
+                <p style={textStyle} className="whitespace-pre-wrap shrink-0">
+                  {topText}
+                </p>
+                {renderStoryImg()}
+                <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
+                  {bottomText}
+                </p>
+              </div>
+            )}
+
+            {hasStoryImg && imgPos === 'bottom' && (
+              <div className="flex flex-col overflow-hidden flex-1">
+                <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
+                  {rawBody}
+                </p>
+                {renderStoryImg()}
+              </div>
+            )}
+
+            {!hasStoryImg && (
+              <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
+                {rawBody}
+              </p>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Backing / Reverse Sheet (decorative pattern, custom back image, keepsake text, or blank bleed guard) */}
+      {page.item.kind === 'backing' && !isReservedBarcodeLeaf(page) && (
         <div
           style={{
             top: topPx,
             bottom: bottomPx,
             left: safeLeftPx,
             right: safeRightPx,
-            padding: compact ? 2 : `${Math.max(12, 0.55 * scale)}px ${Math.max(10, 0.45 * scale)}px`,
           }}
-          className="absolute flex flex-col items-center justify-center text-center"
+          className="absolute flex flex-col items-center justify-center text-center overflow-hidden"
         >
-          {page.item.bodyText?.trim() ? (
-            compact ? (
-              <div className="flex flex-col items-center gap-[2px] px-1">
-                <div className="w-4 h-[1px] bg-slate-500" />
-                <div className="w-6 h-[1px] bg-slate-300" />
-                <div className="w-5 h-[1px] bg-slate-300" />
-                <div className="w-6 h-[1px] bg-slate-300" />
-                <div className="w-4 h-[1px] bg-slate-500" />
-              </div>
-            ) : (
-              <div className="max-w-[82%] flex flex-col items-center">
-                <div
-                  style={{ width: Math.max(24, 0.9 * scale), marginBottom: Math.max(6, 0.2 * scale) }}
-                  className="h-px bg-slate-400"
-                  aria-hidden="true"
-                />
-                {page.item.title?.trim() && (
-                  <p
-                    style={{
-                      fontSize: ptToPx(16),
-                      marginBottom: Math.max(6, 0.26 * scale),
-                      letterSpacing: '0.12em',
-                    }}
-                    className="font-serif font-bold uppercase text-slate-900"
-                  >
-                    {page.item.title.trim()}
-                  </p>
+          {(() => {
+            const backDesign = page.item.backDesign ?? 'blank';
+            const hasBackImage = Boolean(page.item.backImageUrl);
+            const isSpacer = page.item.id.startsWith('auto-pad-before-');
+            const backSvg =
+              !isSpacer && !hasBackImage && backDesign !== 'blank' && backDesign !== 'custom_image'
+                ? buildBackDesignSvgMarkup(backDesign)
+                : '';
+            const hasPattern = Boolean(backSvg);
+            const hasBody = Boolean(page.item.bodyText?.trim());
+
+            return (
+              <>
+                {hasBackImage && (
+                  <img
+                    src={page.item.backImageUrl}
+                    alt={page.item.title || 'Back side design'}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-contain bg-white"
+                  />
                 )}
-                <div
-                  style={{
-                    fontSize: ptToPx(13.5),
-                    lineHeight: 1.44,
-                  }}
-                  className="font-serif text-slate-800 whitespace-pre-line text-balance"
-                >
-                  {page.item.bodyText.trim()}
-                </div>
-                <div
-                  style={{ width: Math.max(24, 0.9 * scale), marginTop: Math.max(8, 0.28 * scale) }}
-                  className="h-px bg-slate-400"
-                  aria-hidden="true"
-                />
-              </div>
-            )
-          ) : (
-            !compact &&
-            isCutoutMode && (
-              <span
-                style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
-                className="text-slate-400 font-medium"
-              >
-                Blank Reverse Side
-              </span>
-            )
-          )}
+                {hasPattern && (
+                  <img
+                    src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(backSvg)}`}
+                    alt={page.item.title || 'Back side pattern'}
+                    className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+                  />
+                )}
+                {hasBody ? (
+                  compact ? (
+                    <div className="relative z-10 flex flex-col items-center gap-[2px] px-1 bg-white/90 rounded-[2px] py-[2px]">
+                      <div className="w-4 h-[1px] bg-slate-500" />
+                      <div className="w-6 h-[1px] bg-slate-300" />
+                      <div className="w-5 h-[1px] bg-slate-300" />
+                      <div className="w-6 h-[1px] bg-slate-300" />
+                      <div className="w-4 h-[1px] bg-slate-500" />
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        padding: `${Math.max(10, 0.34 * scale)}px ${Math.max(10, 0.38 * scale)}px`,
+                      }}
+                      className={`relative z-10 max-w-[82%] flex flex-col items-center rounded-sm ${
+                        hasPattern || hasBackImage ? 'bg-white/92 border border-slate-200/90' : ''
+                      }`}
+                    >
+                      <div
+                        style={{ width: Math.max(24, 0.9 * scale), marginBottom: Math.max(6, 0.2 * scale) }}
+                        className="h-px bg-slate-400"
+                        aria-hidden="true"
+                      />
+                      {page.item.title?.trim() && (
+                        <p
+                          style={{
+                            fontSize: ptToPx(16),
+                            marginBottom: Math.max(6, 0.26 * scale),
+                            letterSpacing: '0.12em',
+                          }}
+                          className="font-serif font-bold uppercase text-slate-900"
+                        >
+                          {page.item.title.trim()}
+                        </p>
+                      )}
+                      <div
+                        style={{
+                          fontSize: ptToPx(13.5),
+                          lineHeight: 1.44,
+                        }}
+                        className="font-serif text-slate-800 whitespace-pre-line text-balance"
+                      >
+                        {page.item.bodyText!.trim()}
+                      </div>
+                      <div
+                        style={{ width: Math.max(24, 0.9 * scale), marginTop: Math.max(8, 0.28 * scale) }}
+                        className="h-px bg-slate-400"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  )
+                ) : (
+                  !compact &&
+                  !hasBackImage &&
+                  !hasPattern &&
+                  isCutoutMode && (
+                    <span
+                      style={{ fontSize: Math.max(8, Math.min(11, 0.125 * scale)) }}
+                      className="text-slate-400 font-medium"
+                    >
+                      Blank Reverse Side
+                    </span>
+                  )
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -473,16 +608,20 @@ export function PageSheet({
             </div>
           )}
 
-          {/* Optional Clean Editorial Title / Caption (matches pdfExport.ts pt sizes 1:1) */}
+          {/* Optional Clean Editorial Title / Caption (matches pdfExport.ts pt sizes & font 1:1) */}
           {renderHeader && (
             <div
               style={{
                 top: topPx + 0.08 * scale,
                 left: boxLeftPx + 2,
                 width: Math.max(0, boxWidthPx - 4),
-                fontSize: ptToPx(9.5),
+                fontSize: ptToPx(Math.min(14, Math.max(8, typo.titleSizePt))),
+                fontFamily: cssFont,
+                color: typo.textColor,
+                textAlign: typo.textAlign,
+                fontStyle: typo.isItalic ? 'italic' : 'normal',
               }}
-              className="absolute pb-0.5 border-b border-slate-200 text-slate-900 font-semibold truncate pointer-events-none"
+              className="absolute pb-0.5 border-b border-slate-200 font-bold truncate pointer-events-none"
             >
               {page.item.title}
             </div>
@@ -494,12 +633,20 @@ export function PageSheet({
                 bottom: bottomPx + 0.08 * scale,
                 left: boxLeftPx + 2,
                 width: Math.max(0, boxWidthPx - 4),
-                fontSize: ptToPx(config.formatType === 'kids_story' ? 10.5 : 8.5),
+                fontSize: ptToPx(
+                  config.formatType === 'kids_story'
+                    ? Math.min(15, Math.max(8.5, typo.bodySizePt))
+                    : Math.min(13, Math.max(7.5, typo.bodySizePt))
+                ),
+                fontFamily: cssFont,
+                color: typo.textColor,
+                fontStyle: typo.isItalic ? 'italic' : 'normal',
+                fontWeight: typo.isBold ? 700 : 500,
               }}
               className={`absolute text-center truncate pointer-events-none ${
                 renderStoryCaption
-                  ? 'font-medium text-slate-900 bg-white/90 px-2 py-0.5 rounded-xs'
-                  : 'pt-0.5 border-t border-slate-200 text-slate-600'
+                  ? 'bg-white/90 px-2 py-0.5 rounded-xs'
+                  : 'pt-0.5 border-t border-slate-200'
               }`}
             >
               {page.item.caption}

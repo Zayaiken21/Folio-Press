@@ -5,9 +5,12 @@ import {
   getAvailableTrims,
   getMaxPages,
   getMinPages,
+  type BackDesignId,
   type BookConfig,
   type BookFormatType,
+  type FontFamilyId,
   type KdpMetrics,
+  type PageTypography,
 } from './kdpSpecs';
 
 export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
@@ -56,9 +59,232 @@ export interface BookPageItem {
   showHeaderText: boolean;
   // When true, never draw a cutout perforation line on this page (used for clean opening pages)
   isFrontPage?: boolean;
-  // Optional printed text on the reverse (BACK) side when single-sided mode is active
+  // Optional printed text & decorative design on the reverse (BACK) side when single-sided mode is active
   backHeading?: string;
   backText?: string;
+  backDesign?: BackDesignId;
+  backImageUrl?: string;
+  // Per-page font & text style overrides (synced 1:1 with preview & PDF export)
+  typography?: PageTypography;
+  // Inline story image support for story_text pages (regular & kids story books)
+  storyImageUrl?: string;
+  storyImageCaption?: string;
+  storyImagePosition?: 'top' | 'middle' | 'bottom';
+  storyImageWidthPct?: number; // 40..100
+  storyImageNaturalWidth?: number;
+  storyImageNaturalHeight?: number;
+}
+
+export const FONT_FAMILY_OPTIONS: Array<{
+  id: FontFamilyId;
+  label: string;
+  shortLabel: string;
+  pdfFont: 'times' | 'helvetica' | 'courier';
+  cssStack: string;
+}> = [
+  {
+    id: 'serif',
+    label: 'Classic Book Serif',
+    shortLabel: 'Serif',
+    pdfFont: 'times',
+    cssStack: '"Times New Roman", Georgia, Cambria, serif',
+  },
+  {
+    id: 'sans',
+    label: 'Clean Modern Sans',
+    shortLabel: 'Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"Plus Jakarta Sans", Helvetica, Arial, sans-serif',
+  },
+  {
+    id: 'mono',
+    label: 'Typewriter Mono',
+    shortLabel: 'Mono',
+    pdfFont: 'courier',
+    cssStack: '"JetBrains Mono", "Courier New", monospace',
+  },
+];
+
+export const TEXT_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: '#0f172a', label: 'Ink Black' },
+  { hex: '#334155', label: 'Slate Gray' },
+  { hex: '#1e3a8a', label: 'Story Navy' },
+  { hex: '#7c2d12', label: 'Warm Sepia' },
+  { hex: '#065f46', label: 'Forest Green' },
+  { hex: '#6b21a8', label: 'Plum' },
+];
+
+export function getPdfFontFamily(font?: FontFamilyId): 'times' | 'helvetica' | 'courier' {
+  if (font === 'times' as unknown as FontFamilyId || font === 'serif') return 'times';
+  if (font === 'mono') return 'courier';
+  return 'helvetica';
+}
+
+export function getCssFontFamily(font?: FontFamilyId): string {
+  return FONT_FAMILY_OPTIONS.find((f) => f.id === (font ?? 'sans'))?.cssStack ?? FONT_FAMILY_OPTIONS[1].cssStack;
+}
+
+export function hexToRgbTuple(hex?: string): [number, number, number] {
+  const cleaned = (hex || '#0f172a').replace('#', '').trim();
+  if (cleaned.length !== 6) return [15, 23, 42];
+  const r = parseInt(cleaned.slice(0, 2), 16);
+  const g = parseInt(cleaned.slice(2, 4), 16);
+  const b = parseInt(cleaned.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return [15, 23, 42];
+  return [r, g, b];
+}
+
+export function resolvePageTypography(
+  page: BookPageItem,
+  config: BookConfig
+): Required<PageTypography> {
+  const fallbackFamily: FontFamilyId =
+    config.defaultFontFamily ?? (config.formatType === 'regular' ? 'serif' : 'sans');
+  const t = page.typography;
+  return {
+    fontFamily: t?.fontFamily ?? fallbackFamily,
+    titleSizePt: t?.titleSizePt ?? (page.kind === 'title' ? 26 : page.kind === 'story_text' ? 20 : 10),
+    bodySizePt: t?.bodySizePt ?? (page.kind === 'story_text' ? 11.5 : page.kind === 'backing' ? 13.5 : 9),
+    textAlign: t?.textAlign ?? (page.kind === 'story_text' ? 'left' : 'center'),
+    textColor: t?.textColor ?? '#0f172a',
+    isBold: t?.isBold ?? false,
+    isItalic: t?.isItalic ?? false,
+    lineHeight: t?.lineHeight ?? 1.45,
+  };
+}
+
+export const BACK_DESIGN_OPTIONS: Array<{
+  id: BackDesignId;
+  label: string;
+  shortDesc: string;
+}> = [
+  { id: 'frame_note', label: 'Artist Keepsake Card', shortDesc: 'Decorative frame with Created By / Date lines' },
+  { id: 'stars', label: 'Starry Keepsake Pattern', shortDesc: 'Gentle outline stars inside a clean border' },
+  { id: 'polka', label: 'Soft Polka Dots', shortDesc: 'Minimal print-safe dot pattern' },
+  { id: 'hearts', label: 'Outline Hearts Pattern', shortDesc: 'Sweet repeating hearts for gift cutouts' },
+  { id: 'grid', label: 'Craft Sketch Grid', shortDesc: 'Subtle square grid for notes & doodles' },
+  { id: 'rays', label: 'Sunburst Emblem Frame', shortDesc: 'Soft corner rays around a clean center badge' },
+  { id: 'custom_image', label: 'Custom Back Image', shortDesc: 'Upload your own back-side artwork for this sheet' },
+  { id: 'blank', label: 'Blank White (Bleed Guard)', shortDesc: 'Pure white reverse side for heavy markers' },
+];
+
+export function getBackDesignLabel(id: BackDesignId | undefined): string {
+  return BACK_DESIGN_OPTIONS.find((o) => o.id === (id ?? 'blank'))?.label ?? 'Blank White';
+}
+
+export function buildBackDesignSvgMarkup(designId: BackDesignId): string {
+  const stroke = '#cbd5e1';
+  const accent = '#94a3b8';
+
+  switch (designId) {
+    case 'frame_note':
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect x="24" y="24" width="552" height="752" rx="22" stroke="${accent}" stroke-width="2.5" stroke-dasharray="10 8"/>
+        <rect x="40" y="40" width="520" height="720" rx="14" stroke="${stroke}" stroke-width="1.5"/>
+        <circle cx="300" cy="116" r="24" stroke="${accent}" stroke-width="2"/>
+        <path d="M300 98 L305 110 L318 111 L308 119 L311 132 L300 125 L289 132 L292 119 L282 111 L295 110 Z" stroke="${accent}" stroke-width="1.6" fill="none"/>
+        <text x="300" y="182" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="22" font-weight="700" letter-spacing="2" fill="#475569">MY CUT-OUT CREATION</text>
+        <line x1="150" y1="204" x2="450" y2="204" stroke="${stroke}" stroke-width="1.5"/>
+        <text x="90" y="542" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="600" letter-spacing="1.2" fill="#64748b">CREATED BY</text>
+        <line x1="90" y1="576" x2="510" y2="576" stroke="${accent}" stroke-width="1.5"/>
+        <text x="90" y="628" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="600" letter-spacing="1.2" fill="#64748b">DATE</text>
+        <line x1="90" y1="662" x2="280" y2="662" stroke="${accent}" stroke-width="1.5"/>
+        <text x="320" y="628" font-family="Plus Jakarta Sans, sans-serif" font-size="14" font-weight="600" letter-spacing="1.2" fill="#64748b">FAVORITE COLOR</text>
+        <line x1="320" y1="662" x2="510" y2="662" stroke="${accent}" stroke-width="1.5"/>
+        <text x="300" y="726" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" letter-spacing="1.5" fill="#94a3b8">COLOR FRONT · CUT OUT &amp; DISPLAY</text>
+      </svg>`;
+
+    case 'stars': {
+      const stars: string[] = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 6; c++) {
+          const cx = 74 + c * 90 + (r % 2 === 1 ? 26 : 0);
+          const cy = 84 + r * 88;
+          if (cx > 540 || cy > 740) continue;
+          const sz = (r + c) % 3 === 0 ? 15 : 10;
+          const pts = Array.from({ length: 10 }, (_, k) => {
+            const ang = (k * Math.PI) / 5 - Math.PI / 2;
+            const rad = k % 2 === 0 ? sz : sz * 0.45;
+            return `${(cx + Math.cos(ang) * rad).toFixed(1)},${(cy + Math.sin(ang) * rad).toFixed(1)}`;
+          }).join(' ');
+          stars.push(`<polygon points="${pts}" stroke="${accent}" stroke-width="1.6" fill="none"/>`);
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect x="24" y="24" width="552" height="752" rx="18" stroke="${accent}" stroke-width="2"/>
+        ${stars.join('')}
+      </svg>`;
+    }
+
+    case 'polka': {
+      const dots: string[] = [];
+      for (let r = 0; r < 11; r++) {
+        for (let c = 0; c < 8; c++) {
+          const cx = 64 + c * 68 + (r % 2 === 1 ? 20 : 0);
+          const cy = 68 + r * 66;
+          if (cx > 552 || cy > 750) continue;
+          dots.push(`<circle cx="${cx}" cy="${cy}" r="7.5" stroke="${accent}" stroke-width="1.5" fill="none"/>`);
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect x="24" y="24" width="552" height="752" rx="18" stroke="${accent}" stroke-width="2"/>
+        ${dots.join('')}
+      </svg>`;
+    }
+
+    case 'hearts': {
+      const hearts: string[] = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 6; c++) {
+          const cx = 74 + c * 90 + (r % 2 === 1 ? 22 : 0);
+          const cy = 88 + r * 86;
+          if (cx > 540 || cy > 736) continue;
+          hearts.push(`<path d="M${cx} ${cy + 12} C${cx - 16} ${cy} ${cx - 18} ${cy - 14} ${cx - 7} ${cy - 14} C${cx - 2} ${cy - 14} ${cx} ${cy - 9} ${cx} ${cy - 9} C${cx} ${cy - 9} ${cx + 2} ${cy - 14} ${cx + 7} ${cy - 14} C${cx + 18} ${cy - 14} ${cx + 16} ${cy} ${cx} ${cy + 12} Z" stroke="${accent}" stroke-width="1.6" fill="none"/>`);
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect x="24" y="24" width="552" height="752" rx="18" stroke="${accent}" stroke-width="2"/>
+        ${hearts.join('')}
+      </svg>`;
+    }
+
+    case 'grid': {
+      const lines: string[] = [];
+      for (let x = 60; x <= 540; x += 32) {
+        lines.push(`<line x1="${x}" y1="60" x2="${x}" y2="740" stroke="${stroke}" stroke-width="1"/>`);
+      }
+      for (let y = 60; y <= 740; y += 32) {
+        lines.push(`<line x1="60" y1="${y}" x2="540" y2="${y}" stroke="${stroke}" stroke-width="1"/>`);
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect x="28" y="28" width="544" height="744" rx="14" stroke="${accent}" stroke-width="2"/>
+        ${lines.join('')}
+        <text x="300" y="762" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="10.5" letter-spacing="1.5" fill="#94a3b8">DOODLE &amp; NOTE GRID</text>
+      </svg>`;
+    }
+
+    case 'rays': {
+      const rays: string[] = [];
+      for (let i = 0; i < 24; i++) {
+        const ang = (i * 2 * Math.PI) / 24;
+        const x1 = 300 + Math.cos(ang) * 110;
+        const y1 = 400 + Math.sin(ang) * 110;
+        const x2 = 300 + Math.cos(ang) * 420;
+        const y2 = 400 + Math.sin(ang) * 420;
+        rays.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${stroke}" stroke-width="1.5"/>`);
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <defs><clipPath id="rayClip"><rect x="28" y="28" width="544" height="744" rx="20"/></clipPath></defs>
+        <g clip-path="url(#rayClip)">${rays.join('')}</g>
+        <rect x="28" y="28" width="544" height="744" rx="20" stroke="${accent}" stroke-width="2.5"/>
+        <circle cx="300" cy="400" r="108" stroke="${accent}" stroke-width="2.2" fill="#ffffff"/>
+        <circle cx="300" cy="400" r="94" stroke="${stroke}" stroke-width="1.2" stroke-dasharray="6 5" fill="none"/>
+      </svg>`;
+    }
+
+    default:
+      return '';
+  }
 }
 
 export interface PageBoxIn {
@@ -113,6 +339,7 @@ export function shouldShowCutoutLine(
   if (page.item.activityType === 'coloring') return false;
   if (!page.item.isTearOut) return false;
   // CRITICAL: NEVER draw cutout line on BACK pages — strictly FRONT side only!
+  // Covers live strictly in Book Specs now, so interior Page 1 & 2 CAN be cut in cutout books.
   return isPageOnFrontSide(page.side, config.readingDirection);
 }
 
@@ -246,44 +473,79 @@ export function splitBookPages(pages: BookPageItem[]): {
   return { frontCover, backCover, interior };
 }
 
-export function normalizePageRoles(pages: BookPageItem[]): BookPageItem[] {
-  const hasExplicitRole = pages.some(
-    (p) => p.role === 'front_cover' || p.role === 'back_cover'
-  );
-  if (hasExplicitRole) {
-    return pages.map((p) => ({
+export function migrateLegacyCoversToConfig(draft: BookDraft): BookDraft {
+  const nextConfig: BookConfig = { ...DEFAULT_BOOK_CONFIG, ...draft.config };
+  const prevDesigner = nextConfig.coverDesigner ?? {};
+  const nextDesigner = { ...prevDesigner };
+  const interior: BookPageItem[] = [];
+
+  for (const p of Array.isArray(draft.pages) ? draft.pages : []) {
+    if (p.role === 'front_cover') {
+      if (p.imageUrl && !nextDesigner.frontImage?.url && !nextConfig.coverImageUrl) {
+        nextConfig.coverImageUrl = p.imageUrl;
+        nextDesigner.frontImage = {
+          x: prevDesigner.frontImage?.x ?? 50,
+          y: prevDesigner.frontImage?.y ?? 50,
+          scale: prevDesigner.frontImage?.scale ?? 1,
+          fit: prevDesigner.frontImage?.fit ?? 'cover',
+          url: p.imageUrl,
+        };
+      }
+      continue;
+    }
+    if (p.role === 'back_cover') {
+      if (p.imageUrl && !nextDesigner.backImage?.url) {
+        nextDesigner.backImage = {
+          x: prevDesigner.backImage?.x ?? 50,
+          y: prevDesigner.backImage?.y ?? 50,
+          scale: prevDesigner.backImage?.scale ?? 1,
+          fit: prevDesigner.backImage?.fit ?? 'cover',
+          url: p.imageUrl,
+        };
+      }
+      continue;
+    }
+    interior.push({
       ...p,
-      role: p.role ?? 'interior',
-      ...(p.role === 'front_cover' || p.role === 'back_cover' ? { isTearOut: false } : {}),
-    }));
+      role: 'interior',
+      activityType:
+        p.activityType ??
+        (p.kind === 'story_text'
+          ? 'story'
+          : p.kind === 'title'
+          ? 'title'
+          : p.isTearOut
+          ? 'cutout'
+          : 'coloring'),
+    });
   }
-  // Treat the first 2 pages as Front Cover and Back Cover; everything else is interior
-  return pages.map((p, idx) => {
-    if (idx === 0) {
-      return {
-        ...p,
-        role: 'front_cover' as const,
-        isTearOut: false,
-        isFrontPage: true,
-        category: p.imageUrl ? 'Front Cover' : p.category || 'Front Cover',
-      };
-    }
-    if (idx === 1) {
-      return {
-        ...p,
-        role: 'back_cover' as const,
-        isTearOut: false,
-        isFrontPage: false,
-        category: p.imageUrl ? 'Back Cover' : p.category || 'Back Cover',
-      };
-    }
-    return {
+
+  nextConfig.coverDesigner = nextDesigner;
+  return {
+    ...draft,
+    config: nextConfig,
+    pages: interior,
+  };
+}
+
+export function normalizePageRoles(pages: BookPageItem[]): BookPageItem[] {
+  // Covers now live strictly inside Book Specs (config.coverDesigner).
+  // Any non-cover page passed here is kept cleanly as an interior page.
+  return pages
+    .filter((p) => p.role !== 'front_cover' && p.role !== 'back_cover')
+    .map((p) => ({
       ...p,
       role: 'interior' as const,
       activityType:
-        p.activityType ?? (p.kind === 'story_text' ? 'story' : p.kind === 'title' ? 'title' : p.isTearOut ? 'cutout' : 'coloring'),
-    };
-  });
+        p.activityType ??
+        (p.kind === 'story_text'
+          ? 'story'
+          : p.kind === 'title'
+          ? 'title'
+          : p.isTearOut
+          ? 'cutout'
+          : 'coloring'),
+    }));
 }
 
 export interface RenderedSpreadPage {
@@ -326,38 +588,12 @@ export function makeDefaultPage(overrides: Partial<BookPageItem> = {}): BookPage
 
 export function createStarterPagesForFormat(formatType: BookFormatType): BookPageItem[] {
   const now = Date.now();
-  const coverSlots: BookPageItem[] = [
-    makeDefaultPage({
-      id: `page-front-cover-${now}`,
-      kind: 'artwork',
-      role: 'front_cover',
-      title: 'Front Cover',
-      caption: '',
-      category: 'Front Cover',
-      isTearOut: false,
-      isFrontPage: true,
-      scaleMode: 'contain',
-      showHeaderText: false,
-    }),
-    makeDefaultPage({
-      id: `page-back-cover-${now + 1}`,
-      kind: 'artwork',
-      role: 'back_cover',
-      title: 'Back Cover',
-      caption: '',
-      category: 'Back Cover',
-      isTearOut: false,
-      isFrontPage: false,
-      scaleMode: 'contain',
-      showHeaderText: false,
-    }),
-  ];
-
+  // Front & Back Covers live strictly inside Book Specs (Cover Wrap Designer).
+  // Starter pages are pure interior manuscript pages.
   if (formatType === 'kids_cutout') {
     return [
-      ...coverSlots,
       makeDefaultPage({
-        id: `page-cutout-1-${now + 2}`,
+        id: `page-cutout-1-${now}`,
         kind: 'artwork',
         role: 'interior',
         activityType: 'cutout',
@@ -370,7 +606,7 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         showHeaderText: false,
       }),
       makeDefaultPage({
-        id: `page-coloring-2-${now + 3}`,
+        id: `page-coloring-2-${now + 1}`,
         kind: 'artwork',
         role: 'interior',
         activityType: 'coloring',
@@ -387,9 +623,8 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
 
   if (formatType === 'kids_story') {
     return [
-      ...coverSlots,
       makeDefaultPage({
-        id: `page-title-${now + 2}`,
+        id: `page-title-${now}`,
         kind: 'title',
         role: 'interior',
         activityType: 'title',
@@ -401,24 +636,26 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         showHeaderText: false,
       }),
       makeDefaultPage({
-        id: `page-story-1-${now + 3}`,
-        kind: 'artwork',
+        id: `page-story-1-${now + 1}`,
+        kind: 'story_text',
         role: 'interior',
         activityType: 'story',
-        title: 'Story Scene 1',
-        caption: 'Write your story sentence below the illustration.',
-        category: 'Story Illustration',
+        title: 'Page 1',
+        caption: '',
+        bodyText: 'Once upon a time, a bright new adventure began. Open the Story Editor to format fonts and add illustrations right alongside your words.',
+        category: 'Story Page',
         isTearOut: false,
         scaleMode: 'contain',
-        showHeaderText: false,
+        showHeaderText: true,
+        storyImagePosition: 'top',
+        storyImageWidthPct: 85,
       }),
     ];
   }
 
   return [
-    ...coverSlots,
     makeDefaultPage({
-      id: `page-title-${now + 2}`,
+      id: `page-title-${now}`,
       kind: 'title',
       role: 'interior',
       activityType: 'title',
@@ -430,17 +667,25 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
       showHeaderText: false,
     }),
     makeDefaultPage({
-      id: `page-ch-1-${now + 3}`,
+      id: `page-ch-1-${now + 1}`,
       kind: 'story_text',
       role: 'interior',
       activityType: 'story',
       title: 'Chapter 1',
       caption: '',
-      bodyText: 'Start typing your chapter text here. Every margin, inside gutter, and page number automatically obeys your Amazon KDP Paperback or Hardcover settings.',
+      bodyText: 'Start typing your chapter text here. Open the Story Editor for full writing controls, custom fonts, text colors, and inline images that match your Amazon KDP PDF 1:1.',
       category: 'Text Page',
       isTearOut: false,
       scaleMode: 'contain',
       showHeaderText: true,
+      typography: {
+        fontFamily: 'serif',
+        titleSizePt: 22,
+        bodySizePt: 11.5,
+        textAlign: 'left',
+        textColor: '#0f172a',
+        lineHeight: 1.5,
+      },
     }),
   ];
 }
@@ -514,7 +759,7 @@ export function loadDeviceLibrary(): BookDraft[] {
     }
     return (parsed as BookDraft[]).map((d) => {
       const needsGutterMigration = !d.config?.cutLineMigratedToGutter;
-      return {
+      const migrated = migrateLegacyCoversToConfig({
         ...d,
         config: {
           ...DEFAULT_BOOK_CONFIG,
@@ -523,8 +768,9 @@ export function loadDeviceLibrary(): BookDraft[] {
             ? { cutLineSide: 'spine_edge' as const, cutLineMigratedToGutter: true }
             : {}),
         },
-        pages: Array.isArray(d.pages) ? normalizePageRoles(d.pages) : [],
-      };
+        pages: Array.isArray(d.pages) ? d.pages : [],
+      });
+      return migrated;
     });
   } catch {
     return [];
@@ -852,22 +1098,25 @@ export function buildActivitySvgMarkup(templateId: ActivityTemplateId): string {
 export function buildRenderedSequence(
   pages: BookPageItem[],
   singleSidedTearOut: boolean,
-  readingDirection: 'ltr' | 'rtl' = 'ltr'
+  readingDirection: 'ltr' | 'rtl' = 'ltr',
+  defaultBackDesign: BackDesignId = 'frame_note'
 ): RenderedSpreadPage[] {
   const { interior } = splitBookPages(pages);
   const result: RenderedSpreadPage[] = [];
 
   for (const item of interior) {
     const hasBackText = Boolean(item.backText && item.backText.trim());
+    const resolvedBackDesign: BackDesignId = item.backDesign ?? defaultBackDesign ?? 'blank';
+    const hasBackImage = Boolean(item.backImageUrl);
     // In single-sided mode, cutout, coloring, and cut-and-color pages all sit strictly on FRONT
-    // sides with a clean blank (or note) reverse leaf so markers & scissors never ruin the next page.
+    // sides with a paired BACK side (decorative pattern, custom image, notes, or blank white).
     const wantsSingleSided =
       singleSidedTearOut &&
       (item.isTearOut ||
         item.activityType === 'coloring' ||
         item.activityType === 'cutout' ||
         item.activityType === 'cutout_and_color');
-    const needsReverseLeaf = wantsSingleSided || hasBackText;
+    const needsReverseLeaf = wantsSingleSided || hasBackText || hasBackImage;
 
     if (needsReverseLeaf) {
       if ((result.length + 1) % 2 === 0) {
@@ -876,7 +1125,8 @@ export function buildRenderedSequence(
             id: `auto-pad-before-${item.id}`,
             kind: 'backing',
             role: 'interior',
-            title: 'Blank Reverse Page',
+            backDesign: 'blank',
+            title: 'Blank Spacer Page',
             caption: 'Auto-inserted so the next activity sits on a right-hand front leaf.',
             category: 'Auto Backing',
             isTearOut: false,
@@ -894,17 +1144,33 @@ export function buildRenderedSequence(
         side: readingDirection === 'ltr' ? 'recto' : 'verso',
       });
 
+      const designLabel =
+        hasBackImage || resolvedBackDesign === 'custom_image'
+          ? 'Custom Back Image'
+          : getBackDesignLabel(resolvedBackDesign);
+
       result.push({
         item: makeDefaultPage({
           id: `auto-backing-${item.id}`,
           kind: 'backing',
           role: 'interior',
-          title: hasBackText ? (item.backHeading?.trim() || 'Note') : 'Marker Bleed Protection Page',
-          caption: hasBackText
-            ? ''
-            : 'Intentionally blank so crayons, markers, and scissors never affect the next page.',
+          backDesign: hasBackImage ? 'custom_image' : resolvedBackDesign,
+          backImageUrl: item.backImageUrl,
+          title: hasBackText
+            ? item.backHeading?.trim() || ''
+            : resolvedBackDesign === 'blank' && !hasBackImage
+            ? 'Blank Reverse Page'
+            : designLabel,
+          caption:
+            hasBackText || hasBackImage || resolvedBackDesign !== 'blank'
+              ? `Printed on the reverse side of "${item.title}" (no cut line).`
+              : 'Intentionally blank so crayons, markers, and scissors never affect the next page.',
           bodyText: hasBackText ? item.backText!.trim() : '',
-          category: hasBackText ? 'Back Side Message' : 'Auto Backing',
+          category: hasBackText
+            ? 'Back Side Message'
+            : resolvedBackDesign !== 'blank' || hasBackImage
+            ? designLabel
+            : 'Auto Backing',
           isTearOut: false,
           showHeaderText: false,
         }),
@@ -940,7 +1206,12 @@ export function buildCompleteManuscriptSequence(
   config: BookConfig,
   minPages: number
 ): RenderedSpreadPage[] {
-  const base = buildRenderedSequence(pages, config.singleSidedTearOut, config.readingDirection);
+  const base = buildRenderedSequence(
+    pages,
+    config.singleSidedTearOut,
+    config.readingDirection,
+    config.defaultBackDesign
+  );
   const effectiveMin = Math.max(minPages, config.lockCoverSize ? config.targetPageCount : minPages);
   const targetEvenMin = effectiveMin % 2 === 0 ? effectiveMin : effectiveMin + 1;
   // Always ensure at least 1 dedicated trailing blank barcode leaf (and even total count)

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type TouchEvent } from 'react';
 import {
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Columns2,
@@ -29,6 +30,7 @@ interface ProofCanvasProps {
   onTriggerBulkUpload: () => void;
   onTriggerPageUpload: (pageId: string) => void;
   onAddEmptyCutoutPage: () => void;
+  onOpenStoryEditor?: (pageId: string) => void;
 }
 
 export function ProofCanvas({
@@ -41,6 +43,7 @@ export function ProofCanvas({
   onTriggerBulkUpload,
   onTriggerPageUpload,
   onAddEmptyCutoutPage,
+  onOpenStoryEditor,
 }: ProofCanvasProps) {
   const [viewMode, setViewMode] = useState<'spread' | 'single'>('single');
   const [zoom, setZoom] = useState<number>(1);
@@ -209,9 +212,11 @@ export function ProofCanvas({
     const front = isFrontSide(page);
     if (isReservedBarcodeLeaf(page)) return 'Back · Reserved Barcode Leaf';
     if (page.item.kind === 'backing') {
-      return page.item.bodyText?.trim()
-        ? `Back · ${page.item.title?.trim() || 'Dedication'}`
-        : 'Back · Blank Reverse';
+      if (page.item.bodyText?.trim()) return `Back · ${page.item.title?.trim() || 'Dedication'}`;
+      if (page.item.backImageUrl || (page.item.backDesign && page.item.backDesign !== 'blank')) {
+        return `Back · ${page.item.title?.trim() || 'Design'}`;
+      }
+      return 'Back · Blank Reverse';
     }
     const act = page.item.activityType;
     if (front) {
@@ -229,9 +234,13 @@ export function ProofCanvas({
       return `PDF p. ${page.pageNumber} · BACK (Reserved KDP Barcode Space — blank)`;
     }
     if (page.item.kind === 'backing') {
-      return page.item.bodyText?.trim()
-        ? `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'} — no cut line)`
-        : `PDF p. ${page.pageNumber} · BACK (Blank Reverse — no cut line)`;
+      if (page.item.bodyText?.trim()) {
+        return `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'} — no cut line)`;
+      }
+      if (page.item.backImageUrl || (page.item.backDesign && page.item.backDesign !== 'blank')) {
+        return `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Decorative Design'} — no cut line)`;
+      }
+      return `PDF p. ${page.pageNumber} · BACK (Blank Reverse — no cut line)`;
     }
     if (shouldShowCutoutLine(page, config)) {
       const side = config.cutLineSide ?? 'spine_edge';
@@ -612,6 +621,16 @@ export function ProofCanvas({
                 <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
                   {describeSide(currentPage)}
                 </span>
+                {currentPage.item.kind === 'story_text' && onOpenStoryEditor && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenStoryEditor(currentPage.item.id)}
+                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-md shadow-xs"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                    Open Full Story Editor
+                  </button>
+                )}
                 {sequence.length > 1 && (
                   <span className="sm:hidden mt-1 text-[10px] text-slate-400">
                     Swipe left or right to flip pages
