@@ -3,6 +3,8 @@ import { ImagePlus } from 'lucide-react';
 import type { BookConfig, CutLineWeight, KdpMetrics } from '../lib/kdpSpecs';
 import {
   buildActivitySvgMarkup,
+  computePageBoxIn,
+  isReservedBarcodeLeaf,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 
@@ -72,51 +74,52 @@ export function PageSheet({
   const [imgError, setImgError] = useState(false);
 
   const isCutoutMode = config.formatType === 'kids_cutout';
-  const isFrontOpeningPage =
-    page.pageNumber === 1 || page.item.kind === 'title' || Boolean(page.item.isFrontPage);
-  const showCutoutFrame = isCutoutMode && page.item.isTearOut && !isFrontOpeningPage;
   const cutLineMode = config.cutLineMode ?? 'single_edge';
-  const cutLineSide = config.cutLineSide ?? 'spine_edge';
   const cutLineStyle = config.cutLineStyle ?? 'perforated';
   const cutLineWeight = config.cutLineWeight ?? 'standard';
   const showScissorIcon = config.showScissorIcon ?? true;
   const showCornerMarks = config.showCornerMarks ?? false;
-  const showHeaderLabels = config.showHeaderLabels ?? false;
 
   const scale = widthPx / metrics.pdfWidth; // px per inch
+  const ptToPx = (pt: number) => (pt / 72) * scale;
   const heightPx = metrics.pdfHeight * scale;
-  const isRecto = page.side === 'recto'; // spine on left edge
+
+  // Shared 1:1 layout math with pdfExport.ts
+  const layout = computePageBoxIn(page, config, metrics, { allowHeaders: !compact });
+  const {
+    isRecto,
+    showCutoutFrame,
+    isSingleEdge,
+    cutOnRightEdge,
+    leftMargin,
+    rightMargin,
+    tearLeft,
+    tearRight,
+    frameW: frameWIn,
+    frameH: frameHIn,
+    boxX,
+    boxY,
+    boxW,
+    boxH,
+    renderHeader,
+    renderCutoutCaption,
+    hasStoryCaption: renderStoryCaption,
+    isFullBleed,
+  } = layout;
 
   const bleedPx = metrics.bleedAmount * scale;
   const insideGutterPx = metrics.effectiveInsideMargin * scale;
-  const outsidePx = metrics.outsideMargin * scale;
   const topPx = metrics.topMargin * scale;
   const bottomPx = metrics.bottomMargin * scale;
+  const safeLeftPx = leftMargin * scale;
+  const safeRightPx = rightMargin * scale;
+  const tearLeftPx = tearLeft * scale;
+  const tearRightPx = tearRight * scale;
 
-  const safeLeftPx = isRecto ? insideGutterPx : outsidePx;
-  const safeRightPx = isRecto ? outsidePx : insideGutterPx;
-  const tearLeftPx =
-    (showCutoutFrame
-      ? isRecto
-        ? metrics.tearOutGutterEdge
-        : metrics.outsideMargin
-      : isRecto
-      ? metrics.effectiveInsideMargin
-      : metrics.outsideMargin) * scale;
-  const tearRightPx =
-    (showCutoutFrame
-      ? isRecto
-        ? metrics.outsideMargin
-        : metrics.tearOutGutterEdge
-      : isRecto
-      ? metrics.outsideMargin
-      : metrics.effectiveInsideMargin) * scale;
-
-  const frameWIn = showCutoutFrame ? metrics.tearOutFrameWidth : metrics.safeWidth;
-  const frameHIn = showCutoutFrame ? metrics.tearOutFrameHeight : metrics.safeHeight;
-
-  const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
-  const cutOnRightEdge = cutLineSide === 'flip_edge' ? isRecto : !isRecto;
+  const boxLeftPx = boxX * scale;
+  const boxTopPx = boxY * scale;
+  const boxWidthPx = boxW * scale;
+  const boxHeightPx = boxH * scale;
 
   const svgMarkup = useMemo(() => {
     if (page.item.kind !== 'svg_activity' || !page.item.svgTemplateId) return null;
@@ -130,19 +133,6 @@ export function PageSheet({
     ? { left: 0, width: insideGutterPx }
     : { right: 0, width: insideGutterPx };
 
-  const renderHeader = !compact && showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
-  const renderCutoutCaption = !compact && showCutoutFrame && showHeaderLabels && Boolean(page.item.caption?.trim());
-  const renderStoryCaption = !compact && config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
-
-  const headerReservePx = renderHeader ? Math.max(18, 0.36 * scale) : 0.06 * scale;
-  const footerReservePx = renderCutoutCaption ? Math.max(16, 0.34 * scale) : 0.06 * scale;
-  const artPadLeftPx = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.24 * scale : 0.08 * scale) : 0;
-  const artPadRightPx = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.24 * scale : 0.08 * scale) : 0;
-
-  const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
-  const isBlendTrim = page.item.scaleMode === 'blend_trim';
-  const blendOuterPx = Math.max(metrics.bleedAmount, 0.25) * scale;
-  const blendInsidePx = Math.max(metrics.effectiveInsideMargin, 0.25) * scale;
   const imgFitClass =
     page.item.scaleMode === 'contain' ? 'object-contain' : 'object-cover';
 
@@ -155,9 +145,10 @@ export function PageSheet({
       : `${Math.max(6, 0.115 * scale)} ${Math.max(2.5, 0.045 * scale)} ${Math.max(1.5, 0.02 * scale)} ${Math.max(2.5, 0.045 * scale)}`;
 
   const cutLineX = cutOnRightEdge ? widthPx - tearRightPx : tearLeftPx;
-  const cutLineTop = Math.max(6, (metrics.bleedAmount + 0.1) * scale);
-  const cutLineBottom = heightPx - Math.max(6, (metrics.bleedAmount + 0.1) * scale);
+  const cutLineTop = topPx;
+  const cutLineBottom = heightPx - bottomPx;
   const scissorSizePx = Math.max(14, Math.min(28, 0.36 * scale));
+  const isRotatedQuarter = ((page.item.imageRotation || 0) % 180 + 180) % 180 === 90;
 
   return (
     <div
@@ -199,7 +190,7 @@ export function PageSheet({
         >
           <div className="pt-[18%]">
             <p
-              style={{ fontSize: Math.max(6, 0.36 * scale) }}
+              style={{ fontSize: ptToPx(26) }}
               className="font-display font-bold text-slate-900 leading-tight text-balance"
             >
               {config.title || 'My Book'}
@@ -207,7 +198,7 @@ export function PageSheet({
             {config.subtitle && (
               <p
                 style={{
-                  fontSize: Math.max(4, 0.16 * scale),
+                  fontSize: ptToPx(13),
                   marginTop: Math.max(3, 0.12 * scale),
                 }}
                 className="text-slate-600 leading-snug max-w-[90%] mx-auto"
@@ -226,7 +217,7 @@ export function PageSheet({
               className="border border-dashed border-slate-500"
             >
               <p
-                style={{ fontSize: Math.max(4, 0.12 * scale) }}
+                style={{ fontSize: ptToPx(10) }}
                 className="font-semibold tracking-wider text-slate-600 uppercase"
               >
                 This book belongs to
@@ -239,7 +230,7 @@ export function PageSheet({
           )}
 
           <p
-            style={{ fontSize: Math.max(4, 0.145 * scale) }}
+            style={{ fontSize: ptToPx(11) }}
             className="text-slate-500 pb-[6%]"
           >
             {config.author || ''}
@@ -255,19 +246,19 @@ export function PageSheet({
             bottom: bottomPx,
             left: safeLeftPx,
             right: safeRightPx,
-            padding: Math.max(4, 0.14 * scale),
+            padding: Math.max(4, 0.1 * scale),
           }}
           className="absolute flex flex-col overflow-hidden"
         >
           <p
-            style={{ fontSize: Math.max(6, 0.24 * scale) }}
+            style={{ fontSize: ptToPx(20) }}
             className="font-display font-bold text-slate-900 pb-2 border-b border-slate-200"
           >
             {page.item.title || 'Chapter'}
           </p>
           <p
             style={{
-              fontSize: Math.max(4.5, 0.14 * scale),
+              fontSize: ptToPx(11.5),
               marginTop: Math.max(4, 0.18 * scale),
             }}
             className="text-slate-700 leading-relaxed whitespace-pre-wrap overflow-hidden"
@@ -308,8 +299,8 @@ export function PageSheet({
                 {page.item.title?.trim() && (
                   <p
                     style={{
-                      fontSize: Math.max(8, Math.min(20, 0.24 * scale)),
-                      marginBottom: Math.max(8, 0.26 * scale),
+                      fontSize: ptToPx(16),
+                      marginBottom: Math.max(6, 0.26 * scale),
                       letterSpacing: '0.12em',
                     }}
                     className="font-serif font-bold uppercase text-slate-900"
@@ -319,8 +310,8 @@ export function PageSheet({
                 )}
                 <div
                   style={{
-                    fontSize: Math.max(6.5, Math.min(13.5, 0.165 * scale)),
-                    lineHeight: 1.7,
+                    fontSize: ptToPx(13.5),
+                    lineHeight: 1.44,
                   }}
                   className="font-serif text-slate-800 whitespace-pre-line text-balance"
                 >
@@ -351,23 +342,12 @@ export function PageSheet({
       {(page.item.kind === 'artwork' || page.item.kind === 'svg_activity' || page.item.kind === 'practice') && (
         <>
           <div
-            style={
-              isFullBleed
-                ? { inset: 0 }
-                : isBlendTrim
-                ? {
-                    top: blendOuterPx,
-                    bottom: blendOuterPx,
-                    left: isRecto ? blendInsidePx : blendOuterPx,
-                    right: isRecto ? blendOuterPx : blendInsidePx,
-                  }
-                : {
-                    top: topPx + (showCutoutFrame ? headerReservePx : 0),
-                    bottom: bottomPx + (showCutoutFrame ? footerReservePx : 0),
-                    left: tearLeftPx + (compact ? 1 : artPadLeftPx),
-                    right: tearRightPx + (compact ? 1 : artPadRightPx),
-                  }
-            }
+            style={{
+              left: boxLeftPx,
+              top: boxTopPx,
+              width: boxWidthPx,
+              height: boxHeightPx,
+            }}
             className="absolute flex items-center justify-center overflow-hidden bg-white"
           >
             {page.item.kind === 'practice' ? (
@@ -375,16 +355,18 @@ export function PageSheet({
                 {!compact && (
                   <>
                     <p
-                      style={{ fontSize: Math.max(8, Math.min(13, 0.16 * scale)) }}
+                      style={{ fontSize: ptToPx(12) }}
                       className="font-serif font-semibold text-slate-700"
                     >
                       {page.item.title}
                     </p>
                     <p
-                      style={{ fontSize: Math.max(6, Math.min(10, 0.11 * scale)) }}
+                      style={{ fontSize: ptToPx(9.5) }}
                       className="text-slate-400 mt-1 max-w-[210px]"
                     >
-                      Open drawing &amp; coloring space
+                      {page.item.activityType === 'coloring'
+                        ? 'Open drawing & coloring space'
+                        : 'Draw, color & cut along the side line'}
                     </p>
                   </>
                 )}
@@ -395,11 +377,27 @@ export function PageSheet({
                 alt={page.item.title}
                 referrerPolicy="no-referrer"
                 onError={() => setImgError(true)}
-                style={{
-                  transform: `translate(${page.item.imageOffsetX || 0}%, ${page.item.imageOffsetY || 0}%) scale(${page.item.imageScale || 1}) rotate(${page.item.imageRotation || 0}deg)`,
-                  transformOrigin: 'center center',
-                }}
-                className={`w-full h-full ${imgFitClass} transition-transform duration-75`}
+                style={
+                  isRotatedQuarter
+                    ? {
+                        position: 'absolute',
+                        left: '50%',
+                        top: '50%',
+                        width: boxHeightPx,
+                        height: boxWidthPx,
+                        maxWidth: 'none',
+                        maxHeight: 'none',
+                        transform: `translate(calc(-50% + ${((page.item.imageOffsetX || 0) / 100) * boxWidthPx}px), calc(-50% + ${((page.item.imageOffsetY || 0) / 100) * boxHeightPx}px)) scale(${page.item.imageScale || 1}) rotate(${page.item.imageRotation || 0}deg)`,
+                        transformOrigin: 'center center',
+                      }
+                    : {
+                        width: '100%',
+                        height: '100%',
+                        transform: `translate(${page.item.imageOffsetX || 0}%, ${page.item.imageOffsetY || 0}%) scale(${page.item.imageScale || 1}) rotate(${page.item.imageRotation || 0}deg)`,
+                        transformOrigin: 'center center',
+                      }
+                }
+                className={`${imgFitClass} transition-transform duration-75`}
               />
             ) : svgMarkup ? (
               <div
@@ -461,10 +459,10 @@ export function PageSheet({
           {!compact && showCutoutFrame && showCornerMarks && !isFullBleed && (
             <div
               style={{
-                top: topPx + headerReservePx,
-                bottom: bottomPx + footerReservePx,
-                left: tearLeftPx + artPadLeftPx,
-                right: tearRightPx + artPadRightPx,
+                left: boxLeftPx,
+                top: boxTopPx,
+                width: boxWidthPx,
+                height: boxHeightPx,
               }}
               className="absolute pointer-events-none"
             >
@@ -475,14 +473,14 @@ export function PageSheet({
             </div>
           )}
 
-          {/* Optional Clean Editorial Title / Caption */}
+          {/* Optional Clean Editorial Title / Caption (matches pdfExport.ts pt sizes 1:1) */}
           {renderHeader && (
             <div
               style={{
-                top: topPx + 0.04 * scale,
-                left: tearLeftPx + artPadLeftPx + 2,
-                right: tearRightPx + artPadRightPx + 2,
-                fontSize: Math.max(7, 0.13 * scale),
+                top: topPx + 0.08 * scale,
+                left: boxLeftPx + 2,
+                width: Math.max(0, boxWidthPx - 4),
+                fontSize: ptToPx(9.5),
               }}
               className="absolute pb-0.5 border-b border-slate-200 text-slate-900 font-semibold truncate pointer-events-none"
             >
@@ -493,10 +491,10 @@ export function PageSheet({
           {(renderCutoutCaption || renderStoryCaption) && (
             <div
               style={{
-                bottom: bottomPx + 0.06 * scale,
-                left: tearLeftPx + artPadLeftPx + 2,
-                right: tearRightPx + artPadRightPx + 2,
-                fontSize: Math.max(6, config.formatType === 'kids_story' ? 0.145 * scale : 0.105 * scale),
+                bottom: bottomPx + 0.08 * scale,
+                left: boxLeftPx + 2,
+                width: Math.max(0, boxWidthPx - 4),
+                fontSize: ptToPx(config.formatType === 'kids_story' ? 10.5 : 8.5),
               }}
               className={`absolute text-center truncate pointer-events-none ${
                 renderStoryCaption
@@ -684,8 +682,8 @@ export function PageSheet({
         </div>
       )}
 
-      {/* Website-Only Preview of Amazon KDP Manufacturing Barcode on the Last Interior Page */}
-      {!compact && isLastPage && (guides.barcode ?? true) && (
+      {/* Website-Only Preview of Amazon KDP Manufacturing Barcode — pinned strictly to the dedicated reserved barcode leaf */}
+      {!compact && (isReservedBarcodeLeaf(page) || isLastPage) && page.item.kind === 'backing' && (guides.barcode ?? true) && (
         <div
           style={{
             bottom: Math.max(8, (metrics.bleedAmount + 0.35) * scale),

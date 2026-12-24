@@ -10,7 +10,12 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
-import type { RenderedSpreadPage } from '../lib/bookModel';
+import {
+  isPageOnFrontSide,
+  isReservedBarcodeLeaf,
+  shouldShowCutoutLine,
+  type RenderedSpreadPage,
+} from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 import { PageSheet, type GuideVisibility } from './PageSheet';
 
@@ -198,24 +203,48 @@ export function ProofCanvas({
   };
 
   const isFrontSide = (page: RenderedSpreadPage) =>
-    config.readingDirection === 'ltr' ? page.side === 'recto' : page.side === 'verso';
+    isPageOnFrontSide(page.side, config.readingDirection);
+
+  const getActivityBadge = (page: RenderedSpreadPage) => {
+    const front = isFrontSide(page);
+    if (isReservedBarcodeLeaf(page)) return 'Back · Reserved Barcode Leaf';
+    if (page.item.kind === 'backing') {
+      return page.item.bodyText?.trim()
+        ? `Back · ${page.item.title?.trim() || 'Dedication'}`
+        : 'Back · Blank Reverse';
+    }
+    const act = page.item.activityType;
+    if (front) {
+      if (act === 'coloring') return 'Front · Coloring (no cut line)';
+      if (act === 'cutout_and_color') return 'Front · Cut & Color';
+      if (act === 'activity') return 'Front · Activity';
+      return 'Front · Flip Side';
+    }
+    return act === 'coloring' ? 'Back · Coloring' : 'Back Side (no cut line)';
+  };
 
   const describeSide = (page: RenderedSpreadPage) => {
     const front = isFrontSide(page);
+    if (isReservedBarcodeLeaf(page)) {
+      return `PDF p. ${page.pageNumber} · BACK (Reserved KDP Barcode Space — blank)`;
+    }
     if (page.item.kind === 'backing') {
       return page.item.bodyText?.trim()
-        ? `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'})`
-        : `PDF p. ${page.pageNumber} · BACK (Blank Reverse)`;
+        ? `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'} — no cut line)`
+        : `PDF p. ${page.pageNumber} · BACK (Blank Reverse — no cut line)`;
     }
-    if (isCutoutMode && page.item.isTearOut && front && page.pageNumber !== 1 && !page.item.isFrontPage) {
+    if (shouldShowCutoutLine(page, config)) {
       const side = config.cutLineSide ?? 'spine_edge';
       return side === 'spine_edge'
         ? `PDF p. ${page.pageNumber} · FRONT (Cut line on Gutter / Spine)`
         : `PDF p. ${page.pageNumber} · FRONT (Cut line on Outer Edge)`;
     }
+    if (page.item.activityType === 'coloring') {
+      return `PDF p. ${page.pageNumber} · ${front ? 'FRONT' : 'BACK'} (Coloring — no cut line)`;
+    }
     return front
       ? `PDF p. ${page.pageNumber} · FRONT (${page.side === 'recto' ? 'Right' : 'Left'})`
-      : `PDF p. ${page.pageNumber} · BACK (${page.side === 'recto' ? 'Right' : 'Left'})`;
+      : `PDF p. ${page.pageNumber} · BACK (${page.side === 'recto' ? 'Right' : 'Left'} — no cut line)`;
   };
 
   return (
@@ -474,13 +503,7 @@ export function ProofCanvas({
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
-                    {isFrontSide(spreadPair.left)
-                      ? 'Front · Flip Side'
-                      : spreadPair.left.item.kind === 'backing'
-                      ? spreadPair.left.item.bodyText?.trim()
-                        ? `Back · ${spreadPair.left.item.title?.trim() || 'Dedication'}`
-                        : 'Back · Blank Reverse'
-                      : 'Back Side'}
+                    {getActivityBadge(spreadPair.left)}
                   </span>
                   <PageSheet
                     page={spreadPair.left}
@@ -488,7 +511,7 @@ export function ProofCanvas({
                     metrics={metrics}
                     guides={guides}
                     widthPx={sheetWidthPx}
-                    isLastPage={spreadPair.left.pageNumber === sequence.length}
+                    isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
                     onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
                     onClick={() =>
                       onSelectPageIndex(
@@ -528,13 +551,7 @@ export function ProofCanvas({
                         : 'bg-slate-200 text-slate-700'
                     }`}
                   >
-                    {isFrontSide(spreadPair.right)
-                      ? 'Front · Flip Side'
-                      : spreadPair.right.item.kind === 'backing'
-                      ? spreadPair.right.item.bodyText?.trim()
-                        ? `Back · ${spreadPair.right.item.title?.trim() || 'Dedication'}`
-                        : 'Back · Blank Reverse'
-                      : 'Back Side'}
+                    {getActivityBadge(spreadPair.right)}
                   </span>
                   <PageSheet
                     page={spreadPair.right}
@@ -542,7 +559,7 @@ export function ProofCanvas({
                     metrics={metrics}
                     guides={guides}
                     widthPx={sheetWidthPx}
-                    isLastPage={spreadPair.right.pageNumber === sequence.length}
+                    isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
                     onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
                     onClick={() =>
                       onSelectPageIndex(
@@ -581,13 +598,7 @@ export function ProofCanvas({
                       : 'bg-slate-200 text-slate-700'
                   }`}
                 >
-                  {isFrontSide(currentPage)
-                    ? 'Front · Flip Side'
-                    : currentPage.item.kind === 'backing'
-                    ? currentPage.item.bodyText?.trim()
-                      ? `Back · ${currentPage.item.title?.trim() || 'Dedication'}`
-                      : 'Back · Blank Reverse'
-                    : 'Back Side'}
+                  {getActivityBadge(currentPage)}
                 </span>
                 <PageSheet
                   page={currentPage}
@@ -595,7 +606,7 @@ export function ProofCanvas({
                   metrics={metrics}
                   guides={guides}
                   widthPx={sheetWidthPx}
-                  isLastPage={currentPage.pageNumber === sequence.length}
+                  isLastPage={isReservedBarcodeLeaf(currentPage)}
                   onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
                 />
                 <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">

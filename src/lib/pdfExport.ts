@@ -2,6 +2,7 @@ import { GState, jsPDF } from 'jspdf';
 import type { BookConfig, CutLineStyle, CutLineWeight, KdpMetrics } from './kdpSpecs';
 import {
   buildActivitySvgMarkup,
+  computePageBoxIn,
   type RenderedSpreadPage,
 } from './bookModel';
 
@@ -114,10 +115,35 @@ function drawCornerTicks(
   pdf.line(x + w, y + h - len, x + w, y + h);
 }
 
-async function loadImageTransformed(
+/**
+ * Composites an image directly into an offscreen canvas matching the EXACT target box
+ * aspect ratio (boxW : boxH) with scaleMode, zoom, offset, and rotation baked in.
+ * Guarantees 100% strict margin containment and 1:1 WYSIWYG parity across every PDF viewer
+ * (Chrome, macOS Preview, Acrobat, Amazon KDP Print Previewer).
+ */
+async function renderImageIntoBoxDataUrl(
   url: string,
-  rotationDeg: number
-): Promise<{ dataUrl: string; width: number; height: number }> {
+  opts: {
+    boxW: number;
+    boxH: number;
+    scaleMode: 'contain' | 'cover_frame' | 'blend_trim' | 'cover_bleed';
+    imageScale: number;
+    imageOffsetX: number;
+    imageOffsetY: number;
+    imageRotation: number;
+    dpi?: number;
+  }
+): Promise<string> {
+  const dpi = opts.dpi ?? 240;
+  const maxPx = 2800;
+  let canvasW = Math.max(120, Math.round(opts.boxW * dpi));
+  let canvasH = Math.max(120, Math.round(opts.boxH * dpi));
+  if (canvasW > maxPx || canvasH > maxPx) {
+    const k = maxPx / Math.max(canvasW, canvasH);
+    canvasW = Math.round(canvasW * k);
+    canvasH = Math.round(canvasH * k);
+  }
+
   return new Promise((resolve, reject) => {
     const img = new Image();
     if (!url.startsWith('data:')) {
@@ -126,26 +152,69 @@ async function loadImageTransformed(
     img.onload = () => {
       const srcW = img.naturalWidth || 1200;
       const srcH = img.naturalHeight || 1600;
-      const rot = ((rotationDeg % 360) + 360) % 360;
+      const rot = ((opts.imageRotation % 360) + 360) % 360;
       const swap = rot === 90 || rot === 270;
+      const effW = swap ? srcH : srcW;
+      const effH = swap ? srcW : srcH;
+
       const canvas = document.createElement('canvas');
-      canvas.width = swap ? srcH : srcW;
-      canvas.height = swap ? srcW : srcH;
+      canvas.width = canvasW;
+      canvas.height = canvasH;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
         reject(new Error('Canvas context unavailable'));
         return;
       }
+
+      // Pure white paper background
       ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      // Fit rotated image dimensions inside target box aspect ratio
+      const imgRatio = effW / effH;
+      const boxRatio = canvasW / canvasH;
+      let baseW = canvasW;
+      let baseH = canvasH;
+
+      if (opts.scaleMode === 'contain') {
+        if (imgRatio > boxRatio) {
+          baseW = canvasW;
+          baseH = canvasW / imgRatio;
+        } else {
+          baseH = canvasH;
+          baseW = canvasH * imgRatio;
+        }
+      } else {
+        // cover_frame / blend_trim / cover_bleed fill the target box cleanly
+        if (imgRatio > boxRatio) {
+          baseH = canvasH;
+          baseW = canvasH * imgRatio;
+        } else {
+          baseW = canvasW;
+          baseH = canvasW / imgRatio;
+        }
+      }
+
+      const scaleFactor = opts.imageScale || 1;
+      const drawW = baseW * scaleFactor;
+      const drawH = baseH * scaleFactor;
+      const offX = ((opts.imageOffsetX || 0) / 100) * canvasW;
+      const offY = ((opts.imageOffsetY || 0) / 100) * canvasH;
+
+      // Before rotation, draw size corresponds to unrotated src proportions
+      const preRotW = swap ? drawH : drawW;
+      const preRotH = swap ? drawW : drawH;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, canvasW, canvasH);
+      ctx.clip();
+      ctx.translate(canvasW / 2 + offX, canvasH / 2 + offY);
       ctx.rotate((rot * Math.PI) / 180);
-      ctx.drawImage(img, -srcW / 2, -srcH / 2, srcW, srcH);
-      resolve({
-        dataUrl: canvas.toDataURL('image/jpeg', 0.94),
-        width: canvas.width,
-        height: canvas.height,
-      });
+      ctx.drawImage(img, -preRotW / 2, -preRotH / 2, preRotW, preRotH);
+      ctx.restore();
+
+      resolve(canvas.toDataURL('image/jpeg', 0.93));
     };
     img.onerror = () => reject(new Error(`Failed to load image: ${url}`));
     img.src = url;
@@ -214,7 +283,6 @@ export async function exportKdpPdf(
   const cutLineWeight = config.cutLineWeight ?? 'standard';
   const showScissorIcon = config.showScissorIcon ?? true;
   const showCornerMarks = config.showCornerMarks ?? false;
-  const showHeaderLabels = config.showHeaderLabels ?? false;
 
   for (let i = 0; i < total; i++) {
     if (i > 0) {
@@ -225,23 +293,28 @@ export async function exportKdpPdf(
     }
 
     const page = sequence[i];
-    const isRecto = page.side === 'recto'; // spine on left edge
     const bleed = metrics.bleedAmount;
-
-    const isCutoutMode = config.formatType === 'kids_cutout';
-    const isFrontOpeningPage =
-      page.pageNumber === 1 || page.item.kind === 'title' || Boolean(page.item.isFrontPage);
-    const showCutoutFrame = isCutoutMode && page.item.isTearOut && !isFrontOpeningPage;
-
-    const leftMargin = isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin;
-    const rightMargin = isRecto ? metrics.outsideMargin : metrics.effectiveInsideMargin;
-    const tearLeft = isRecto ? metrics.tearOutGutterEdge : metrics.outsideMargin;
-    const tearRight = isRecto ? metrics.outsideMargin : metrics.tearOutGutterEdge;
-
-    const frameX = showCutoutFrame ? tearLeft : leftMargin;
-    const frameY = metrics.topMargin;
-    const frameW = Math.max(0.5, metrics.pdfWidth - (showCutoutFrame ? tearLeft + tearRight : leftMargin + rightMargin));
-    const frameH = Math.max(0.5, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin);
+    const layout = computePageBoxIn(page, config, metrics, { allowHeaders: true });
+    const {
+      isRecto,
+      showCutoutFrame,
+      isSingleEdge,
+      cutOnRightEdge,
+      leftMargin,
+      rightMargin,
+      frameX,
+      frameY,
+      frameW,
+      frameH,
+      boxX,
+      boxY,
+      boxW,
+      boxH,
+      renderHeader,
+      renderCutoutCaption,
+      hasStoryCaption,
+      isFullBleed,
+    } = layout;
 
     // Pure white page background
     pdf.setFillColor(255, 255, 255);
@@ -381,47 +454,7 @@ export async function exportKdpPdf(
       }
       // Otherwise intentionally clean blank reverse sheet for one-sided cutout printing
     } else {
-      const renderHeader = showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
-      const renderCutoutCaption = showCutoutFrame && showHeaderLabels && Boolean(page.item.caption?.trim());
-      const hasStoryCaption = config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
-
-      const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
-      const cutOnRightEdge =
-        cutLineSide === 'flip_edge' ? isRecto : !isRecto;
-
-      const edgePaddingLeft = isSingleEdge && !cutOnRightEdge ? 0.24 : 0.08;
-      const edgePaddingRight = isSingleEdge && cutOnRightEdge ? 0.24 : 0.08;
-      const headerReserve = renderHeader ? 0.42 : 0.06;
-      const footerReserve = renderCutoutCaption ? 0.38 : 0.06;
-
-      const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
-      const isBlendTrim = page.item.scaleMode === 'blend_trim';
-      const blendOuterIn = Math.max(bleed, 0.25);
-      const blendInsideIn = Math.max(metrics.effectiveInsideMargin, 0.25);
-      const boxX = isFullBleed
-        ? 0
-        : isBlendTrim
-        ? isRecto
-          ? blendInsideIn
-          : blendOuterIn
-        : frameX + (showCutoutFrame ? edgePaddingLeft : 0);
-      const boxY = isFullBleed
-        ? 0
-        : isBlendTrim
-        ? blendOuterIn
-        : frameY + (showCutoutFrame ? headerReserve : 0);
-      const boxW = isFullBleed
-        ? metrics.pdfWidth
-        : isBlendTrim
-        ? Math.max(0.5, metrics.pdfWidth - blendInsideIn - blendOuterIn)
-        : Math.max(0.5, frameW - (showCutoutFrame ? edgePaddingLeft + edgePaddingRight : 0));
-      const boxH = isFullBleed
-        ? metrics.pdfHeight
-        : isBlendTrim
-        ? Math.max(0.5, metrics.pdfHeight - blendOuterIn * 2)
-        : Math.max(0.5, frameH - (showCutoutFrame ? headerReserve + footerReserve : 0));
-
-      // 1. Place artwork or practice sheet inside clean clip rect
+      // 1. Place artwork or practice sheet composited strictly to its exact margin box (1:1 with preview)
       if (page.item.kind === 'practice') {
         pdf.setDrawColor(203, 213, 225);
         pdf.setLineWidth(0.01);
@@ -432,51 +465,26 @@ export async function exportKdpPdf(
         pdf.setFontSize(11);
         pdf.setTextColor(148, 163, 184);
         pdf.text(
-          'Draw & color your own creation here',
+          page.item.activityType === 'coloring'
+            ? 'Draw & color your own design here'
+            : 'Draw, color & cut along the side line',
           boxX + boxW / 2,
           boxY + boxH - 0.32,
           { align: 'center' }
         );
       } else if (page.item.kind === 'artwork' && page.item.imageUrl) {
         try {
-          const loaded = await loadImageTransformed(page.item.imageUrl, page.item.imageRotation || 0);
-          const imgRatio = loaded.width / loaded.height;
-          const boxRatio = boxW / boxH;
-          const scaleFactor = page.item.imageScale || 1;
-          let baseW = boxW;
-          let baseH = boxH;
-
-          if (page.item.scaleMode === 'contain') {
-            if (imgRatio > boxRatio) {
-              baseW = boxW;
-              baseH = boxW / imgRatio;
-            } else {
-              baseH = boxH;
-              baseW = boxH * imgRatio;
-            }
-          } else {
-            if (imgRatio > boxRatio) {
-              baseH = boxH;
-              baseW = boxH * imgRatio;
-            } else {
-              baseW = boxW;
-              baseH = boxW / imgRatio;
-            }
-          }
-
-          const drawW = baseW * scaleFactor;
-          const drawH = baseH * scaleFactor;
-          const offX = ((page.item.imageOffsetX || 0) / 100) * boxW;
-          const offY = ((page.item.imageOffsetY || 0) / 100) * boxH;
-          const drawX = boxX + (boxW - drawW) / 2 + offX;
-          const drawY = boxY + (boxH - drawH) / 2 + offY;
-
-          pdf.saveGraphicsState();
-          pdf.rect(boxX, boxY, boxW, boxH, null);
-          pdf.clip();
-          pdf.discardPath();
-          pdf.addImage(loaded.dataUrl, 'JPEG', drawX, drawY, drawW, drawH, undefined, 'FAST');
-          pdf.restoreGraphicsState();
+          const compositedDataUrl = await renderImageIntoBoxDataUrl(page.item.imageUrl, {
+            boxW,
+            boxH,
+            scaleMode: page.item.scaleMode,
+            imageScale: page.item.imageScale || 1,
+            imageOffsetX: page.item.imageOffsetX || 0,
+            imageOffsetY: page.item.imageOffsetY || 0,
+            imageRotation: page.item.imageRotation || 0,
+            dpi: 240,
+          });
+          pdf.addImage(compositedDataUrl, 'JPEG', boxX, boxY, boxW, boxH, undefined, 'FAST');
         } catch {
           pdf.setTextColor(185, 28, 28);
           pdf.setFontSize(10);
@@ -508,15 +516,18 @@ export async function exportKdpPdf(
         drawCornerTicks(pdf, boxX, boxY, boxW, boxH, 0.14);
       }
 
-      // 3. Advanced vector cut-line system
-      if (showCutoutFrame && config.showCutLine && cutLineMode !== 'none') {
+      // 3. Advanced vector cut-line system (never print orphan cut lines on completely empty artwork slots)
+      const hasPrintableContent =
+        page.item.kind !== 'artwork' || Boolean(page.item.imageUrl);
+      if (showCutoutFrame && hasPrintableContent && config.showCutLine && cutLineMode !== 'none') {
         const strokeW = WEIGHT_IN[cutLineWeight];
         const dash = getDashPattern(cutLineStyle, cutLineWeight);
 
         if (cutLineMode === 'single_edge') {
           const lineX = cutOnRightEdge ? frameX + frameW : frameX;
-          const lineTop = Math.max(0.14, bleed + 0.1);
-          const lineBottom = metrics.pdfHeight - Math.max(0.14, bleed + 0.1);
+          // Keep cut line strictly inside top/bottom safe margins (clear of KDP bleed & crop marks)
+          const lineTop = frameY;
+          const lineBottom = frameY + frameH;
 
           // Main vertical precision perforation path
           pdf.setDrawColor(30, 41, 59);
@@ -525,7 +536,7 @@ export async function exportKdpPdf(
           pdf.line(lineX, lineTop, lineX, lineBottom);
           pdf.setLineDashPattern([], 0);
 
-          // Subtle horizontal stop-bars at top & bottom trim clearance
+          // Subtle horizontal stop-bars at top & bottom safe margins
           pdf.setDrawColor(148, 163, 184);
           pdf.setLineWidth(0.008);
           pdf.line(lineX - 0.06, lineTop, lineX + 0.06, lineTop);
@@ -540,7 +551,7 @@ export async function exportKdpPdf(
           }
 
           // Refined vertical micro-label dead-centered on the perforation line
-          const labelY = metrics.pdfHeight / 2;
+          const labelY = lineTop + (lineBottom - lineTop) / 2;
           pdf.setFont('helvetica', 'bold');
           pdf.setFontSize(5.5);
           const labelText = 'CUT  HERE';
@@ -706,7 +717,7 @@ export async function exportKdpCoverWrapPdf(
   const panelW = metrics.trimWidth + overhang;
 
   const pdf = new jsPDF({
-    orientation: 'landscape',
+    orientation: wrapW > wrapH ? 'landscape' : 'portrait',
     unit: 'in',
     format: [wrapW, wrapH],
     compress: true,
@@ -739,39 +750,20 @@ export async function exportKdpCoverWrapPdf(
   ) => {
     if (!url) return false;
     try {
-      const loaded = await loadImageTransformed(url, 0);
-      const ratio = loaded.width / loaded.height;
-      const boxRatio = pW / pH;
-      let baseW = pW;
-      let baseH = pH;
-      if (layer.fit === 'contain') {
-        if (ratio > boxRatio) {
-          baseW = pW;
-          baseH = pW / ratio;
-        } else {
-          baseH = pH;
-          baseW = pH * ratio;
-        }
-      } else {
-        // Fill full book cover panel cleanly
-        if (ratio > boxRatio) {
-          baseH = pH;
-          baseW = pH * ratio;
-        } else {
-          baseW = pW;
-          baseH = pW / ratio;
-        }
-      }
-      const drawW = baseW * (layer.scale || 1);
-      const drawH = baseH * (layer.scale || 1);
-      const cx = panelLeft + (layer.x / 100) * pW;
-      const cy = panelTop + (layer.y / 100) * pH;
-      pdf.saveGraphicsState();
-      pdf.rect(panelLeft, panelTop, pW, pH, null);
-      pdf.clip();
-      pdf.discardPath();
-      pdf.addImage(loaded.dataUrl, 'JPEG', cx - drawW / 2, cy - drawH / 2, drawW, drawH, undefined, 'FAST');
-      pdf.restoreGraphicsState();
+      // Composite strictly into the target bleed-inclusive panel so art fills edges cleanly with zero clipping bugs
+      const offsetXPct = (layer.x ?? 50) - 50;
+      const offsetYPct = (layer.y ?? 50) - 50;
+      const dataUrl = await renderImageIntoBoxDataUrl(url, {
+        boxW: pW,
+        boxH: pH,
+        scaleMode: layer.fit === 'contain' ? 'contain' : 'cover_bleed',
+        imageScale: layer.scale || 1,
+        imageOffsetX: offsetXPct,
+        imageOffsetY: offsetYPct,
+        imageRotation: 0,
+        dpi: 240,
+      });
+      pdf.addImage(dataUrl, 'JPEG', panelLeft, panelTop, pW, pH, undefined, 'FAST');
       return true;
     } catch {
       return false;
@@ -805,14 +797,14 @@ export async function exportKdpCoverWrapPdf(
     }
   };
 
-  // --- FULL-SIZE BACK COVER IMAGE (left panel) ---
+  // --- FULL-BLEED BACK COVER IMAGE (extends cleanly to outer/top/bottom bleed edges per KDP spec) ---
   const backImgLayer = design.backImage ?? { x: 50, y: 50, scale: 1, fit: 'cover' as const };
   const hasBackImg = await drawPanelImage(
     backImgLayer.url ?? options.backImageUrl,
-    backX,
-    contentY,
-    panelW,
-    contentH,
+    0,
+    0,
+    bleedWrap + panelW,
+    wrapH,
     backImgLayer
   );
 
@@ -846,8 +838,9 @@ export async function exportKdpCoverWrapPdf(
     pdf.rect(barcodeX, barcodeY, barcodeZoneW, barcodeZoneH, 'F');
   }
 
-  // Back Cover Heading
-  const backHeadStr = options.backHeading?.trim() || '';
+  // Back Cover Heading & Body — ONLY rendered when explicitly provided (zero hardcoded fallback!)
+  const backBody = (options.backText || '').trim();
+  const backHeadStr = backBody ? (options.backHeading || '').trim() : '';
   if (backHeadStr) {
     const pos = design.backHeading ?? { x: 50, y: 28, scale: 1 };
     const cx = backX + (pos.x / 100) * panelW;
@@ -858,8 +851,6 @@ export async function exportKdpCoverWrapPdf(
     drawPillText([spaced], cx, cy, 0.28 * (pos.scale || 1), hasBackImg, [15, 23, 42]);
   }
 
-  // Back Cover Body / Dedication
-  const backBody = (options.backText || config.subtitle || '').trim();
   if (backBody) {
     const pos = design.backText ?? { x: 50, y: 48, scale: 1 };
     const cx = backX + (pos.x / 100) * panelW;
@@ -874,7 +865,7 @@ export async function exportKdpCoverWrapPdf(
   }
 
   // --- SPINE (center strip — text ONLY when 80+ pp per official KDP spec) ---
-  const effectivePages = options.pageCountOverride ?? metrics.pageCount;
+  const effectivePages = options.pageCountOverride ?? metrics.evenSpinePageCount;
   if (effectivePages >= 80 && spineW >= 0.22) {
     pdf.setFont('times', 'bold');
     pdf.setFontSize(Math.min(11, Math.max(6.5, spineW * 26)));
@@ -889,14 +880,14 @@ export async function exportKdpCoverWrapPdf(
     });
   }
 
-  // --- FULL-SIZE FRONT COVER IMAGE (right panel) ---
+  // --- FULL-BLEED FRONT COVER IMAGE (extends cleanly to outer/top/bottom bleed edges per KDP spec) ---
   const frontImgLayer = design.frontImage ?? { x: 50, y: 50, scale: 1, fit: 'cover' as const };
   const hasFrontImg = await drawPanelImage(
     frontImgLayer.url ?? options.frontImageUrl,
     frontX,
-    contentY,
-    panelW,
-    contentH,
+    0,
+    panelW + bleedWrap,
+    wrapH,
     frontImgLayer
   );
 

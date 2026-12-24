@@ -5,6 +5,7 @@ import { DraftsView } from './components/DraftsView';
 import { InspectorSidebar } from './components/InspectorSidebar';
 import { NewStoryModal } from './components/NewStoryModal';
 import { ProofCanvas } from './components/ProofCanvas';
+import { PromptStudioView } from './components/PromptStudioView';
 import { TearOutGallery } from './components/TearOutGallery';
 import { TopBar, type StudioView } from './components/TopBar';
 import {
@@ -24,21 +25,29 @@ import {
   type CoverDesignerState,
 } from './lib/kdpSpecs';
 import {
+  SVG_ACTIVITY_LIBRARY,
   buildCompleteManuscriptSequence,
   buildRenderedSequence,
   createNewDraft,
   downloadDraftAsJson,
   loadDeviceLibrary,
   makeDefaultPage,
+  resolveAboutThisBook,
   saveDeviceLibrary,
+  splitBookPages,
+  type ActivityTemplateId,
+  type ActivityType,
   type BookDraft,
   type BookPageItem,
+  type PageRole,
 } from './lib/bookModel';
 import { exportKdpCoverWrapPdf, exportKdpPdf } from './lib/pdfExport';
+import type { PromptPackResult } from './lib/promptGenerator';
 
 const MOBILE_TABS: Array<{ id: StudioView; label: string }> = [
   { id: 'studio', label: 'Proof Studio' },
   { id: 'pages', label: 'Pages' },
+  { id: 'prompts', label: 'Prompt Pack' },
   { id: 'specs', label: 'Specs' },
   { id: 'drafts', label: 'Drafts' },
   { id: 'checklist', label: 'Checklist' },
@@ -182,14 +191,18 @@ export default function App() {
         targetPageCount: nextPageCount,
       },
       pages: d.pages.map((page) => {
+        if (page.role === 'front_cover' || page.role === 'back_cover') {
+          return { ...page, isTearOut: false, isFrontPage: true, showHeaderText: false };
+        }
         const wasCutoutCaption = page.caption === 'Color & cut along the dashed line.';
         if (formatType === 'kids_cutout') {
-          const canCut = page.kind === 'artwork' || page.kind === 'svg_activity';
+          const isColoringOnly = page.activityType === 'coloring';
+          const canCut = (page.kind === 'artwork' || page.kind === 'svg_activity') && !isColoringOnly;
           return {
             ...page,
             isTearOut: canCut,
             scaleMode: 'contain',
-            showHeaderText: canCut || page.kind === 'story_text',
+            showHeaderText: canCut || page.kind === 'story_text' || isColoringOnly,
           };
         }
         if (formatType === 'kids_story') {
@@ -227,40 +240,147 @@ export default function App() {
   };
 
   const importFilesAsNewPages = async (files: File[]) => {
-    const newItems: BookPageItem[] = [];
+    const parsedFiles: Array<{ dataUrl: string; width: number; height: number; cleanName: string }> = [];
     for (const file of files) {
       const parsed = await readImageFile(file);
-      if (!parsed) continue;
-      newItems.push(
-        makeDefaultPage({
-          title: parsed.cleanName || 'Imported Page',
+      if (parsed) parsedFiles.push(parsed);
+    }
+    if (!parsedFiles.length) return;
+
+    let filledFront = false;
+    let filledBack = false;
+    let addedInterior = 0;
+
+    updateActiveDraft((d) => {
+      const nextPages = [...d.pages];
+      let nextConfig = { ...d.config };
+      const prevDesigner = nextConfig.coverDesigner ?? {};
+      let nextDesigner = { ...prevDesigner };
+      let queue = [...parsedFiles];
+
+      const frontIdx = nextPages.findIndex((p) => p.role === 'front_cover');
+      const frontEmpty =
+        frontIdx < 0 || (!nextPages[frontIdx].imageUrl && !nextDesigner.frontImage?.url && !nextConfig.coverImageUrl);
+      if (frontEmpty && queue.length > 0) {
+        const f = queue.shift()!;
+        filledFront = true;
+        if (frontIdx >= 0) {
+          nextPages[frontIdx] = {
+            ...nextPages[frontIdx],
+            imageUrl: f.dataUrl,
+            imageNaturalWidth: f.width,
+            imageNaturalHeight: f.height,
+            isTearOut: false,
+          };
+        } else {
+          nextPages.unshift(
+            makeDefaultPage({
+              role: 'front_cover',
+              title: 'Front Cover',
+              category: 'Book Cover',
+              imageUrl: f.dataUrl,
+              imageNaturalWidth: f.width,
+              imageNaturalHeight: f.height,
+              isTearOut: false,
+              isFrontPage: true,
+              showHeaderText: false,
+            })
+          );
+        }
+        nextConfig.coverImageUrl = f.dataUrl;
+        nextDesigner.frontImage = {
+          x: 50,
+          y: 50,
+          scale: 1,
+          fit: prevDesigner.frontImage?.fit ?? 'cover',
+          url: f.dataUrl,
+        };
+      }
+
+      const backIdx = nextPages.findIndex((p) => p.role === 'back_cover');
+      const backEmpty = backIdx < 0 || (!nextPages[backIdx].imageUrl && !nextDesigner.backImage?.url);
+      if (backEmpty && queue.length > 0) {
+        const b = queue.shift()!;
+        filledBack = true;
+        if (backIdx >= 0) {
+          nextPages[backIdx] = {
+            ...nextPages[backIdx],
+            imageUrl: b.dataUrl,
+            imageNaturalWidth: b.width,
+            imageNaturalHeight: b.height,
+            isTearOut: false,
+          };
+        } else {
+          const insertAt = nextPages.findIndex((p) => p.role === 'front_cover') + 1;
+          nextPages.splice(
+            insertAt,
+            0,
+            makeDefaultPage({
+              role: 'back_cover',
+              title: 'Back Cover',
+              category: 'Book Cover',
+              imageUrl: b.dataUrl,
+              imageNaturalWidth: b.width,
+              imageNaturalHeight: b.height,
+              isTearOut: false,
+              isFrontPage: true,
+              showHeaderText: false,
+            })
+          );
+        }
+        nextDesigner.backImage = {
+          x: 50,
+          y: 50,
+          scale: 1,
+          fit: prevDesigner.backImage?.fit ?? 'cover',
+          url: b.dataUrl,
+        };
+      }
+
+      const interiorItems = queue.map((parsed, idx) => {
+        const isCutoutBook = nextConfig.formatType === 'kids_cutout';
+        const activityType: ActivityType = isCutoutBook
+          ? idx % 2 === 0
+            ? 'cutout'
+            : 'coloring'
+          : 'activity';
+        return makeDefaultPage({
+          role: 'interior',
+          activityType,
+          title: parsed.cleanName || `Page ${idx + 1}`,
           caption: '',
-          category: 'Imported Image',
+          category:
+            activityType === 'coloring'
+              ? 'Coloring Sheet'
+              : activityType === 'cutout'
+              ? 'Cutout Sheet'
+              : 'Imported Image',
           imageUrl: parsed.dataUrl,
           imageNaturalWidth: parsed.width,
           imageNaturalHeight: parsed.height,
-          isTearOut: config.formatType === 'kids_cutout',
-          scaleMode: config.formatType === 'kids_story' && config.hasBleed ? 'cover_bleed' : 'contain',
+          isTearOut: isCutoutBook && activityType !== 'coloring',
+          scaleMode: nextConfig.formatType === 'kids_story' && nextConfig.hasBleed ? 'cover_bleed' : 'contain',
           showHeaderText: false,
-        })
-      );
-    }
-    if (!newItems.length) return;
+        });
+      });
 
-    updateActiveDraft((d) => {
-      const onlyEmptyStarter =
-        d.pages.length === 1 &&
-        d.pages[0].kind === 'artwork' &&
-        !d.pages[0].imageUrl;
-      if (onlyEmptyStarter) {
-        return { ...d, pages: newItems };
-      }
-      return { ...d, pages: [...d.pages, ...newItems] };
+      addedInterior = interiorItems.length;
+      nextConfig.coverDesigner = nextDesigner;
+      return {
+        ...d,
+        config: nextConfig,
+        pages: [...nextPages, ...interiorItems],
+      };
     });
+
     setSelectedPageIndex(0);
+    const parts: string[] = [];
+    if (filledFront) parts.push('Front Cover');
+    if (filledBack) parts.push('Back Cover');
+    if (addedInterior > 0) parts.push(`${addedInterior} interior ${addedInterior === 1 ? 'page' : 'pages'}`);
     setNotice({
       kind: 'success',
-      text: `Imported and formatted ${newItems.length} ${newItems.length === 1 ? 'image' : 'images'} for ${config.binding}.`,
+      text: `Placed ${parts.join(', ')} for your ${config.binding} book.`,
     });
   };
 
@@ -277,12 +397,23 @@ export default function App() {
     if (!file || !targetId) return;
     const parsed = await readImageFile(file);
     if (!parsed) return;
+
+    const targetPage = pages.find((p) => p.id === targetId);
+    if (targetPage?.role === 'front_cover') {
+      await applyCoverImageFile('front', file);
+      return;
+    }
+    if (targetPage?.role === 'back_cover') {
+      await applyCoverImageFile('back', file);
+      return;
+    }
+
     handleUpdatePage(targetId, {
       imageUrl: parsed.dataUrl,
       imageNaturalWidth: parsed.width,
       imageNaturalHeight: parsed.height,
-      category: 'Imported Image',
-      title: parsed.cleanName || 'Imported Page',
+      category: targetPage?.activityType === 'coloring' ? 'Coloring Sheet' : 'Imported Image',
+      title: parsed.cleanName || targetPage?.title || 'Imported Page',
       imageScale: 1,
       imageOffsetX: 0,
       imageOffsetY: 0,
@@ -302,8 +433,29 @@ export default function App() {
     updateActiveDraft((d) => {
       const prevDesign = d.config.coverDesigner ?? {};
       if (side === 'front') {
+        const nextPages = d.pages.some((p) => p.role === 'front_cover')
+          ? d.pages.map((p) =>
+              p.role === 'front_cover'
+                ? { ...p, imageUrl: parsed.dataUrl, imageNaturalWidth: parsed.width, imageNaturalHeight: parsed.height, isTearOut: false }
+                : p
+            )
+          : [
+              makeDefaultPage({
+                role: 'front_cover',
+                title: 'Front Cover',
+                category: 'Book Cover',
+                imageUrl: parsed.dataUrl,
+                imageNaturalWidth: parsed.width,
+                imageNaturalHeight: parsed.height,
+                isTearOut: false,
+                isFrontPage: true,
+                showHeaderText: false,
+              }),
+              ...d.pages,
+            ];
         return {
           ...d,
+          pages: nextPages,
           config: {
             ...d.config,
             coverImageUrl: parsed.dataUrl,
@@ -320,8 +472,35 @@ export default function App() {
           },
         };
       }
+      const nextPages = d.pages.some((p) => p.role === 'back_cover')
+        ? d.pages.map((p) =>
+            p.role === 'back_cover'
+              ? { ...p, imageUrl: parsed.dataUrl, imageNaturalWidth: parsed.width, imageNaturalHeight: parsed.height, isTearOut: false }
+              : p
+          )
+        : (() => {
+            const copy = [...d.pages];
+            const idx = copy.findIndex((p) => p.role === 'front_cover') + 1;
+            copy.splice(
+              idx,
+              0,
+              makeDefaultPage({
+                role: 'back_cover',
+                title: 'Back Cover',
+                category: 'Book Cover',
+                imageUrl: parsed.dataUrl,
+                imageNaturalWidth: parsed.width,
+                imageNaturalHeight: parsed.height,
+                isTearOut: false,
+                isFrontPage: true,
+                showHeaderText: false,
+              })
+            );
+            return copy;
+          })();
       return {
         ...d,
+        pages: nextPages,
         config: {
           ...d.config,
           coverDesigner: {
@@ -366,6 +545,9 @@ export default function App() {
       if (side === 'front') {
         return {
           ...d,
+          pages: d.pages.map((p) =>
+            p.role === 'front_cover' ? { ...p, imageUrl: undefined } : p
+          ),
           config: {
             ...d.config,
             coverImageUrl: undefined,
@@ -384,6 +566,9 @@ export default function App() {
       }
       return {
         ...d,
+        pages: d.pages.map((p) =>
+          p.role === 'back_cover' ? { ...p, imageUrl: undefined } : p
+        ),
         config: {
           ...d.config,
           coverDesigner: {
@@ -415,11 +600,25 @@ export default function App() {
   };
 
   const handleClearPageImage = (pageId: string) => {
+    const target = pages.find((p) => p.id === pageId);
+    if (target?.role === 'front_cover') {
+      handleRemoveCoverImage('front');
+      return;
+    }
+    if (target?.role === 'back_cover') {
+      handleRemoveCoverImage('back');
+      return;
+    }
     handleUpdatePage(pageId, {
       imageUrl: undefined,
       imageNaturalWidth: undefined,
       imageNaturalHeight: undefined,
-      category: config.formatType === 'kids_cutout' ? 'Empty Cutout Slot' : 'Empty Artwork Page',
+      category:
+        target?.activityType === 'coloring'
+          ? 'Coloring Sheet'
+          : config.formatType === 'kids_cutout'
+          ? 'Empty Cutout Slot'
+          : 'Empty Artwork Page',
       imageScale: 1,
       imageOffsetX: 0,
       imageOffsetY: 0,
@@ -427,12 +626,93 @@ export default function App() {
     });
   };
 
-  const handleAddEmptyCutoutPage = () => {
+  const handleSetPageRole = (id: string, role: PageRole) => {
+    updateActiveDraft((d) => {
+      const nextPages = d.pages.map((p) => {
+        if (p.id === id) {
+          return {
+            ...p,
+            role,
+            isTearOut:
+              role === 'interior'
+                ? config.formatType === 'kids_cutout' && p.activityType !== 'coloring'
+                : false,
+            isFrontPage: role !== 'interior',
+          };
+        }
+        if (role !== 'interior' && p.role === role) {
+          return {
+            ...p,
+            role: 'interior' as PageRole,
+            isTearOut: config.formatType === 'kids_cutout' && p.activityType !== 'coloring',
+            isFrontPage: false,
+          };
+        }
+        return p;
+      });
+      const moved = nextPages.find((p) => p.id === id);
+      const nextConfig = { ...d.config };
+      if (role === 'front_cover' && moved?.imageUrl) {
+        nextConfig.coverImageUrl = moved.imageUrl;
+        nextConfig.coverDesigner = {
+          ...(nextConfig.coverDesigner ?? {}),
+          frontImage: {
+            x: 50,
+            y: 50,
+            scale: 1,
+            fit: nextConfig.coverDesigner?.frontImage?.fit ?? 'cover',
+            url: moved.imageUrl,
+          },
+        };
+      } else if (role === 'back_cover' && moved?.imageUrl) {
+        nextConfig.coverDesigner = {
+          ...(nextConfig.coverDesigner ?? {}),
+          backImage: {
+            x: 50,
+            y: 50,
+            scale: 1,
+            fit: nextConfig.coverDesigner?.backImage?.fit ?? 'cover',
+            url: moved.imageUrl,
+          },
+        };
+      }
+      return { ...d, config: nextConfig, pages: nextPages };
+    });
+    setNotice({
+      kind: 'success',
+      text:
+        role === 'front_cover'
+          ? 'Assigned as Page 1 · Front Cover.'
+          : role === 'back_cover'
+          ? 'Assigned as Page 2 · Back Cover.'
+          : 'Moved page to Interior Manuscript.',
+    });
+  };
+
+  const handleAddEmptyCutoutPage = (activityType: ActivityType = 'cutout') => {
+    const interiorCount = splitBookPages(pages).interior.length;
+    const shouldCut =
+      config.formatType === 'kids_cutout' &&
+      (activityType === 'cutout' || activityType === 'cutout_and_color');
     const newPage = makeDefaultPage({
-      title: `Page ${pages.length + 1}`,
+      role: 'interior',
+      activityType,
+      title:
+        activityType === 'coloring'
+          ? `Coloring Page ${interiorCount + 1}`
+          : activityType === 'cutout_and_color'
+          ? `Cut & Color ${interiorCount + 1}`
+          : `Page ${interiorCount + 1}`,
       caption: '',
-      category: config.formatType === 'kids_cutout' ? 'Empty Cutout Slot' : 'Empty Artwork Page',
-      isTearOut: config.formatType === 'kids_cutout',
+      category:
+        activityType === 'coloring'
+          ? 'Coloring Sheet'
+          : activityType === 'cutout_and_color'
+          ? 'Cut & Color'
+          : config.formatType === 'kids_cutout'
+          ? 'Cutout Sheet'
+          : 'Empty Artwork Page',
+      isTearOut: shouldCut,
       scaleMode: config.formatType === 'kids_story' && config.hasBleed ? 'cover_bleed' : 'contain',
       showHeaderText: false,
     });
@@ -440,9 +720,107 @@ export default function App() {
     setSelectedPageIndex(sequence.length);
   };
 
+  const handleAddSvgTemplatePage = (templateId: ActivityTemplateId) => {
+    const tpl = SVG_ACTIVITY_LIBRARY.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const isColoringOnly = tpl.id.startsWith('coloring_');
+    const newPage = makeDefaultPage({
+      kind: 'svg_activity',
+      role: 'interior',
+      activityType: isColoringOnly ? 'coloring' : 'cutout_and_color',
+      svgTemplateId: tpl.id,
+      title: tpl.title,
+      caption: tpl.caption,
+      category: tpl.category,
+      isTearOut: !isColoringOnly && config.formatType === 'kids_cutout',
+      showHeaderText: true,
+    });
+    updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newPage] }));
+    setSelectedPageIndex(sequence.length);
+    setNotice({ kind: 'success', text: `Added "${tpl.title}" template.` });
+  };
+
+  const handleLoadPromptPack = (pack: PromptPackResult) => {
+    updateActiveDraft((d) => {
+      const { frontCover, backCover } = splitBookPages(d.pages);
+      const nextFront = frontCover
+        ? { ...frontCover, title: pack.coverFront.title, caption: pack.coverFront.caption, isTearOut: false, isFrontPage: true }
+        : makeDefaultPage({
+            role: 'front_cover',
+            title: pack.coverFront.title,
+            caption: pack.coverFront.caption,
+            category: 'Book Cover',
+            isTearOut: false,
+            isFrontPage: true,
+            showHeaderText: false,
+          });
+      const nextBack = backCover
+        ? { ...backCover, title: pack.coverBack.title, caption: pack.coverBack.caption, isTearOut: false, isFrontPage: true }
+        : makeDefaultPage({
+            role: 'back_cover',
+            title: pack.coverBack.title,
+            caption: pack.coverBack.caption,
+            category: 'Book Cover',
+            isTearOut: false,
+            isFrontPage: true,
+            showHeaderText: false,
+          });
+
+      const interiorPages = pack.pages.map((p) => {
+        const act: ActivityType = p.activityType === 'cover' ? 'activity' : p.activityType;
+        return makeDefaultPage({
+          role: 'interior',
+          activityType: act,
+          title: p.title,
+          caption: p.caption,
+          category:
+            act === 'coloring'
+              ? 'Coloring Sheet'
+              : act === 'cutout_and_color'
+              ? 'Cut & Color'
+              : act === 'cutout'
+              ? 'Cutout Sheet'
+              : 'Activity Sheet',
+          isTearOut: d.config.formatType === 'kids_cutout' && p.isTearOut,
+          showHeaderText: true,
+        });
+      });
+
+      const maxP = getMaxPages(
+        d.config.binding,
+        d.config.paperType,
+        d.config.trimId,
+        d.config.customTrimWidth,
+        d.config.customTrimHeight
+      );
+      const renderedCount = d.config.singleSidedTearOut
+        ? interiorPages.reduce((acc, item) => acc + (item.isTearOut || item.activityType === 'coloring' || item.activityType === 'cutout_and_color' ? 2 : 1), 0)
+        : interiorPages.length;
+      const evenTarget = renderedCount % 2 === 0 ? renderedCount : renderedCount + 1;
+
+      return {
+        ...d,
+        config: {
+          ...d.config,
+          title: pack.bookTitle,
+          targetPageCount: Math.min(maxP, Math.max(getMinPages(d.config.binding, d.config.paperType), evenTarget)),
+        },
+        pages: [nextFront, nextBack, ...interiorPages],
+      };
+    });
+    setSelectedPageIndex(0);
+    setActiveView('pages');
+    setNotice({
+      kind: 'success',
+      text: `Loaded Front Cover, Back Cover, and ${pack.pages.length} unique interior slots into "${pack.bookTitle}".`,
+    });
+  };
+
   const handleAddStoryTextPage = () => {
     const newPage = makeDefaultPage({
       kind: 'story_text',
+      role: 'interior',
+      activityType: 'story',
       title: `Chapter ${pages.filter((p) => p.kind === 'story_text').length + 1}`,
       bodyText: 'Write your story or chapter text here...',
       category: 'Text Page',
@@ -456,24 +834,33 @@ export default function App() {
   const handleAddTitlePage = () => {
     const newPage = makeDefaultPage({
       kind: 'title',
+      role: 'interior',
+      activityType: 'title',
       title: 'Title Page',
       category: 'Front Matter',
       isTearOut: false,
+      isFrontPage: true,
       showHeaderText: false,
     });
-    updateActiveDraft((d) => ({ ...d, pages: [newPage, ...d.pages] }));
+    updateActiveDraft((d) => {
+      const { frontCover, backCover, interior } = splitBookPages(d.pages);
+      const covers = [frontCover, backCover].filter(Boolean) as BookPageItem[];
+      return { ...d, pages: [...covers, newPage, ...interior] };
+    });
     setSelectedPageIndex(0);
   };
 
   const handleMovePage = (id: string, dir: -1 | 1) => {
     updateActiveDraft((d) => {
-      const idx = d.pages.findIndex((p) => p.id === id);
+      const { frontCover, backCover, interior } = splitBookPages(d.pages);
+      const idx = interior.findIndex((p) => p.id === id);
       const target = idx + dir;
-      if (idx < 0 || target < 0 || target >= d.pages.length) return d;
-      const copy = [...d.pages];
+      if (idx < 0 || target < 0 || target >= interior.length) return d;
+      const copy = [...interior];
       const [item] = copy.splice(idx, 1);
       copy.splice(target, 0, item);
-      return { ...d, pages: copy };
+      const covers = [frontCover, backCover].filter(Boolean) as BookPageItem[];
+      return { ...d, pages: [...covers, ...copy] };
     });
   };
 
@@ -486,29 +873,59 @@ export default function App() {
   };
 
   const handleClearAllPages = () => {
-    updateActiveDraft((d) => ({ ...d, pages: [] }));
+    updateActiveDraft((d) => {
+      const { frontCover, backCover } = splitBookPages(d.pages);
+      const covers = [frontCover, backCover].filter(Boolean) as BookPageItem[];
+      return { ...d, pages: covers };
+    });
     setSelectedPageIndex(0);
-    setNotice({ kind: 'success', text: 'Cleared all pages. Ready for a fresh import.' });
+    setNotice({ kind: 'success', text: 'Cleared interior pages. Front & Back covers were kept.' });
   };
 
   const handleFillToMinimum = () => {
     const needed = metrics.minPages - sequence.length;
     if (needed <= 0) return;
     const count = config.singleSidedTearOut ? Math.ceil(needed / 2) : needed;
+    const existingInterior = splitBookPages(pages).interior.length;
     const extra: BookPageItem[] = [];
     for (let i = 0; i < count; i++) {
+      const idx = existingInterior + i;
+      const isCutoutMode = config.formatType === 'kids_cutout';
+      const mod = idx % 3;
+      const activityType: ActivityType = isCutoutMode
+        ? mod === 0
+          ? 'cutout'
+          : mod === 1
+          ? 'coloring'
+          : 'cutout_and_color'
+        : 'coloring';
       extra.push(
         makeDefaultPage({
-          title: `Page ${pages.length + i + 1}`,
+          role: 'interior',
+          activityType,
+          title:
+            activityType === 'coloring'
+              ? `Coloring Page ${idx + 1}`
+              : activityType === 'cutout_and_color'
+              ? `Cut & Color ${idx + 1}`
+              : `Cutout Page ${idx + 1}`,
           caption: '',
-          category: config.formatType === 'kids_cutout' ? 'Empty Cutout Slot' : 'Empty Artwork Page',
-          isTearOut: config.formatType === 'kids_cutout',
+          category:
+            activityType === 'coloring'
+              ? 'Coloring Sheet'
+              : activityType === 'cutout_and_color'
+              ? 'Cut & Color'
+              : 'Cutout Sheet',
+          isTearOut: isCutoutMode && activityType !== 'coloring',
           showHeaderText: false,
         })
       );
     }
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, ...extra] }));
-    setNotice({ kind: 'success', text: `Added ${extra.length} blank formatted pages.` });
+    setNotice({
+      kind: 'success',
+      text: `Added ${extra.length} alternating Cutout / Coloring / Cut & Color interior pages.`,
+    });
   };
 
   const handleCreateNewStory = (opts: {
@@ -654,32 +1071,37 @@ export default function App() {
 
   const exportCoverWrapPdf = async (draft: BookDraft) => {
     if (isExporting) return;
-    const minP = getMinPages(draft.config.binding, draft.config.paperType);
-    const fullSeq = buildCompleteManuscriptSequence(draft.pages, draft.config, minP);
-    const m = computeKdpMetrics(draft.config, fullSeq.length);
+    const renderedSeq = buildRenderedSequence(
+      draft.pages,
+      draft.config.singleSidedTearOut,
+      draft.config.readingDirection
+    );
+    // Use the exact locked KDP metrics shown in the UI so cover size NEVER shifts between preview and export
+    const m = computeKdpMetrics(draft.config, renderedSeq.length);
+    const { frontCover, backCover } = splitBookPages(draft.pages);
     const frontUrlOverride = draft.config.coverDesigner?.frontImage?.url;
     const coverArtUrl =
       frontUrlOverride === ''
         ? undefined
-        : frontUrlOverride ||
-          draft.config.coverImageUrl ||
-          draft.pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl;
+        : frontUrlOverride || frontCover?.imageUrl || draft.config.coverImageUrl;
     const backUrlOverride = draft.config.coverDesigner?.backImage?.url;
-    const backArtUrl = backUrlOverride === '' ? undefined : backUrlOverride;
-    const backOwner = draft.pages.find((p) => p.backText?.trim());
+    const backArtUrl =
+      backUrlOverride === '' ? undefined : backUrlOverride || backCover?.imageUrl;
+    const about = resolveAboutThisBook(draft.config);
+
     setIsExporting(true);
     setExportProgress('Building cover...');
     try {
       await exportKdpCoverWrapPdf(draft.config, m, {
         frontImageUrl: coverArtUrl,
         backImageUrl: backArtUrl,
-        backHeading: backOwner?.backHeading || 'About This Book',
-        backText: backOwner?.backText || draft.config.subtitle,
-        pageCountOverride: fullSeq.length,
+        backHeading: about.text ? about.heading : undefined,
+        backText: about.text || undefined,
+        pageCountOverride: m.evenSpinePageCount,
       });
       setNotice({
         kind: 'success',
-        text: `Downloaded KDP Cover Wrap PDF (${m.coverWrapWidth.toFixed(2)}×${m.coverWrapHeight.toFixed(2)}").`,
+        text: `Downloaded KDP Cover Wrap PDF (${m.coverWrapWidth.toFixed(3)}×${m.coverWrapHeight.toFixed(3)}").`,
       });
     } catch (err) {
       setNotice({
@@ -787,6 +1209,7 @@ export default function App() {
                 onUpdateConfig={handleUpdateConfig}
                 onSwitchFormat={handleSwitchFormat}
                 onUpdatePage={handleUpdatePage}
+                onSetPageRole={handleSetPageRole}
                 onUploadForPage={triggerPageUpload}
                 onBulkUpload={() => bulkInputRef.current?.click()}
                 onClearPageImage={handleClearPageImage}
@@ -803,7 +1226,7 @@ export default function App() {
                 onDropImageFiles={importFilesAsNewPages}
                 onTriggerBulkUpload={() => bulkInputRef.current?.click()}
                 onTriggerPageUpload={triggerPageUpload}
-                onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
+                onAddEmptyCutoutPage={() => handleAddEmptyCutoutPage('cutout')}
               />
             </div>
           )}
@@ -818,10 +1241,15 @@ export default function App() {
                 renderedPageCount={sequence.length}
                 onTriggerBulkUpload={() => bulkInputRef.current?.click()}
                 onTriggerPageUpload={triggerPageUpload}
+                onTriggerCoverUpload={(side) =>
+                  (side === 'front' ? coverInputRef : backCoverInputRef).current?.click()
+                }
                 onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
+                onAddSvgTemplatePage={handleAddSvgTemplatePage}
                 onAddStoryTextPage={handleAddStoryTextPage}
                 onAddTitlePage={handleAddTitlePage}
                 onUpdatePage={handleUpdatePage}
+                onSetPageRole={handleSetPageRole}
                 onClearPageImage={handleClearPageImage}
                 onMovePage={handleMovePage}
                 onDeletePage={handleDeletePage}
@@ -832,39 +1260,57 @@ export default function App() {
                   if (idx >= 0) setSelectedPageIndex(idx);
                   setActiveView('studio');
                 }}
+                onOpenSpecs={() => setActiveView('specs')}
+              />
+            </div>
+          )}
+
+          {activeView === 'prompts' && activeDraft && (
+            <div className="flex-1">
+              <PromptStudioView
+                config={config}
+                metrics={metrics}
+                onLoadPromptPack={handleLoadPromptPack}
+                onNotify={(kind, text) => setNotice({ kind, text })}
               />
             </div>
           )}
 
           {activeView === 'specs' && activeDraft && (
             <div className="flex-1">
-              <CoverAndSpecsView
-                config={config}
-                metrics={metrics}
-                renderedPageCount={sequence.length}
-                frontImageUrl={
-                  config.coverDesigner?.frontImage?.url === ''
-                    ? undefined
-                    : config.coverDesigner?.frontImage?.url ||
-                      config.coverImageUrl ||
-                      pages.find((p) => p.kind === 'artwork' && p.imageUrl)?.imageUrl
-                }
-                backImageUrl={
-                  config.coverDesigner?.backImage?.url === ''
-                    ? undefined
-                    : config.coverDesigner?.backImage?.url
-                }
-                backHeading={pages.find((p) => p.backText?.trim())?.backHeading}
-                backText={pages.find((p) => p.backText?.trim())?.backText}
-                isExporting={isExporting}
-                onUploadCoverImage={() => coverInputRef.current?.click()}
-                onUploadBackCoverImage={() => backCoverInputRef.current?.click()}
-                onDropCoverImageFile={applyCoverImageFile}
-                onRemoveCoverImage={handleRemoveCoverImage}
-                onUpdateCoverDesigner={handleUpdateCoverDesigner}
-                onDownloadCoverPdf={() => exportCoverWrapPdf(activeDraft)}
-                onUpdateConfig={handleUpdateConfig}
-              />
+              {(() => {
+                const { frontCover, backCover } = splitBookPages(pages);
+                const about = resolveAboutThisBook(config);
+                return (
+                  <CoverAndSpecsView
+                    config={config}
+                    metrics={metrics}
+                    renderedPageCount={sequence.length}
+                    frontImageUrl={
+                      config.coverDesigner?.frontImage?.url === ''
+                        ? undefined
+                        : config.coverDesigner?.frontImage?.url ||
+                          frontCover?.imageUrl ||
+                          config.coverImageUrl
+                    }
+                    backImageUrl={
+                      config.coverDesigner?.backImage?.url === ''
+                        ? undefined
+                        : config.coverDesigner?.backImage?.url || backCover?.imageUrl
+                    }
+                    backHeading={about.text ? about.heading : undefined}
+                    backText={about.text || undefined}
+                    isExporting={isExporting}
+                    onUploadCoverImage={() => coverInputRef.current?.click()}
+                    onUploadBackCoverImage={() => backCoverInputRef.current?.click()}
+                    onDropCoverImageFile={applyCoverImageFile}
+                    onRemoveCoverImage={handleRemoveCoverImage}
+                    onUpdateCoverDesigner={handleUpdateCoverDesigner}
+                    onDownloadCoverPdf={() => exportCoverWrapPdf(activeDraft)}
+                    onUpdateConfig={handleUpdateConfig}
+                  />
+                );
+              })()}
             </div>
           )}
 

@@ -26,8 +26,10 @@ import {
 } from '../lib/kdpSpecs';
 import {
   estimateImageDpi,
+  type ActivityType,
   type BookPageItem,
   type ImageFitMode,
+  type PageRole,
 } from '../lib/bookModel';
 import { InfoTip } from './InfoTip';
 
@@ -38,6 +40,7 @@ interface InspectorSidebarProps {
   onSwitchFormat: (formatType: BookFormatType) => void;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
+  onSetPageRole?: (id: string, role: PageRole) => void;
   onUploadForPage: (pageId: string) => void;
   onBulkUpload: () => void;
   onClearPageImage: (pageId: string) => void;
@@ -53,6 +56,7 @@ export function InspectorSidebar({
   onSwitchFormat,
   onUpdateConfig,
   onUpdatePage,
+  onSetPageRole,
   onUploadForPage,
   onBulkUpload,
   onClearPageImage,
@@ -1021,6 +1025,62 @@ export function InspectorSidebar({
             <hr className="border-slate-100" />
 
             <div className="space-y-3">
+              {(activePage.kind === 'artwork' || activePage.kind === 'svg_activity') && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                      Page Role
+                    </label>
+                    <select
+                      value={activePage.role ?? 'interior'}
+                      onChange={(e) => {
+                        const nextRole = e.target.value as PageRole;
+                        if (onSetPageRole) {
+                          onSetPageRole(activePage.id, nextRole);
+                        } else {
+                          onUpdatePage(activePage.id, { role: nextRole });
+                        }
+                      }}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                    >
+                      <option value="interior">Interior Page</option>
+                      <option value="front_cover">Front Cover (p.1)</option>
+                      <option value="back_cover">Back Cover (p.2)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-1">
+                      Activity Type
+                    </label>
+                    <select
+                      value={activePage.activityType ?? (activePage.isTearOut ? 'cutout' : 'coloring')}
+                      onChange={(e) => {
+                        const nextType = e.target.value as ActivityType;
+                        onUpdatePage(activePage.id, {
+                          activityType: nextType,
+                          isTearOut: nextType === 'cutout' || nextType === 'cutout_and_color',
+                          isFrontPage: false,
+                          category:
+                            nextType === 'coloring'
+                              ? 'Coloring Sheet'
+                              : nextType === 'cutout_and_color'
+                              ? 'Cut & Color'
+                              : nextType === 'activity'
+                              ? 'Activity Sheet'
+                              : 'Cutout Sheet',
+                        });
+                      }}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
+                    >
+                      <option value="cutout">Cutout</option>
+                      <option value="coloring">Coloring</option>
+                      <option value="cutout_and_color">Cut &amp; Color</option>
+                      <option value="activity">Activity</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
               {isCutoutFormat && (
                 <div className="space-y-2">
                   <label className="flex items-center justify-between text-xs">
@@ -1046,18 +1106,28 @@ export function InspectorSidebar({
                   <label className="flex items-center justify-between text-xs">
                     <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
                       <Scissors className="w-3.5 h-3.5 text-slate-500" />
-                      Cutout dashed frame
+                      Cutout line (FRONT pages only)
                     </span>
                     <input
                       type="checkbox"
-                      disabled={Boolean(activePage.isFrontPage)}
-                      checked={!activePage.isFrontPage && activePage.isTearOut}
+                      disabled={
+                        Boolean(activePage.isFrontPage) ||
+                        activePage.activityType === 'coloring'
+                      }
+                      checked={
+                        !activePage.isFrontPage &&
+                        activePage.activityType !== 'coloring' &&
+                        activePage.isTearOut
+                      }
                       onChange={(e) =>
                         onUpdatePage(activePage.id, { isTearOut: e.target.checked })
                       }
                       className="w-4 h-4 accent-blue-700 rounded disabled:opacity-40"
                     />
                   </label>
+                  <p className="text-[10.5px] text-slate-500 leading-snug">
+                    Cutout lines never appear on BACK pages, covers, or Coloring-only sheets.
+                  </p>
                 </div>
               )}
 

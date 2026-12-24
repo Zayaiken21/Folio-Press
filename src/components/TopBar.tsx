@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react';
 
-export type StudioView = 'studio' | 'pages' | 'specs' | 'drafts' | 'checklist';
+export type StudioView = 'studio' | 'pages' | 'prompts' | 'specs' | 'drafts' | 'checklist';
 
 interface TopBarProps {
   activeView: StudioView;
@@ -24,6 +24,7 @@ export function TopBar({
   const navItems: Array<{ id: StudioView; label: string }> = [
     { id: 'studio', label: 'Proof Studio' },
     { id: 'pages', label: 'Pages' },
+    { id: 'prompts', label: 'Prompt Pack' },
     { id: 'specs', label: 'Book Specs' },
     { id: 'drafts', label: `Drafts (${draftCount})` },
     { id: 'checklist', label: 'Checklist' },

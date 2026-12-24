@@ -91,6 +91,12 @@ export interface BookConfig {
   coverImageUrl?: string;
   coverDesigner?: CoverDesignerState;
   cutLineMigratedToGutter?: boolean;
+  // Back-cover "About This Book" block (ONLY shown on preview & PDF when enabled and text is provided)
+  showAboutThisBook?: boolean;
+  aboutBookHeading?: string;
+  aboutBookText?: string;
+  // Lock cover wrap size to targetPageCount/exact metrics to prevent unintended shifts on submission
+  lockCoverSize?: boolean;
 }
 
 export interface KdpMetrics {
@@ -578,6 +584,10 @@ export const DEFAULT_BOOK_CONFIG: BookConfig = {
   showCornerMarks: true,
   showHeaderLabels: false,
   cutLineMigratedToGutter: true,
+  showAboutThisBook: false,
+  aboutBookHeading: 'About This Book',
+  aboutBookText: '',
+  lockCoverSize: true,
 };
 
 export function getAvailableTrims(binding: BindingType): TrimPreset[] {

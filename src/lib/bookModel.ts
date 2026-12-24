@@ -7,6 +7,7 @@ import {
   getMinPages,
   type BookConfig,
   type BookFormatType,
+  type KdpMetrics,
 } from './kdpSpecs';
 
 export type PageKind = 'title' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
@@ -17,13 +18,24 @@ export type ActivityTemplateId =
   | 'grid_draw'
   | 'bookmarks'
   | 'certificate'
-  | 'tracing_abc';
+  | 'tracing_abc'
+  | 'coloring_mandala'
+  | 'cutout_crown'
+  | 'coloring_shapes';
 
 export type ImageFitMode = 'contain' | 'cover_frame' | 'blend_trim' | 'cover_bleed';
+
+export type PageRole = 'front_cover' | 'back_cover' | 'interior';
+
+export type ActivityType = 'cutout' | 'coloring' | 'cutout_and_color' | 'activity' | 'story' | 'title';
 
 export interface BookPageItem {
   id: string;
   kind: PageKind;
+  // First 2 pages in the book are front_cover and back_cover; everything else is interior
+  role?: PageRole;
+  // Distinguishes Cutout, Coloring, and Cut & Color pages
+  activityType?: ActivityType;
   title: string;
   caption: string;
   bodyText?: string;
@@ -32,9 +44,9 @@ export interface BookPageItem {
   imageNaturalWidth?: number;
   imageNaturalHeight?: number;
   svgTemplateId?: ActivityTemplateId;
-  // Individual page cutout toggle
+  // Individual page cutout toggle (only applies to FRONT-side interior pages)
   isTearOut: boolean;
-  // Fit mode: fit inside cutout, fill cutout frame, or edge-to-edge bleed
+  // Fit mode: fit inside safe/cutout frame, fill frame, or edge-to-edge bleed
   scaleMode: ImageFitMode;
   // Manual image positioning & sizing inside the page
   imageScale: number; // 0.5 to 2.0 (default 1)
@@ -42,11 +54,236 @@ export interface BookPageItem {
   imageOffsetY: number; // -50 to 50 (% of frame height)
   imageRotation: number; // 0, 90, 180, 270
   showHeaderText: boolean;
-  // When true, never draw a cutout perforation line on this page (used for front/opening pages)
+  // When true, never draw a cutout perforation line on this page (used for clean opening pages)
   isFrontPage?: boolean;
-  // Optional printed text on the reverse (BACK) side when single-sided cutout mode is active
+  // Optional printed text on the reverse (BACK) side when single-sided mode is active
   backHeading?: string;
   backText?: string;
+}
+
+export interface PageBoxIn {
+  isRecto: boolean;
+  isFrontSide: boolean;
+  isFrontOpeningPage: boolean;
+  showCutoutFrame: boolean;
+  isSingleEdge: boolean;
+  cutOnRightEdge: boolean;
+  leftMargin: number;
+  rightMargin: number;
+  tearLeft: number;
+  tearRight: number;
+  frameX: number;
+  frameY: number;
+  frameW: number;
+  frameH: number;
+  boxX: number;
+  boxY: number;
+  boxW: number;
+  boxH: number;
+  renderHeader: boolean;
+  renderCutoutCaption: boolean;
+  hasStoryCaption: boolean;
+  isFullBleed: boolean;
+  isBlendTrim: boolean;
+}
+
+export function isPageOnFrontSide(
+  side: 'recto' | 'verso',
+  readingDirection: 'ltr' | 'rtl' = 'ltr'
+): boolean {
+  return readingDirection === 'ltr' ? side === 'recto' : side === 'verso';
+}
+
+export function isReservedBarcodeLeaf(page: RenderedSpreadPage | undefined | null): boolean {
+  if (!page) return false;
+  return page.item.id.startsWith('ms-barcode-blank-');
+}
+
+export function shouldShowCutoutLine(
+  page: RenderedSpreadPage,
+  config: BookConfig
+): boolean {
+  if (config.formatType !== 'kids_cutout') return false;
+  if (page.item.role === 'front_cover' || page.item.role === 'back_cover') return false;
+  if (page.item.kind === 'backing' || page.item.kind === 'title' || page.item.kind === 'story_text') {
+    return false;
+  }
+  if (page.item.isFrontPage) return false;
+  // Coloring-only pages do NOT get a cutout perforation line unless explicitly switched to cutout
+  if (page.item.activityType === 'coloring') return false;
+  if (!page.item.isTearOut) return false;
+  // CRITICAL: NEVER draw cutout line on BACK pages — strictly FRONT side only!
+  return isPageOnFrontSide(page.side, config.readingDirection);
+}
+
+/**
+ * Single source of truth for BOTH PageSheet.tsx (browser preview) and pdfExport.ts (jsPDF export).
+ * Guarantees 1:1 margin & bounding-box parity so images NEVER grow bigger than preview margins.
+ */
+export function computePageBoxIn(
+  page: RenderedSpreadPage,
+  config: BookConfig,
+  metrics: KdpMetrics,
+  opts: { allowHeaders?: boolean } = {}
+): PageBoxIn {
+  const allowHeaders = opts.allowHeaders ?? true;
+  const isRecto = page.side === 'recto';
+  const isFrontSide = isPageOnFrontSide(page.side, config.readingDirection);
+  const isFrontOpeningPage =
+    page.item.kind === 'title' ||
+    Boolean(page.item.isFrontPage) ||
+    page.item.role === 'front_cover' ||
+    page.item.role === 'back_cover';
+  const showCutoutFrame = shouldShowCutoutLine(page, config);
+
+  const cutLineMode = config.cutLineMode ?? 'single_edge';
+  const cutLineSide = config.cutLineSide ?? 'spine_edge';
+  const showHeaderLabels = config.showHeaderLabels ?? false;
+
+  const leftMargin = isRecto ? metrics.effectiveInsideMargin : metrics.outsideMargin;
+  const rightMargin = isRecto ? metrics.outsideMargin : metrics.effectiveInsideMargin;
+  const tearLeft = isRecto ? metrics.tearOutGutterEdge : metrics.outsideMargin;
+  const tearRight = isRecto ? metrics.outsideMargin : metrics.tearOutGutterEdge;
+
+  const frameX = showCutoutFrame ? tearLeft : leftMargin;
+  const frameY = metrics.topMargin;
+  const frameW = Math.max(
+    0.5,
+    metrics.pdfWidth - (showCutoutFrame ? tearLeft + tearRight : leftMargin + rightMargin)
+  );
+  const frameH = Math.max(0.5, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin);
+
+  const isSingleEdge = showCutoutFrame && config.showCutLine && cutLineMode === 'single_edge';
+  const cutOnRightEdge = cutLineSide === 'flip_edge' ? isRecto : !isRecto;
+
+  const renderHeader =
+    allowHeaders && showCutoutFrame && showHeaderLabels && Boolean(page.item.title?.trim());
+  const renderCutoutCaption =
+    allowHeaders && showCutoutFrame && showHeaderLabels && Boolean(page.item.caption?.trim());
+  const hasStoryCaption =
+    allowHeaders && config.formatType === 'kids_story' && Boolean(page.item.caption?.trim());
+
+  const edgePaddingLeft = showCutoutFrame ? (isSingleEdge && !cutOnRightEdge ? 0.24 : 0.08) : 0;
+  const edgePaddingRight = showCutoutFrame ? (isSingleEdge && cutOnRightEdge ? 0.24 : 0.08) : 0;
+  const headerReserve = showCutoutFrame ? (renderHeader ? 0.42 : 0.06) : 0;
+  const footerReserve = showCutoutFrame ? (renderCutoutCaption ? 0.38 : 0.06) : 0;
+
+  const isFullBleed = page.item.scaleMode === 'cover_bleed' && config.hasBleed;
+  // Blend-trim stays strictly inside safe margins (never expands beyond KDP required margins!)
+  const isBlendTrim = page.item.scaleMode === 'blend_trim';
+
+  const boxX = isFullBleed ? 0 : frameX + edgePaddingLeft;
+  const boxY = isFullBleed ? 0 : frameY + headerReserve;
+  const boxW = isFullBleed
+    ? metrics.pdfWidth
+    : Math.max(0.5, frameW - edgePaddingLeft - edgePaddingRight);
+  const boxH = isFullBleed
+    ? metrics.pdfHeight
+    : Math.max(0.5, frameH - headerReserve - footerReserve);
+
+  return {
+    isRecto,
+    isFrontSide,
+    isFrontOpeningPage,
+    showCutoutFrame,
+    isSingleEdge,
+    cutOnRightEdge,
+    leftMargin,
+    rightMargin,
+    tearLeft,
+    tearRight,
+    frameX,
+    frameY,
+    frameW,
+    frameH,
+    boxX,
+    boxY,
+    boxW,
+    boxH,
+    renderHeader,
+    renderCutoutCaption,
+    hasStoryCaption,
+    isFullBleed,
+    isBlendTrim,
+  };
+}
+
+export function resolveAboutThisBook(config: BookConfig): {
+  heading: string;
+  text: string;
+} {
+  if (!config.showAboutThisBook) {
+    return { heading: '', text: '' };
+  }
+  const text = (config.aboutBookText ?? '').trim();
+  if (!text) {
+    return { heading: '', text: '' };
+  }
+  return {
+    heading: (config.aboutBookHeading ?? 'About This Book').trim(),
+    text,
+  };
+}
+
+export function splitBookPages(pages: BookPageItem[]): {
+  frontCover: BookPageItem | null;
+  backCover: BookPageItem | null;
+  interior: BookPageItem[];
+} {
+  let frontCover: BookPageItem | null = null;
+  let backCover: BookPageItem | null = null;
+  const interior: BookPageItem[] = [];
+
+  for (const p of pages) {
+    if (p.role === 'front_cover' && !frontCover) {
+      frontCover = p;
+    } else if (p.role === 'back_cover' && !backCover) {
+      backCover = p;
+    } else {
+      interior.push(p);
+    }
+  }
+  return { frontCover, backCover, interior };
+}
+
+export function normalizePageRoles(pages: BookPageItem[]): BookPageItem[] {
+  const hasExplicitRole = pages.some(
+    (p) => p.role === 'front_cover' || p.role === 'back_cover'
+  );
+  if (hasExplicitRole) {
+    return pages.map((p) => ({
+      ...p,
+      role: p.role ?? 'interior',
+      ...(p.role === 'front_cover' || p.role === 'back_cover' ? { isTearOut: false } : {}),
+    }));
+  }
+  // Treat the first 2 pages as Front Cover and Back Cover; everything else is interior
+  return pages.map((p, idx) => {
+    if (idx === 0) {
+      return {
+        ...p,
+        role: 'front_cover' as const,
+        isTearOut: false,
+        isFrontPage: true,
+        category: p.imageUrl ? 'Front Cover' : p.category || 'Front Cover',
+      };
+    }
+    if (idx === 1) {
+      return {
+        ...p,
+        role: 'back_cover' as const,
+        isTearOut: false,
+        isFrontPage: false,
+        category: p.imageUrl ? 'Back Cover' : p.category || 'Back Cover',
+      };
+    }
+    return {
+      ...p,
+      role: 'interior' as const,
+      activityType:
+        p.activityType ?? (p.kind === 'story_text' ? 'story' : p.kind === 'title' ? 'title' : p.isTearOut ? 'cutout' : 'coloring'),
+    };
+  });
 }
 
 export interface RenderedSpreadPage {
@@ -70,33 +307,79 @@ export function makeDefaultPage(overrides: Partial<BookPageItem> = {}): BookPage
   return {
     id: `page-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     kind: 'artwork',
+    role: 'interior',
+    activityType: 'cutout',
     title: 'Cutout Page',
     caption: '',
     bodyText: '',
-    category: 'Blank Cutout Sheet',
+    category: 'Cutout Sheet',
     isTearOut: true,
     scaleMode: 'contain',
     imageScale: 1,
     imageOffsetX: 0,
     imageOffsetY: 0,
     imageRotation: 0,
-    showHeaderText: true,
+    showHeaderText: false,
     ...overrides,
   };
 }
 
 export function createStarterPagesForFormat(formatType: BookFormatType): BookPageItem[] {
+  const now = Date.now();
+  const coverSlots: BookPageItem[] = [
+    makeDefaultPage({
+      id: `page-front-cover-${now}`,
+      kind: 'artwork',
+      role: 'front_cover',
+      title: 'Front Cover',
+      caption: '',
+      category: 'Front Cover',
+      isTearOut: false,
+      isFrontPage: true,
+      scaleMode: 'contain',
+      showHeaderText: false,
+    }),
+    makeDefaultPage({
+      id: `page-back-cover-${now + 1}`,
+      kind: 'artwork',
+      role: 'back_cover',
+      title: 'Back Cover',
+      caption: '',
+      category: 'Back Cover',
+      isTearOut: false,
+      isFrontPage: false,
+      scaleMode: 'contain',
+      showHeaderText: false,
+    }),
+  ];
+
   if (formatType === 'kids_cutout') {
     return [
+      ...coverSlots,
       makeDefaultPage({
-        id: `page-cutout-1-${Date.now()}`,
+        id: `page-cutout-1-${now + 2}`,
         kind: 'artwork',
-        title: 'Opening Front Page',
+        role: 'interior',
+        activityType: 'cutout',
+        title: 'Cutout Page 1',
         caption: '',
-        category: 'Front Opening Page',
+        category: 'Cutout Sheet',
+        isTearOut: true,
+        isFrontPage: false,
+        scaleMode: 'contain',
+        showHeaderText: false,
+      }),
+      makeDefaultPage({
+        id: `page-coloring-2-${now + 3}`,
+        kind: 'artwork',
+        role: 'interior',
+        activityType: 'coloring',
+        title: 'Coloring Page 1',
+        caption: '',
+        category: 'Coloring Sheet',
         isTearOut: false,
-        isFrontPage: true,
-        scaleMode: 'blend_trim',
+        isFrontPage: false,
+        scaleMode: 'contain',
         showHeaderText: false,
       }),
     ];
@@ -104,9 +387,12 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
 
   if (formatType === 'kids_story') {
     return [
+      ...coverSlots,
       makeDefaultPage({
-        id: `page-title-${Date.now()}`,
+        id: `page-title-${now + 2}`,
         kind: 'title',
+        role: 'interior',
+        activityType: 'title',
         title: 'Title Page',
         caption: '',
         category: 'Front Matter',
@@ -115,22 +401,27 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
         showHeaderText: false,
       }),
       makeDefaultPage({
-        id: `page-story-1-${Date.now() + 1}`,
+        id: `page-story-1-${now + 3}`,
         kind: 'artwork',
+        role: 'interior',
+        activityType: 'story',
         title: 'Story Scene 1',
         caption: 'Write your story sentence below the illustration.',
         category: 'Story Illustration',
         isTearOut: false,
-        scaleMode: 'cover_bleed',
+        scaleMode: 'contain',
         showHeaderText: false,
       }),
     ];
   }
 
   return [
+    ...coverSlots,
     makeDefaultPage({
-      id: `page-title-${Date.now()}`,
+      id: `page-title-${now + 2}`,
       kind: 'title',
+      role: 'interior',
+      activityType: 'title',
       title: 'Title Page',
       caption: '',
       category: 'Front Matter',
@@ -139,8 +430,10 @@ export function createStarterPagesForFormat(formatType: BookFormatType): BookPag
       showHeaderText: false,
     }),
     makeDefaultPage({
-      id: `page-ch-1-${Date.now() + 1}`,
+      id: `page-ch-1-${now + 3}`,
       kind: 'story_text',
+      role: 'interior',
+      activityType: 'story',
       title: 'Chapter 1',
       caption: '',
       bodyText: 'Start typing your chapter text here. Every margin, inside gutter, and page number automatically obeys your Amazon KDP Paperback or Hardcover settings.',
@@ -230,6 +523,7 @@ export function loadDeviceLibrary(): BookDraft[] {
             ? { cutLineSide: 'spine_edge' as const, cutLineMigratedToGutter: true }
             : {}),
         },
+        pages: Array.isArray(d.pages) ? normalizePageRoles(d.pages) : [],
       };
     });
   } catch {
@@ -322,6 +616,24 @@ export const SVG_ACTIVITY_LIBRARY: Array<{
     title: 'Big Bubble Letter Tracing',
     caption: 'Trace each dotted letter slowly, then color it in.',
     category: 'Early Writing',
+  },
+  {
+    id: 'coloring_mandala',
+    title: 'Starburst Mandala Coloring Page',
+    caption: 'Color each petal and ring with bright markers or crayons.',
+    category: 'Coloring Sheet',
+  },
+  {
+    id: 'cutout_crown',
+    title: 'Cut-Out Adventure Crown',
+    caption: 'Color your royal crown, then cut carefully along the dashed line.',
+    category: 'Cut & Color',
+  },
+  {
+    id: 'coloring_shapes',
+    title: 'Big Friendly Shapes Coloring',
+    caption: 'Color every shape inside the lines and trace the patterns.',
+    category: 'Coloring Sheet',
   },
 ];
 
@@ -470,6 +782,70 @@ export function buildActivitySvgMarkup(templateId: ActivityTemplateId): string {
         ${rows}
       </svg>`;
     }
+
+    case 'coloring_mandala': {
+      const petals: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const angle = i * 30;
+        petals.push(
+          `<ellipse cx="300" cy="255" rx="34" ry="88" stroke="#0f172a" stroke-width="4" transform="rotate(${angle} 300 410)"/>`
+        );
+      }
+      const outer: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        const angle = i * 30 + 15;
+        outer.push(
+          `<circle cx="300" cy="175" r="24" stroke="#0f172a" stroke-width="3.5" transform="rotate(${angle} 300 410)"/>`
+        );
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect width="600" height="800" fill="#ffffff"/>
+        <rect x="28" y="28" width="544" height="744" rx="22" stroke="#0f172a" stroke-width="4"/>
+        <text x="300" y="84" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a">Starburst Mandala Coloring</text>
+        <circle cx="300" cy="410" r="235" stroke="#0f172a" stroke-width="3" stroke-dasharray="10 8"/>
+        ${outer.join('')}
+        ${petals.join('')}
+        <circle cx="300" cy="410" r="68" stroke="#0f172a" stroke-width="4" fill="#ffffff"/>
+        <circle cx="300" cy="410" r="38" stroke="#0f172a" stroke-width="3.5"/>
+        <polygon points="300,378 310,400 334,403 316,418 321,442 300,430 279,442 284,418 266,403 290,400" stroke="#0f172a" stroke-width="3"/>
+        <text x="300" y="726" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="16" fill="#475569">Color every ring and petal in your favorite pattern!</text>
+      </svg>`;
+    }
+
+    case 'cutout_crown':
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect width="600" height="800" fill="#ffffff"/>
+        <text x="300" y="72" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a">Color &amp; Cut Adventure Crown</text>
+        <text x="300" y="102" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="14" fill="#475569">Decorate the jewels, cut the dashed outline, and tape the bands together.</text>
+        <path d="M60 440 L60 220 L165 320 L300 175 L435 320 L540 220 L540 440 Z" stroke="#0f172a" stroke-width="4.5" stroke-dasharray="14 9" fill="#ffffff"/>
+        <path d="M84 416 L84 268 L168 348 L300 212 L432 348 L516 268 L516 416 Z" stroke="#0f172a" stroke-width="3.5"/>
+        <circle cx="300" cy="340" r="32" stroke="#0f172a" stroke-width="3.5"/>
+        <polygon points="180,340 202,315 224,340 202,365" stroke="#0f172a" stroke-width="3"/>
+        <polygon points="376,340 398,315 420,340 398,365" stroke="#0f172a" stroke-width="3"/>
+        <circle cx="60" cy="220" r="14" stroke="#0f172a" stroke-width="3" fill="#ffffff"/>
+        <circle cx="300" cy="175" r="16" stroke="#0f172a" stroke-width="3" fill="#ffffff"/>
+        <circle cx="540" cy="220" r="14" stroke="#0f172a" stroke-width="3" fill="#ffffff"/>
+        <rect x="60" y="510" width="480" height="105" rx="10" stroke="#0f172a" stroke-width="4" stroke-dasharray="14 9"/>
+        <text x="300" y="568" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="18" font-weight="600" fill="#475569">Extra Headband Strip (Cut &amp; Tape)</text>
+      </svg>`;
+
+    case 'coloring_shapes':
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 800" fill="none">
+        <rect width="600" height="800" fill="#ffffff"/>
+        <rect x="30" y="30" width="540" height="740" rx="22" stroke="#0f172a" stroke-width="4"/>
+        <text x="300" y="84" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="26" font-weight="700" fill="#0f172a">Big Friendly Shapes Coloring</text>
+        <circle cx="170" cy="240" r="82" stroke="#0f172a" stroke-width="4.5"/>
+        <circle cx="145" cy="226" r="6" fill="#0f172a"/><circle cx="195" cy="226" r="6" fill="#0f172a"/>
+        <path d="M142 258 Q170 286 198 258" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
+        <rect x="348" y="160" width="160" height="160" rx="20" stroke="#0f172a" stroke-width="4.5"/>
+        <circle cx="404" cy="226" r="6" fill="#0f172a"/><circle cx="452" cy="226" r="6" fill="#0f172a"/>
+        <path d="M402 258 Q428 282 454 258" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
+        <polygon points="170,382 268,546 72,546" stroke="#0f172a" stroke-width="4.5" stroke-linejoin="round"/>
+        <circle cx="150" cy="482" r="6" fill="#0f172a"/><circle cx="190" cy="482" r="6" fill="#0f172a"/>
+        <path d="M150 510 Q170 528 190 510" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
+        <polygon points="428,376 456,438 524,446 472,492 486,560 428,524 370,560 384,492 332,446 400,438" stroke="#0f172a" stroke-width="4.5" stroke-linejoin="round"/>
+        <path d="M300 618 C258 574 185 608 214 662 L300 726 L386 662 C415 608 342 574 300 618 Z" stroke="#0f172a" stroke-width="4.5" stroke-linejoin="round"/>
+      </svg>`;
   }
 }
 
@@ -478,11 +854,20 @@ export function buildRenderedSequence(
   singleSidedTearOut: boolean,
   readingDirection: 'ltr' | 'rtl' = 'ltr'
 ): RenderedSpreadPage[] {
+  const { interior } = splitBookPages(pages);
   const result: RenderedSpreadPage[] = [];
 
-  for (const item of pages) {
+  for (const item of interior) {
     const hasBackText = Boolean(item.backText && item.backText.trim());
-    const needsReverseLeaf = (singleSidedTearOut && item.isTearOut) || hasBackText;
+    // In single-sided mode, cutout, coloring, and cut-and-color pages all sit strictly on FRONT
+    // sides with a clean blank (or note) reverse leaf so markers & scissors never ruin the next page.
+    const wantsSingleSided =
+      singleSidedTearOut &&
+      (item.isTearOut ||
+        item.activityType === 'coloring' ||
+        item.activityType === 'cutout' ||
+        item.activityType === 'cutout_and_color');
+    const needsReverseLeaf = wantsSingleSided || hasBackText;
 
     if (needsReverseLeaf) {
       if ((result.length + 1) % 2 === 0) {
@@ -490,8 +875,9 @@ export function buildRenderedSequence(
           item: makeDefaultPage({
             id: `auto-pad-before-${item.id}`,
             kind: 'backing',
+            role: 'interior',
             title: 'Blank Reverse Page',
-            caption: 'Auto-inserted so the front page sits on a right-hand recto leaf.',
+            caption: 'Auto-inserted so the next activity sits on a right-hand front leaf.',
             category: 'Auto Backing',
             isTearOut: false,
             showHeaderText: false,
@@ -512,10 +898,11 @@ export function buildRenderedSequence(
         item: makeDefaultPage({
           id: `auto-backing-${item.id}`,
           kind: 'backing',
-          title: hasBackText ? (item.backHeading?.trim() || 'Dedication') : 'Marker Bleed Protection Page',
+          role: 'interior',
+          title: hasBackText ? (item.backHeading?.trim() || 'Note') : 'Marker Bleed Protection Page',
           caption: hasBackText
             ? ''
-            : 'Intentionally blank so crayons and markers never bleed onto the next drawing.',
+            : 'Intentionally blank so crayons, markers, and scissors never affect the next page.',
           bodyText: hasBackText ? item.backText!.trim() : '',
           category: hasBackText ? 'Back Side Message' : 'Auto Backing',
           isTearOut: false,
@@ -540,11 +927,13 @@ export function buildRenderedSequence(
 }
 
 /**
- * Builds a complete, Amazon KDP submission-ready manuscript sequence that:
- * 1) Preserves every user page in exact order (Page 1 Front with NO cut line, Page 2 Dedication, etc.)
- * 2) Pads up to KDP's required minimum even page count with clean printable drawing/activity pages
- *    paired with blank reverse marker-bleed backs (or clean lined/blank pages for story/regular books)
- * 3) Keeps the final leaf completely blank to leave room for Amazon KDP's printed barcode.
+ * Builds a complete, Amazon KDP submission-ready INTERIOR manuscript sequence that:
+ * 1) Excludes Front Cover & Back Cover (those belong strictly in the separate Cover Wrap PDF)
+ * 2) Preserves every interior user page starting cleanly at PDF p. 1
+ * 3) Pads up to KDP's required minimum even page count (or targetPageCount) with alternating
+ *    Cutout & Coloring sheets on FRONT sides paired with blank BACK reverse leaves
+ * 4) ALWAYS keeps the final leaf completely blank and dedicated to Amazon KDP's manufacturing barcode,
+ *    so adding new back/interior pages never pushes the barcode over user artwork.
  */
 export function buildCompleteManuscriptSequence(
   pages: BookPageItem[],
@@ -552,11 +941,14 @@ export function buildCompleteManuscriptSequence(
   minPages: number
 ): RenderedSpreadPage[] {
   const base = buildRenderedSequence(pages, config.singleSidedTearOut, config.readingDirection);
-  const targetEvenMin = minPages % 2 === 0 ? minPages : minPages + 1;
-  const targetTotal = Math.max(
-    targetEvenMin,
-    base.length % 2 === 0 ? base.length : base.length + 1
-  );
+  const effectiveMin = Math.max(minPages, config.lockCoverSize ? config.targetPageCount : minPages);
+  const targetEvenMin = effectiveMin % 2 === 0 ? effectiveMin : effectiveMin + 1;
+  // Always ensure at least 1 dedicated trailing blank barcode leaf (and even total count)
+  const lastIsBlankBacking =
+    base.length > 0 && base[base.length - 1].item.kind === 'backing' && !base[base.length - 1].item.bodyText?.trim();
+  const minWithBarcode = lastIsBlankBacking ? base.length : base.length + 1;
+  const evenWithBarcode = minWithBarcode % 2 === 0 ? minWithBarcode : minWithBarcode + 1;
+  const targetTotal = Math.max(targetEvenMin, evenWithBarcode);
 
   const out: RenderedSpreadPage[] = [...base];
   const isCutout = config.formatType === 'kids_cutout';
@@ -577,8 +969,9 @@ export function buildCompleteManuscriptSequence(
         item: makeDefaultPage({
           id: `ms-barcode-blank-${nextNum}`,
           kind: 'backing',
+          role: 'interior',
           title: 'Final Leaf (Reserved for KDP Barcode)',
-          category: 'Auto Backing',
+          category: 'Reserved Barcode Leaf',
           isTearOut: false,
           showHeaderText: false,
         }),
@@ -587,14 +980,19 @@ export function buildCompleteManuscriptSequence(
         isAutoInsertedBacking: true,
       });
     } else if (isCutout && isFront) {
+      const isColoringSlot = practiceIdx % 2 === 0;
       out.push({
         item: makeDefaultPage({
           id: `ms-practice-${nextNum}`,
           kind: 'practice',
-          title: `Draw & Color Page ${practiceIdx++}`,
-          caption: 'Draw your own creation below, color it in, and cut along the side line.',
-          category: 'Drawing & Coloring Sheet',
-          isTearOut: true,
+          role: 'interior',
+          activityType: isColoringSlot ? 'coloring' : 'cutout',
+          title: isColoringSlot ? `Color & Doodle Page ${practiceIdx}` : `Cut & Create Page ${practiceIdx}`,
+          caption: isColoringSlot
+            ? 'Open space to draw and color your own design.'
+            : 'Draw your own creation below, color it in, and cut along the side line.',
+          category: isColoringSlot ? 'Coloring Sheet' : 'Cutout Sheet',
+          isTearOut: !isColoringSlot,
           scaleMode: 'contain',
           showHeaderText: false,
         }),
@@ -602,11 +1000,13 @@ export function buildCompleteManuscriptSequence(
         side: makeSide(nextNum),
         isAutoInsertedBacking: true,
       });
+      practiceIdx++;
     } else {
       out.push({
         item: makeDefaultPage({
           id: `ms-blank-${nextNum}`,
           kind: 'backing',
+          role: 'interior',
           title: 'Blank Reverse Page',
           category: 'Auto Backing',
           isTearOut: false,

@@ -150,11 +150,11 @@ export function ChecklistView({
                 1. Complete KDP Manuscript PDF ({Math.max(renderedPageCount % 2 === 0 ? renderedPageCount : renderedPageCount + 1, metrics.minPages % 2 === 0 ? metrics.minPages : metrics.minPages + 1)} pp)
                 <InfoTip
                   title="Submission-Ready Interior Manuscript"
-                  description="Combines your Front Opening Page (no cut line), Dedication on Page 2, and all your pages — then cleanly fills remaining pages up to Amazon KDP's minimum even page count with printable drawing/coloring sheets and blank backs, leaving the very last leaf blank for KDP's barcode."
+                  description="Your Front Cover and Back Cover export separately in Card 2. This manuscript starts cleanly at Interior PDF p. 1, alternates Front/Back sheets (cutout lines strictly on FRONT cutout pages only), and pins Amazon KDP's manufacturing barcode space to a dedicated final blank leaf."
                 />
               </h3>
               <p className="text-xs text-slate-700 mt-1.5 leading-relaxed">
-                Upload to KDP&apos;s <strong>Manuscript</strong> slot. Zero crop marks, zero cut line on Page 1, exact {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot; trim.
+                Upload to KDP&apos;s <strong>Manuscript</strong> slot. Exact {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot; trim, zero crop marks, strict margin containment.
               </p>
             </div>
             <button
@@ -174,12 +174,12 @@ export function ChecklistView({
                 <FileCheck2 className="w-4 h-4 text-slate-700" aria-hidden="true" />
                 2. KDP Cover Wrap PDF (Back · Spine · Front)
                 <InfoTip
-                  title="Separate Cover Upload"
-                  description="Upload to KDP's Cover slot. Exact wraparound dimensions blended inside safe margins with your title, author, Page 1 art on the front, Dedication excerpt on the back, and reserved blank space for Amazon's ISBN barcode."
+                  title="Separate Cover Upload (Locked Size)"
+                  description="Uses your Front Cover (Page 1) and Back Cover (Page 2) extended full-bleed across the exact locked wrap size shown here. 'About This Book' only prints if you enable it and add text in Book Specs."
                 />
               </h3>
               <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
-                {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)}&quot; wraparound cover ({config.binding}, {config.coverFinish}). No crop marks.
+                Locked size: <span className="font-mono font-semibold text-slate-900 tabular-nums">{metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)}&quot;</span> ({config.binding}, {config.coverFinish}, {metrics.evenSpinePageCount} pp spine). {config.showAboutThisBook && config.aboutBookText?.trim() ? 'About This Book ON.' : 'About This Book OFF.'}
               </p>
             </div>
             <button

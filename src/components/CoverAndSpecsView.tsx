@@ -186,8 +186,8 @@ export function CoverAndSpecsView({
   const hasFrontImg = Boolean(resolvedFrontUrl);
   const hasBackImg = Boolean(resolvedBackUrl);
 
-  const resolvedBackHeading = (backHeading || '').trim();
-  const resolvedBackText = (backText || '').trim();
+  const resolvedBackHeading = config.showAboutThisBook && (backText || '').trim() ? (backHeading || 'About This Book').trim() : '';
+  const resolvedBackText = config.showAboutThisBook ? (backText || '').trim() : '';
 
   const patchLayer = (key: LayerKey, patch: Partial<CoverImageLayer>) => {
     if (!onUpdateCoverDesigner) return;
@@ -552,7 +552,7 @@ export function CoverAndSpecsView({
                   onPointerMove={handleDragMove}
                   onPointerUp={handleEndDrag}
                   onPointerCancel={handleEndDrag}
-                  className={`min-w-0 relative bg-white border border-dashed overflow-hidden touch-none ${
+                  className={`min-w-0 relative bg-white border border-dashed overflow-visible touch-none ${
                     fileDropSide === 'back'
                       ? 'border-blue-600 ring-2 ring-inset ring-blue-500/70'
                       : selectedLayer === 'backImage' && hasBackImg
@@ -560,25 +560,37 @@ export function CoverAndSpecsView({
                       : 'border-sky-600'
                   } ${hasBackImg ? 'cursor-grab active:cursor-grabbing' : ''}`}
                 >
-                  {/* Full-size Back Cover Image (exact 1:1 with drawPanelImage in pdfExport.ts) */}
+                  {/* Full-bleed Back Cover Image (extends into outer/top/bottom bleed — exact 1:1 with pdfExport.ts) */}
                   {hasBackImg && (
-                    <img
-                      src={resolvedBackUrl}
-                      alt="Back cover artwork"
-                      draggable={false}
-                      referrerPolicy="no-referrer"
+                    <div
                       style={{
                         position: 'absolute',
-                        left: `${backImgLayer.x}%`,
-                        top: `${backImgLayer.y}%`,
-                        width: '100%',
-                        height: '100%',
-                        objectFit: backImgLayer.fit,
-                        transform: `translate(-50%, -50%) scale(${backImgLayer.scale})`,
-                        transformOrigin: 'center center',
+                        left: `-${(metrics.coverBleedOrWrap / panelW) * 100}%`,
+                        right: 0,
+                        top: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
+                        bottom: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
+                        overflow: 'hidden',
                         pointerEvents: 'none',
                       }}
-                    />
+                    >
+                      <img
+                        src={resolvedBackUrl}
+                        alt="Back cover artwork"
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                        style={{
+                          position: 'absolute',
+                          left: `${backImgLayer.x}%`,
+                          top: `${backImgLayer.y}%`,
+                          width: '100%',
+                          height: '100%',
+                          objectFit: backImgLayer.fit,
+                          transform: `translate(-50%, -50%) scale(${backImgLayer.scale})`,
+                          transformOrigin: 'center center',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    </div>
                   )}
 
                   {/* Subtle blended frame ONLY when no full-size image is placed */}
@@ -736,7 +748,7 @@ export function CoverAndSpecsView({
                   onPointerMove={handleDragMove}
                   onPointerUp={handleEndDrag}
                   onPointerCancel={handleEndDrag}
-                  className={`min-w-0 relative bg-white border border-dashed overflow-hidden touch-none ${
+                  className={`min-w-0 relative bg-white border border-dashed overflow-visible touch-none ${
                     fileDropSide === 'front'
                       ? 'border-blue-600 ring-2 ring-inset ring-blue-500/70'
                       : selectedLayer === 'frontImage' && hasFrontImg
@@ -744,25 +756,37 @@ export function CoverAndSpecsView({
                       : 'border-sky-600'
                   } ${hasFrontImg ? 'cursor-grab active:cursor-grabbing' : ''}`}
                 >
-                  {/* Full-size Front Cover Image (exact 1:1 with drawPanelImage in pdfExport.ts) */}
+                  {/* Full-bleed Front Cover Image (extends into outer/top/bottom bleed — exact 1:1 with pdfExport.ts) */}
                   {hasFrontImg && (
-                    <img
-                      src={resolvedFrontUrl}
-                      alt={config.title || 'Front cover artwork'}
-                      draggable={false}
-                      referrerPolicy="no-referrer"
+                    <div
                       style={{
                         position: 'absolute',
-                        left: `${frontImgLayer.x}%`,
-                        top: `${frontImgLayer.y}%`,
-                        width: '100%',
-                        height: '100%',
-                        objectFit: frontImgLayer.fit,
-                        transform: `translate(-50%, -50%) scale(${frontImgLayer.scale})`,
-                        transformOrigin: 'center center',
+                        left: 0,
+                        right: `-${(metrics.coverBleedOrWrap / panelW) * 100}%`,
+                        top: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
+                        bottom: `-${(metrics.coverBleedOrWrap / contentH) * 100}%`,
+                        overflow: 'hidden',
                         pointerEvents: 'none',
                       }}
-                    />
+                    >
+                      <img
+                        src={resolvedFrontUrl}
+                        alt={config.title || 'Front cover artwork'}
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                        style={{
+                          position: 'absolute',
+                          left: `${frontImgLayer.x}%`,
+                          top: `${frontImgLayer.y}%`,
+                          width: '100%',
+                          height: '100%',
+                          objectFit: frontImgLayer.fit,
+                          transform: `translate(-50%, -50%) scale(${frontImgLayer.scale})`,
+                          transformOrigin: 'center center',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    </div>
                   )}
 
                   {/* Subtle blended frame ONLY when no full-size image is placed */}
@@ -1025,8 +1049,73 @@ export function CoverAndSpecsView({
               </div>
 
               <p className="text-[11px] text-slate-500 text-center">
-                Drag words or images inside the Front or Back Cover — or drop an image file directly onto either cover. Full-size images fill the entire cover panel and match your exported PDF.
+                Drag words or images inside the Front or Back Cover — or drop an image file directly onto either cover. Full-bleed cover art extends into the red bleed strip and matches your exported PDF 1:1.
               </p>
+
+              {/* Explicit Cover Size Lock + Optional Back Cover "About This Book" Editor */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
+                <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">
+                      About This Book (Back Cover)
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.showAboutThisBook)}
+                        onChange={(e) => onUpdateConfig({ showAboutThisBook: e.target.checked })}
+                        className="w-3.5 h-3.5 accent-blue-700 rounded"
+                      />
+                      Show on cover &amp; PDF
+                    </label>
+                  </div>
+                  {config.showAboutThisBook ? (
+                    <div className="space-y-2">
+                      <input
+                        type="text"
+                        placeholder="Heading (e.g., About This Book)"
+                        value={config.aboutBookHeading ?? 'About This Book'}
+                        onChange={(e) => onUpdateConfig({ aboutBookHeading: e.target.value })}
+                        className="w-full h-8 px-2.5 text-xs font-medium bg-white border border-slate-300 rounded"
+                      />
+                      <textarea
+                        rows={3}
+                        placeholder="Write your back cover blurb here. It appears live on the preview AND in your exported Cover Wrap PDF."
+                        value={config.aboutBookText ?? ''}
+                        onChange={(e) => onUpdateConfig({ aboutBookText: e.target.value })}
+                        className="w-full p-2 text-xs bg-white border border-slate-300 rounded leading-relaxed"
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      Off by default — nothing is added to your back cover preview or exported PDF unless you turn this on and write a blurb.
+                    </p>
+                  )}
+                </div>
+
+                <div className="bg-blue-50/50 border border-blue-200 rounded-md p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Locked KDP Cover Dimensions
+                    </span>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-900">
+                      <input
+                        type="checkbox"
+                        checked={config.lockCoverSize ?? true}
+                        onChange={(e) => onUpdateConfig({ lockCoverSize: e.target.checked })}
+                        className="w-3.5 h-3.5 accent-blue-700 rounded"
+                      />
+                      Lock size
+                    </label>
+                  </div>
+                  <p className="font-mono text-xs font-semibold text-blue-800 tabular-nums">
+                    {metrics.coverWrapWidth.toFixed(3)}&quot; W × {metrics.coverWrapHeight.toFixed(3)}&quot; H
+                  </p>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Trim {metrics.trimWidth}×{metrics.trimHeight}&quot; · {metrics.evenSpinePageCount} even pp · Spine {metrics.spineWidth.toFixed(3)}&quot;. Matches your downloaded Cover Wrap PDF down to 0.001&quot; — uploading cover artwork never changes these dimensions.
+                  </p>
+                </div>
+              </div>
             </div>
           )}
 
@@ -1083,15 +1172,14 @@ export function CoverAndSpecsView({
             Amazon KDP prints your book using <strong>two separate PDF uploads</strong>: the outside Cover Wrap PDF and the inside Manuscript PDF.
           </p>
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-center">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
           {[
-            { tag: 'COVER PDF', title: 'Front & Back Cover', note: 'Uploaded separately (+ spine). Blended inside safe margin.' },
-            { tag: 'BLANK', title: 'Inside Front Cover', note: 'Always unprinted white cardboard/paper.' },
-            { tag: 'PDF p. 1 · FRONT', title: 'Opening Front Page', note: 'Right-hand page. No cut line — clean full blended art.' },
-            { tag: 'PDF p. 2 · BACK', title: 'Dedication Note', note: 'Left-hand page directly behind Page 1.' },
-            { tag: 'PDF p. 3+ · FRONT', title: 'Activity / Cutouts', note: 'Right-hand pages with flip-edge perforation line.' },
-            { tag: 'PDF p. 4+ · BACK', title: 'Marker Protection', note: 'Pure blank white backs so markers never bleed.' },
-            { tag: 'LAST LEAF', title: 'KDP Barcode Area', note: 'Kept blank so Amazon’s manufacturing barcode sits cleanly.' },
+            { tag: 'PAGE 1 · COVER', title: 'Front Cover', note: 'First project page → Cover Wrap Front panel (full bleed, no cut line).' },
+            { tag: 'PAGE 2 · COVER', title: 'Back Cover', note: 'Second project page → Cover Wrap Back panel + fixed 2.0×1.2" barcode.' },
+            { tag: 'PDF p. 1 · FRONT', title: 'First Interior Page', note: 'Right-hand page. Starts the Manuscript PDF cleanly.' },
+            { tag: 'PDF p. 2 · BACK', title: 'Blank Reverse', note: 'Pure white marker-bleed back (never shows a cut line).' },
+            { tag: 'PDF p. 3+ · MIX', title: 'Cutouts & Coloring', note: 'Cut lines ONLY on FRONT cutout sheets; coloring stays clean.' },
+            { tag: 'FINAL LEAF', title: 'Reserved KDP Barcode', note: 'Dedicated blank end leaf so new backs never push the barcode.' },
           ].map((step) => (
             <div key={step.tag} className="bg-white border border-slate-200 rounded-md p-3 flex flex-col items-center">
               <span className="font-mono text-[9px] font-bold tracking-wider text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
