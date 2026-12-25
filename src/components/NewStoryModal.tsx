@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { BookOpen, Scissors, Sparkles, X } from 'lucide-react';
 import {
   BOOK_FORMAT_PRESETS,
@@ -21,28 +22,72 @@ interface NewStoryModalProps {
 
 const FORMAT_ORDER: BookFormatType[] = ['kids_cutout', 'kids_story', 'regular'];
 
+interface ViewportRect {
+  top: number;
+  height: number;
+}
+
+function readViewportRect(): ViewportRect {
+  if (typeof window === 'undefined') return { top: 0, height: 0 };
+  const vv = window.visualViewport;
+  if (vv) {
+    return {
+      top: Math.max(0, Math.round(vv.offsetTop)),
+      height: Math.max(240, Math.round(vv.height)),
+    };
+  }
+  return {
+    top: 0,
+    height: Math.max(240, window.innerHeight),
+  };
+}
+
 export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
   const [formatType, setFormatType] = useState<BookFormatType>('kids_cutout');
   const [binding, setBinding] = useState<BindingType>('paperback');
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [includeStarterPage, setIncludeStarterPage] = useState(true);
+  const [viewport, setViewport] = useState<ViewportRect>(() => readViewportRect());
 
   useEffect(() => {
     if (!open) return;
+
+    const syncViewport = () => {
+      setViewport(readViewportRect());
+    };
+    syncViewport();
+
     const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+
     window.addEventListener('keydown', handleKey);
+    window.addEventListener('resize', syncViewport);
+    const vv = window.visualViewport;
+    if (vv) {
+      vv.addEventListener('resize', syncViewport);
+      vv.addEventListener('scroll', syncViewport);
+    }
+
     return () => {
       document.body.style.overflow = prevOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
       window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('resize', syncViewport);
+      if (vv) {
+        vv.removeEventListener('resize', syncViewport);
+        vv.removeEventListener('scroll', syncViewport);
+      }
     };
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -58,24 +103,39 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
     onClose();
   };
 
-  return (
+  // Dynamic visualViewport height keeps the entire modal strictly inside the
+  // device's visible screen (accounting for mobile toolbars and soft keyboard).
+  const overlayStyle =
+    viewport.height > 0
+      ? {
+          top: `${viewport.top}px`,
+          height: `${viewport.height}px`,
+          paddingTop: 'max(0.625rem, env(safe-area-inset-top))',
+          paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))',
+          paddingLeft: 'max(0.625rem, env(safe-area-inset-left))',
+          paddingRight: 'max(0.625rem, env(safe-area-inset-right))',
+        }
+      : undefined;
+
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Start a New Book"
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/45 p-3 sm:p-4 backdrop-blur-[1px]"
+      style={overlayStyle}
+      className="fixed left-0 right-0 z-[80] flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] overflow-hidden"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden my-auto"
+        className="w-full max-w-lg max-h-full flex flex-col bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="font-display text-base sm:text-lg font-bold text-slate-900">
+            <h2 className="font-display text-base sm:text-lg font-bold leading-tight text-slate-900">
               New Book
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 truncate mt-0.5">
               Start a fresh blank book saved privately on this device.
             </p>
           </div>
@@ -90,12 +150,12 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 sm:space-y-5">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-5 py-3 sm:py-4 space-y-3 sm:space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-900 mb-2">
+              <label className="block text-[11px] sm:text-xs font-semibold text-slate-900 mb-1.5">
                 1. Pick your book style
               </label>
-              <div className="space-y-2">
+              <div className="space-y-1.5 sm:space-y-2">
                 {FORMAT_ORDER.map((key) => {
                   const preset = BOOK_FORMAT_PRESETS[key];
                   const selected = formatType === key;
@@ -105,9 +165,9 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
                       key={key}
                       type="button"
                       onClick={() => setFormatType(key)}
-                      className={`w-full text-left p-3 sm:p-3.5 rounded-md border transition-colors flex items-start gap-3 ${
+                      className={`w-full text-left px-2.5 py-2 sm:p-3 rounded-lg border transition-colors flex items-start gap-2.5 ${
                         selected
-                          ? 'border-blue-700 bg-blue-50/60'
+                          ? 'border-blue-700 bg-blue-50/70'
                           : 'border-slate-200 hover:border-slate-300 bg-white'
                       }`}
                     >
@@ -121,15 +181,15 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
                         {key === 'regular' && <BookOpen className="w-4 h-4" />}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs font-semibold text-slate-900">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs font-semibold text-slate-900 truncate">
                             {preset.label}
                           </p>
-                          <span className="font-mono text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded whitespace-nowrap">
+                          <span className="font-mono text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
                             {defaultTrim.label}
                           </span>
                         </div>
-                        <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-snug line-clamp-1 sm:line-clamp-none">
                           {preset.summary}
                         </p>
                       </div>
@@ -139,41 +199,47 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
-              <div>
-                <label htmlFor="new-story-title" className="block text-xs font-semibold text-slate-900 mb-1.5">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5">
+              <div className="min-w-0">
+                <label
+                  htmlFor="new-story-title"
+                  className="block text-[11px] sm:text-xs font-semibold text-slate-900 mb-1"
+                >
                   2. Book Title
                 </label>
                 <input
                   id="new-story-title"
                   type="text"
-                  placeholder={`My ${BOOK_FORMAT_PRESETS[formatType].shortLabel} Book`}
+                  placeholder={`My ${BOOK_FORMAT_PRESETS[formatType].shortLabel}`}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="w-full h-9 px-3 text-sm sm:text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                  className="w-full h-9 px-2.5 sm:px-3 text-[16px] sm:text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
-              <div>
-                <label htmlFor="new-story-author" className="block text-xs font-semibold text-slate-900 mb-1.5">
-                  Author (optional)
+              <div className="min-w-0">
+                <label
+                  htmlFor="new-story-author"
+                  className="block text-[11px] sm:text-xs font-semibold text-slate-900 mb-1"
+                >
+                  Author (opt.)
                 </label>
                 <input
                   id="new-story-author"
                   type="text"
-                  placeholder="Your name or press"
+                  placeholder="Your name"
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
-                  className="w-full h-9 px-3 text-sm sm:text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                  className="w-full h-9 px-2.5 sm:px-3 text-[16px] sm:text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5 items-center">
               <div>
-                <span className="block text-xs font-semibold text-slate-900 mb-1.5">
+                <span className="block text-[11px] sm:text-xs font-semibold text-slate-900 mb-1">
                   3. Starting Edition
                 </span>
-                <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-md">
+                <div className="grid grid-cols-2 gap-1 p-0.5 sm:p-1 bg-slate-100 rounded-md">
                   {(['paperback', 'hardcover'] as BindingType[]).map((mode) => (
                     <button
                       key={mode}
@@ -191,38 +257,41 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
                 </div>
               </div>
 
-              <label className="flex items-start gap-2.5 text-xs text-slate-700 pt-1 sm:pt-5">
+              <label className="flex items-center gap-2 text-xs text-slate-700 sm:pt-5">
                 <input
                   type="checkbox"
                   checked={includeStarterPage}
                   onChange={(e) => setIncludeStarterPage(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-blue-700 rounded"
+                  className="w-4 h-4 shrink-0 accent-blue-700 rounded"
                 />
-                <span>
-                  <span className="font-medium text-slate-900 block">Include blank first page</span>
-                  <span className="text-[11px] text-slate-500">Zero preset images</span>
+                <span className="min-w-0 leading-tight">
+                  <span className="font-medium text-slate-900">Include blank first page</span>
+                  <span className="text-[11px] text-slate-500 ml-1 sm:ml-0 sm:block">
+                    (Zero preset images)
+                  </span>
                 </span>
               </label>
             </div>
           </div>
 
-          <div className="shrink-0 px-4 sm:px-6 py-3 sm:py-3.5 flex items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50/70">
+          <div className="shrink-0 px-3.5 sm:px-5 py-2.5 sm:py-3 flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/80">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-md"
+              className="px-3.5 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-md shrink-0"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 rounded-md shadow-sm transition-all"
+              className="flex-1 sm:flex-initial px-4 sm:px-5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 rounded-md shadow-sm transition-all whitespace-nowrap"
             >
               Create Fresh Canvas
             </button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
