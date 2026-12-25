@@ -21,7 +21,6 @@ import {
   Trash2,
   Type,
   Upload,
-  X,
 } from 'lucide-react';
 import {
   BOOK_FORMAT_PRESETS,
@@ -52,10 +51,8 @@ import {
   FONT_FAMILY_OPTIONS,
   INDEX_STYLE_OPTIONS,
   TEXT_COLOR_SWATCHES,
-  computeIndexEntries,
   estimateImageDpi,
   getDefaultIndexHeading,
-  getEligibleChapterPages,
   resolvePageTypography,
   resolveTitlePageArtUrl,
   type ActivityType,
@@ -63,6 +60,7 @@ import {
   type ImageFitMode,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
+import { ChapterManager } from './ChapterManager';
 import { InfoTip } from './InfoTip';
 
 interface InspectorSidebarProps {
@@ -86,6 +84,7 @@ interface InspectorSidebarProps {
   tabOverride?: { tab: 'book' | 'page'; seq: number } | null;
   sequence?: RenderedSpreadPage[];
   onToggleIndexPage?: (style: IndexStyle | null) => void;
+  onSelectPageIndex?: (index: number) => void;
 }
 
 export function InspectorSidebar({
@@ -109,71 +108,30 @@ export function InspectorSidebar({
   tabOverride,
   sequence = [],
   onToggleIndexPage,
+  onSelectPageIndex,
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'book' | 'page'>('book');
   const [editingBookTitle, setEditingBookTitle] = useState(false);
   const isCutoutFormat = config.formatType === 'kids_cutout';
 
   const indexPageInBook = sequence.find((s) => s.item.kind === 'index')?.item ?? null;
-  const computedIndexEntries = computeIndexEntries(sequence);
-  const eligibleChapterPages = getEligibleChapterPages(sequence);
+
+  const handleJumpToPage = (pageId: string) => {
+    const idx = sequence.findIndex((s) => s.item.id === pageId && !s.isAutoInsertedBacking);
+    if (idx >= 0) {
+      onSelectPageIndex?.(idx);
+    }
+  };
 
   const renderChapterPicker = () => (
-    <div className="space-y-2">
-      <div>
-        <label className="block text-[10.5px] font-medium text-slate-600 mb-1">
-          Start a New Chapter on Page
-        </label>
-        <select
-          aria-label="Pick next chapter start page"
-          value=""
-          onChange={(e) => {
-            const pageId = e.target.value;
-            if (!pageId) return;
-            const target = eligibleChapterPages.find((p) => p.pageId === pageId);
-            if (!target) return;
-            onUpdatePage(pageId, { isChapterStart: !target.isChapterStart });
-          }}
-          className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
-        >
-          <option value="">Choose a page to start / remove chapter…</option>
-          {eligibleChapterPages.map((ep) => (
-            <option key={ep.pageId} value={ep.pageId}>
-              {ep.isChapterStart ? '✓ ' : ''}pg {ep.pageNumber} — {ep.title}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {computedIndexEntries.length > 0 && (
-        <ul className="space-y-1">
-          {computedIndexEntries.map((entry) => (
-            <li
-              key={entry.pageId}
-              className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-white border border-slate-200/90 text-[11px]"
-            >
-              <span className="truncate text-slate-800 font-medium">{entry.title}</span>
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <span className="font-mono text-[10px] text-blue-700/85 tabular-nums">
-                  {entry.rangeLabel}
-                </span>
-                {entry.isExplicit && (
-                  <button
-                    type="button"
-                    aria-label={`Remove ${entry.title} as chapter start`}
-                    title="Remove chapter marker"
-                    onClick={() => onUpdatePage(entry.pageId, { isChapterStart: false })}
-                    className="text-slate-400 hover:text-red-600"
-                  >
-                    <X className="w-3 h-3" aria-hidden="true" />
-                  </button>
-                )}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    <ChapterManager
+      sequence={sequence}
+      formatType={config.formatType}
+      indexPage={indexPageInBook}
+      indexStyle={indexPageInBook?.indexStyle ?? null}
+      onUpdatePage={onUpdatePage}
+      onJumpToPage={handleJumpToPage}
+    />
   );
 
   useEffect(() => {
@@ -985,7 +943,7 @@ export function InspectorSidebar({
                     ))}
                   </select>
 
-                  {indexPageInBook && renderChapterPicker()}
+                  {renderChapterPicker()}
                 </div>
               )}
             </section>

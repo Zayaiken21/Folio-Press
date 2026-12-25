@@ -1487,6 +1487,7 @@ export default function App() {
                 tabOverride={sidebarTabOverride}
                 sequence={sequence}
                 onToggleIndexPage={handleToggleIndexPage}
+                onSelectPageIndex={setSelectedPageIndex}
               />
               <ProofCanvas
                 config={config}
@@ -1664,6 +1665,7 @@ export default function App() {
         }
         config={config}
         metrics={metrics}
+        sequence={sequence}
         onClose={() => setStoryEditorPageId(null)}
         onUpdatePage={handleUpdatePage}
         onUploadStoryImage={triggerStoryImageUpload}

@@ -81,6 +81,16 @@ export interface BookPageItem {
   indexStyle?: IndexStyle;
   isChapterStart?: boolean;
   glossaryNote?: string;
+  includeChaptersInIndex?: boolean;
+  customIndexEntries?: CustomIndexEntry[];
+}
+
+export interface CustomIndexEntry {
+  id: string;
+  title: string;
+  startPage: number;
+  endPage: number;
+  note?: string;
 }
 
 export const FONT_FAMILY_OPTIONS: Array<{
@@ -176,6 +186,23 @@ export interface ComputedIndexEntry {
   rangeLabel: string;
   note: string;
   isExplicit: boolean;
+  isCustom?: boolean;
+}
+
+export function formatPageRangeLabel(startPage: number, endPage: number): string {
+  const s = Math.max(1, Math.round(startPage));
+  const e = Math.max(s, Math.round(endPage));
+  return s === e ? `pg ${s}` : `pg ${s}–${e}`;
+}
+
+export function getBookFormatGuidance(formatType: BookConfig['formatType']): string {
+  if (formatType === 'regular') {
+    return 'Regular book: printed page numbers + Contents on Page 2 + big bold chapter openers + small running headers on pages after each chapter.';
+  }
+  if (formatType === 'kids_story') {
+    return 'Story book: printed page numbers + Contents/Index on Page 2 + big bold chapter openers + small running headers on continuation pages.';
+  }
+  return 'Cutout book: printed page numbers safely inside bottom margins. Chapter headers stay off unless you add chapters below.';
 }
 
 export const INDEX_STYLE_OPTIONS: Array<{
@@ -256,7 +283,7 @@ export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedInd
     const nextStart = dedupedStarts[idx + 1];
     const rawEnd = nextStart ? nextStart.pageNumber - 1 : lastContentPageNum;
     const endPage = Math.max(startPage, rawEnd);
-    const rangeLabel = startPage === endPage ? `pg ${startPage}` : `pg ${startPage}–${endPage}`;
+    const rangeLabel = formatPageRangeLabel(startPage, endPage);
     return {
       pageId: startEntry.item.id,
       title: (startEntry.item.title || `Section ${idx + 1}`).trim(),
@@ -265,7 +292,49 @@ export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedInd
       rangeLabel,
       note: (startEntry.item.glossaryNote || startEntry.item.caption || '').trim(),
       isExplicit,
+      isCustom: false,
     };
+  });
+}
+
+/**
+ * Unified row list for Contents / Index / Glossary pages (preview + PDF 1:1).
+ * Combines live auto-calculated chapter ranges (unless turned off on that page)
+ * with any custom Index / Glossary entries assigned to exact page ranges.
+ */
+export function computeAllIndexRows(
+  indexPage: BookPageItem | null | undefined,
+  sequence: RenderedSpreadPage[]
+): ComputedIndexEntry[] {
+  const includeChapters = indexPage?.includeChaptersInIndex !== false;
+  const chapterRows = includeChapters ? computeIndexEntries(sequence) : [];
+
+  const maxPageNum = Math.max(
+    1,
+    sequence.length > 0 ? sequence[sequence.length - 1].pageNumber : 1
+  );
+
+  const customRows: ComputedIndexEntry[] = (indexPage?.customIndexEntries ?? [])
+    .filter((entry) => entry && typeof entry.title === 'string')
+    .map((entry, idx) => {
+      const startPage = Math.max(1, Math.min(maxPageNum, Math.round(entry.startPage || 1)));
+      const endPage = Math.max(startPage, Math.min(maxPageNum, Math.round(entry.endPage || startPage)));
+      return {
+        pageId: entry.id || `custom-idx-${idx}`,
+        title: entry.title.trim() || `Entry ${idx + 1}`,
+        startPage,
+        endPage,
+        rangeLabel: formatPageRangeLabel(startPage, endPage),
+        note: (entry.note || '').trim(),
+        isExplicit: true,
+        isCustom: true,
+      };
+    });
+
+  return [...chapterRows, ...customRows].sort((a, b) => {
+    if (a.startPage !== b.startPage) return a.startPage - b.startPage;
+    if (Boolean(a.isCustom) !== Boolean(b.isCustom)) return a.isCustom ? 1 : -1;
+    return a.endPage - b.endPage;
   });
 }
 

@@ -4,7 +4,7 @@ import type { BookConfig, CutLineWeight, KdpMetrics } from '../lib/kdpSpecs';
 import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
-  computeIndexEntries,
+  computeAllIndexRows,
   computePageBoxIn,
   formatAuthorByline,
   getCssFontFamily,
@@ -338,7 +338,7 @@ export function PageSheet({
 
       {/* Index / Table of Contents / Glossary Page (auto-calculates live PDF page ranges) */}
       {page.item.kind === 'index' && (() => {
-        const entries = computeIndexEntries(sequence);
+        const entries = computeAllIndexRows(page.item, sequence);
         const heading = (page.item.title || getDefaultIndexHeading(page.item.indexStyle)).trim();
         const isGlossary = page.item.indexStyle === 'glossary';
         const showSubtitle =

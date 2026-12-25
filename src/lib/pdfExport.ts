@@ -10,7 +10,7 @@ import {
 import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
-  computeIndexEntries,
+  computeAllIndexRows,
   computePageBoxIn,
   formatAuthorByline,
   getCssFontFamily,
@@ -734,7 +734,7 @@ export async function exportKdpPdf(
       const safeW = metrics.pdfWidth - leftMargin - rightMargin;
       const safeH = metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin;
       const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(safeW, safeH, 300);
-      const entries = computeIndexEntries(sequence);
+      const entries = computeAllIndexRows(page.item, sequence);
       const heading = (page.item.title || getDefaultIndexHeading(page.item.indexStyle)).trim();
       const isGlossary = page.item.indexStyle === 'glossary';
 

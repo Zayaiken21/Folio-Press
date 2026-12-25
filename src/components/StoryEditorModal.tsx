@@ -33,6 +33,7 @@ interface StoryEditorModalProps {
   pageNumber: number;
   config: BookConfig;
   metrics: KdpMetrics;
+  sequence?: RenderedSpreadPage[];
   onClose: () => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
   onUploadStoryImage: (pageId: string) => void;
@@ -46,6 +47,7 @@ export function StoryEditorModal({
   pageNumber,
   config,
   metrics,
+  sequence = [],
   onClose,
   onUpdatePage,
   onUploadStoryImage,
@@ -490,6 +492,7 @@ export function StoryEditorModal({
                 tearOut: false,
                 dimensions: false,
               }}
+              sequence={sequence}
               widthPx={previewW}
             />
             <div className="text-center space-y-1 max-w-[280px]">

@@ -17,6 +17,7 @@ import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
 import {
   isPageOnFrontSide,
   isReservedBarcodeLeaf,
+  resolveActiveChapterForPage,
   shouldShowCutoutLine,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
@@ -251,7 +252,11 @@ export function ProofCanvas({
 
   const getActivityBadge = (page: RenderedSpreadPage) => {
     const front = isFrontSide(page);
+    const isCutout = config.formatType === 'kids_cutout';
     if (isReservedBarcodeLeaf(page)) return 'Back · Reserved Barcode Leaf';
+    if (page.item.kind === 'title') {
+      return `${front ? 'Front' : 'Back'} · Title Page`;
+    }
     if (page.item.kind === 'index') {
       const styleName =
         page.item.indexStyle === 'glossary'
@@ -267,6 +272,17 @@ export function ProofCanvas({
         return `Back · ${page.item.title?.trim() || 'Design'}`;
       }
       return 'Back · Blank Reverse';
+    }
+    if (!isCutout) {
+      const ch = resolveActiveChapterForPage(page, sequence);
+      const sideLabel = page.side === 'recto' ? 'Right' : 'Left';
+      if (ch) {
+        if (ch.isStartPage && (ch.entry.isExplicit || page.item.isChapterStart)) {
+          return `${sideLabel} · Chapter Start`;
+        }
+        return `${sideLabel} · ${page.item.kind === 'story_text' ? 'Story Page' : 'Book Page'}`;
+      }
+      return `${sideLabel} · ${page.item.kind === 'story_text' ? 'Story Page' : 'Book Page'}`;
     }
     const act = page.item.activityType;
     if (front) {
@@ -284,17 +300,40 @@ export function ProofCanvas({
 
   const describeSide = (page: RenderedSpreadPage) => {
     const front = isFrontSide(page);
+    const isCutout = config.formatType === 'kids_cutout';
     if (isReservedBarcodeLeaf(page)) {
       return `PDF p. ${page.pageNumber} · BACK (Reserved KDP Barcode Space — blank)`;
     }
     if (page.item.kind === 'backing') {
       if (page.item.bodyText?.trim()) {
-        return `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'} — no cut line)`;
+        return `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Dedication'})`;
       }
       if (page.item.backImageUrl || (page.item.backDesign && page.item.backDesign !== 'blank')) {
-        return `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Decorative Design'} — no cut line)`;
+        return `PDF p. ${page.pageNumber} · BACK (${page.item.title?.trim() || 'Decorative Design'})`;
       }
-      return `PDF p. ${page.pageNumber} · BACK (Blank Reverse — no cut line)`;
+      return `PDF p. ${page.pageNumber} · BACK (Blank Reverse)`;
+    }
+    if (page.item.kind === 'title') {
+      return `PDF p. ${page.pageNumber} · Title Page (unnumbered)`;
+    }
+    if (page.item.kind === 'index') {
+      const styleName =
+        page.item.indexStyle === 'glossary'
+          ? 'Glossary'
+          : page.item.indexStyle === 'index'
+          ? 'Index'
+          : 'Contents';
+      return `PDF p. ${page.pageNumber} · ${styleName} (live page ranges)`;
+    }
+    if (!isCutout) {
+      const ch = resolveActiveChapterForPage(page, sequence);
+      const sideText = page.side === 'recto' ? 'Right' : 'Left';
+      if (ch) {
+        const shortTitle =
+          ch.entry.title.length > 26 ? `${ch.entry.title.slice(0, 25)}…` : ch.entry.title;
+        return `PDF p. ${page.pageNumber} · ${sideText} · ${ch.isStartPage ? 'Start of' : 'In'} “${shortTitle}” (${ch.entry.rangeLabel})`;
+      }
+      return `PDF p. ${page.pageNumber} · ${sideText}`;
     }
     if (shouldShowCutoutLine(page, config)) {
       return `PDF p. ${page.pageNumber} · FRONT (Cut line on Gutter / Spine)`;
