@@ -916,10 +916,10 @@ export function InspectorSidebar({
 
               <label className="flex items-start justify-between gap-3 text-xs text-slate-700">
                 <span className="flex items-center">
-                  <span className="font-medium text-slate-900">Running page numbers</span>
+                  <span className="font-medium text-slate-900">Printed page numbers</span>
                   <InfoTip
-                    title="Page Numbers"
-                    description="Prints page numbers centered inside the bottom margin (automatically skips Title and blank sheets)."
+                    title="Page Numbers & Running Chapter Headers"
+                    description="Amazon KDP does not add page numbers to printed books automatically—keep this on so every content page across all book types is numbered inside the bottom margin (automatically skips Title, Index, and blank backing sheets)."
                   />
                 </span>
                 <input

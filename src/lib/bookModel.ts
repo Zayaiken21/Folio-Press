@@ -269,6 +269,74 @@ export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedInd
   });
 }
 
+export interface ActiveChapterContext {
+  entry: ComputedIndexEntry;
+  isStartPage: boolean;
+}
+
+/**
+ * Resolves which chapter/section a rendered page belongs to using the same
+ * live index calculation as the Contents/Index page.
+ */
+export function resolveActiveChapterForPage(
+  page: RenderedSpreadPage,
+  sequence: RenderedSpreadPage[]
+): ActiveChapterContext | null {
+  if (
+    sequence.length === 0 ||
+    page.isAutoInsertedBacking ||
+    page.item.kind === 'title' ||
+    page.item.kind === 'index' ||
+    page.item.kind === 'backing'
+  ) {
+    return null;
+  }
+  const entries = computeIndexEntries(sequence);
+  if (entries.length === 0) return null;
+  const match = entries.find(
+    (e) => page.pageNumber >= e.startPage && page.pageNumber <= e.endPage
+  );
+  if (!match) return null;
+  return {
+    entry: match,
+    isStartPage: page.pageNumber === match.startPage || page.item.id === match.pageId,
+  };
+}
+
+/**
+ * Returns the subtle small running header title to display at the top of
+ * continuation pages AFTER a chapter's opening page (never big & bold on every page).
+ * On cutout/activity books, only shows when chapters are explicitly marked.
+ */
+export function getRunningChapterHeaderText(
+  page: RenderedSpreadPage,
+  config: BookConfig,
+  sequence: RenderedSpreadPage[],
+  allowHeaders = true
+): string | null {
+  if (!allowHeaders) return null;
+  const ctx = resolveActiveChapterForPage(page, sequence);
+  if (!ctx || ctx.isStartPage) return null;
+  if (config.formatType === 'kids_cutout' && !ctx.entry.isExplicit) return null;
+  const title = ctx.entry.title.trim();
+  return title || null;
+}
+
+/**
+ * True when a continuation page repeats its parent chapter title verbatim
+ * without starting a new chapter — prevents giant bold duplicate headings
+ * on every page after a chapter opener.
+ */
+export function isDuplicateChapterHeading(
+  page: RenderedSpreadPage,
+  ctx: ActiveChapterContext | null
+): boolean {
+  if (!ctx || ctx.isStartPage || page.item.isChapterStart) return false;
+  const pageTitle = (page.item.title || '').trim().toLowerCase();
+  const chapterTitle = ctx.entry.title.trim().toLowerCase();
+  return Boolean(pageTitle && chapterTitle && pageTitle === chapterTitle);
+}
+
 /**
  * Inserts an Index / Contents / Glossary page cleanly right after Page 1 (Title Page).
  * If one already exists, keeps it and updates its style.

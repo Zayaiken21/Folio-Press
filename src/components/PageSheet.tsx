@@ -9,7 +9,10 @@ import {
   formatAuthorByline,
   getCssFontFamily,
   getDefaultIndexHeading,
+  getRunningChapterHeaderText,
+  isDuplicateChapterHeading,
   isReservedBarcodeLeaf,
+  resolveActiveChapterForPage,
   resolvePageTypography,
   resolveTitlePageArtUrl,
   type RenderedSpreadPage,
@@ -121,6 +124,7 @@ export function PageSheet({
     hangFrameW: hangFrameWIn,
     hangFrameH: hangFrameHIn,
     hangLabelText,
+    pageNumberReserve: pageNumberReserveIn,
     pageNumberY: pageNumberYIn,
     boxX,
     boxY,
@@ -131,6 +135,19 @@ export function PageSheet({
     hasStoryCaption: renderStoryCaption,
     isFullBleed,
   } = layout;
+
+  const activeChapter = useMemo(
+    () => resolveActiveChapterForPage(page, sequence),
+    [page, sequence]
+  );
+  const runningChapterHeader = useMemo(
+    () => getRunningChapterHeaderText(page, config, sequence, !compact),
+    [page, config, sequence, compact]
+  );
+  const hideDuplicateHeading = useMemo(
+    () => isDuplicateChapterHeading(page, activeChapter),
+    [page, activeChapter]
+  );
 
   const bleedPx = metrics.bleedAmount * scale;
   const insideGutterPx = metrics.effectiveInsideMargin * scale;
@@ -479,7 +496,7 @@ export function PageSheet({
           <div
             style={{
               top: topPx,
-              bottom: bottomPx,
+              bottom: bottomPx + pageNumberReserveIn * scale,
               left: safeLeftPx,
               right: safeRightPx,
               padding: Math.max(3, 0.1 * scale),
@@ -487,7 +504,24 @@ export function PageSheet({
             }}
             className="absolute flex flex-col overflow-hidden"
           >
-            {page.item.title?.trim() && (
+            {runningChapterHeader && (
+              <div
+                style={{
+                  paddingBottom: Math.max(2, 0.05 * scale),
+                  marginBottom: Math.max(3, 0.12 * scale),
+                }}
+                className="border-b border-slate-200/80 shrink-0 text-center"
+              >
+                <p
+                  style={{ fontSize: Math.max(4.5, ptToPx(7.5)) }}
+                  className="font-sans font-medium uppercase tracking-[0.12em] text-slate-500 truncate leading-none"
+                >
+                  {runningChapterHeader}
+                </p>
+              </div>
+            )}
+
+            {page.item.title?.trim() && !hideDuplicateHeading && (
               <p
                 style={{
                   fontSize: ptToPx(typo.titleSizePt),
@@ -1002,7 +1036,30 @@ export function PageSheet({
         </>
       )}
 
-      {/* Optional Running Page Number (strictly inside KDP safe margin, synced 1:1 with PDF) */}
+      {/* Small Running Chapter Header on non-story continuation pages (e.g., illustrations/plates inside a chapter) */}
+      {runningChapterHeader && page.item.kind !== 'story_text' && (
+        <div
+          style={{
+            top: Math.max(2, topPx + 0.02 * scale),
+            left: safeLeftPx,
+            right: safeRightPx,
+            fontSize: Math.max(4.5, ptToPx(7.2)),
+          }}
+          className="absolute text-center font-sans font-medium uppercase tracking-[0.12em] text-slate-500 pointer-events-none leading-none z-10"
+        >
+          <span
+            className={
+              isFullBleed
+                ? 'inline-block max-w-[92%] truncate bg-white/90 text-slate-600 px-2 py-0.5 rounded-xs shadow-[0_1px_2px_rgba(15,23,42,0.08)]'
+                : 'inline-block max-w-[92%] truncate bg-white/85 px-1.5 py-0.5 rounded-xs'
+            }
+          >
+            {runningChapterHeader}
+          </span>
+        </div>
+      )}
+
+      {/* Printed Running Page Number (strictly inside KDP safe margin, synced 1:1 with PDF across all book types) */}
       {config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'index' && page.item.kind !== 'backing' && (
         <div
           style={{

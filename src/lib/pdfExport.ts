@@ -15,7 +15,10 @@ import {
   formatAuthorByline,
   getCssFontFamily,
   getDefaultIndexHeading,
+  getRunningChapterHeaderText,
+  isDuplicateChapterHeading,
   isReservedBarcodeLeaf,
+  resolveActiveChapterForPage,
   resolvePageTypography,
   resolveTitlePageArtUrl,
   type RenderedSpreadPage,
@@ -867,7 +870,34 @@ export async function exportKdpPdf(
       ctx.textBaseline = 'top';
       ctx.textAlign = typo.textAlign;
 
-      if (page.item.title?.trim()) {
+      const activeChapter = resolveActiveChapterForPage(page, sequence);
+      const runningChapterHeader = getRunningChapterHeaderText(page, config, sequence, true);
+      const hideDuplicateHeading = isDuplicateChapterHeading(page, activeChapter);
+
+      if (runningChapterHeader) {
+        const rhPx = ptToPx(7.5, scale);
+        ctx.save();
+        ctx.font = `500 ${rhPx}px ${getCssFontFamily('sans')}`;
+        ctx.fillStyle = '#64748b';
+        ctx.textAlign = 'center';
+        const rhUpper = runningChapterHeader.toUpperCase();
+        const rhFitted =
+          ctx.measureText(rhUpper).width > contentW
+            ? `${rhUpper.slice(0, Math.max(8, Math.floor((rhUpper.length * contentW) / ctx.measureText(rhUpper).width) - 1))}…`
+            : rhUpper;
+        ctx.fillText(rhFitted, contentX + contentW / 2, cursorY);
+        cursorY += rhPx * 1.45;
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = Math.max(1, 0.01 * scale);
+        ctx.beginPath();
+        ctx.moveTo(contentX, cursorY);
+        ctx.lineTo(contentX + contentW, cursorY);
+        ctx.stroke();
+        cursorY += 0.14 * scale;
+        ctx.restore();
+      }
+
+      if (page.item.title?.trim() && !hideDuplicateHeading) {
         const tPx = ptToPx(typo.titleSizePt, scale);
         const tLineH = tPx * 1.22;
         ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${tPx}px ${cssFont}`;
@@ -1456,8 +1486,36 @@ export async function exportKdpPdf(
       }
     }
 
-    // Running page number baked cleanly at 300 DPI inside safe margins (zero live PDF fonts!)
-    if (config.showPageNumbers && page.item.kind !== 'title' && page.item.kind !== 'backing') {
+    // Small running chapter header baked cleanly at 300 DPI on non-story continuation pages inside a chapter
+    if (page.item.kind !== 'story_text') {
+      const runningHeader = getRunningChapterHeaderText(page, config, sequence, true);
+      if (runningHeader) {
+        const rhPng = renderCoverTextBoxPng({
+          text: runningHeader.toUpperCase(),
+          fontCss: getCssFontFamily('sans'),
+          fontSizePt: 7.2,
+          fontWeight: '500',
+          color: isFullBleed ? '#475569' : '#64748b',
+          maxWidthIn: Math.max(1.2, (metrics.pdfWidth - leftMargin - rightMargin) * 0.9),
+          withPill: true,
+        });
+        if (rhPng) {
+          const rhw = Math.min(metrics.pdfWidth - leftMargin - rightMargin, rhPng.wIn);
+          const rhh = rhPng.hIn;
+          const rhx = leftMargin + (metrics.pdfWidth - leftMargin - rightMargin - rhw) / 2;
+          const rhy = Math.max(kdpMinTop + 0.02, metrics.topMargin + 0.02);
+          pdf.addImage(rhPng.dataUrl, 'PNG', rhx, rhy, rhw, rhh, undefined, 'FAST');
+        }
+      }
+    }
+
+    // Printed page number baked cleanly at 300 DPI inside safe margins (zero live PDF fonts, synced 1:1 with PageSheet)
+    if (
+      config.showPageNumbers &&
+      page.item.kind !== 'title' &&
+      page.item.kind !== 'index' &&
+      page.item.kind !== 'backing'
+    ) {
       const pnPng = renderCoverTextBoxPng({
         text: String(page.pageNumber),
         fontCss: getCssFontFamily('sans'),
