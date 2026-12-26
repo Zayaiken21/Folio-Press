@@ -1,6 +1,11 @@
 import type { BookConfig, KdpMetrics } from './kdpSpecs';
 import type { ActivityType } from './bookModel';
-import { FAITH_PROMPT_ENTRIES } from './faithPrompts';
+import {
+  ANGEL_PROMPT_ENTRIES,
+  FAITH_PROMPT_ENTRIES,
+  HOLY_NATURE_ENTRIES,
+  type FaithPromptEntry,
+} from './faithPrompts';
 import {
   composeLearningPrompt,
   formatCombinationCount,
@@ -12,6 +17,8 @@ export const PROMPT_HISTORY_STORAGE_KEY = 'foliopress_prompt_history_v2';
 
 export type PromptThemeId =
   | 'jesus_faith'
+  | 'angels_heaven'
+  | 'holy_nature'
   | 'event_planner'
   | 'journals_devotional'
   | 'business_goals'
@@ -49,8 +56,12 @@ export interface PromptThemeMeta {
   group: 'Faith & Planners' | 'Illustrated & Kids' | 'Lifestyle & Niches';
   subjects: string[];
   settings: string[];
-  /** Optional 1:1 Bible verses aligned with subjects (used for Jesus & Holy Faith). */
+  /** Optional 1:1 Bible verses aligned with subjects (used for Jesus, Angels & Holy Nature). */
   verses?: Array<{ ref: string; theme: string }>;
+  /** Optional authentic emotion cues aligned 1:1 with subjects. */
+  emotions?: string[];
+  /** Optional hand-drawn composition cues aligned 1:1 with subjects. */
+  compositions?: string[];
 }
 
 export interface GeneratedPromptPage {
@@ -136,24 +147,24 @@ export const PROMPT_BOOK_MODES: Record<PromptBookMode, { label: string; shortLab
 
 export const ART_STYLES: Record<ArtStyleId, { label: string; promptRule: string }> = {
   bold_kids: {
-    label: 'Bold Thick Lines',
-    promptRule: 'Bold clean monoline black outlines (3–5px weight), crisp pure #FFFFFF background, zero gray shading, zero gradients, generous open white shapes built for crayons and chunky markers.',
+    label: 'Bold Hand-Inked Lines',
+    promptRule: 'Authentic human-drawn bold monoline black ink outlines (3–5px weight, slight natural brush warmth like a real children’s book illustrator), crisp pure #FFFFFF background, zero gray shading, zero gradients, generous open white shapes built for crayons and chunky markers. NO glossy AI CGI look, NO uncanny faces, NO warped hands.',
   },
   kawaii_cozy: {
-    label: 'Kawaii & Cozy',
-    promptRule: 'Cute rounded kawaii line art with smiling expressive faces, clean consistent black ink outlines on pure #FFFFFF white paper, zero shading, zero hatching, cozy playful details easy to color.',
+    label: 'Cozy Hand-Drawn Line Art',
+    promptRule: 'Warm endearing hand-drawn cozy line art with gentle human warmth and believable expressive smiles, clean consistent black ink outlines on pure #FFFFFF white paper, zero shading, zero plastic polish, zero hatching clutter, spacious shapes relaxing to color.',
   },
   storybook_ink: {
-    label: 'Storybook Ink',
-    promptRule: 'Charming classic children’s book black-and-white ink illustration with clear foreground/background separation, pure white background, no cross-hatching clutter, printable at 300 DPI.',
+    label: 'Classic Editorial Storybook Ink',
+    promptRule: 'Timeless hand-inked classic storybook black-and-white illustration inspired by heirloom pen-and-ink book artists (clear foreground/midground/background depth, natural proportions, authentic clothing folds, genuine human emotion), pure white paper, minimal clean shading, crisp 300 DPI.',
   },
   toddler_simple: {
-    label: 'Simple Toddler Shapes',
-    promptRule: 'Ultra-simple big chunky black outlines with minimal tiny details, huge easy-to-color areas for little hands, pure #FFFFFF white background, zero grayscale.',
+    label: 'Simple Toddler Big Shapes',
+    promptRule: 'Ultra-simple chunky hand-drawn black outlines with minimal tiny clutter, huge forgiving open areas for little hands and chunky crayons, warm friendly silhouettes, pure #FFFFFF white background, zero grayscale.',
   },
   minimal_planner: {
-    label: 'Clean Minimal Planner',
-    promptRule: 'Crisp black-and-white minimalist printable layout on pure #FFFFFF background with crisp 0.75pt hairline tables, clean checkboxes, generous handwriting line spacing (0.3in rows), zero heavy ink blocks, modern editorial typography.',
+    label: 'Clean Editorial Planner',
+    promptRule: 'Crisp black-and-white minimalist printable layout crafted like a boutique stationer on pure #FFFFFF paper: fine 0.75pt hairline tables, clean square checkboxes, generous 0.30in handwriting row spacing, calm timeless typography, zero heavy black blocks, zero clipart clutter.',
   },
 };
 
@@ -165,14 +176,32 @@ export const AGE_BANDS: Record<AgeBandId, string> = {
   all: 'All Ages (Family-Friendly)',
 };
 
+const faithMetaFromEntries = (entries: FaithPromptEntry[]) => ({
+  subjects: entries.map((e) => e.subject),
+  settings: entries.map((e) => e.setting),
+  verses: entries.map((e) => ({ ref: e.verseRef, theme: e.verseTheme })),
+  emotions: entries.map((e) => e.emotion),
+  compositions: entries.map((e) => e.compositionHint),
+});
+
 export const PROMPT_THEMES: PromptThemeMeta[] = [
   {
     id: 'jesus_faith',
-    label: 'Jesus & Holy Faith (100 Unique + Verses)',
+    label: 'Jesus, Angels & Holy Nature (180 Unique + Verses)',
     group: 'Faith & Planners',
-    subjects: FAITH_PROMPT_ENTRIES.map((e) => e.subject),
-    settings: FAITH_PROMPT_ENTRIES.map((e) => e.setting),
-    verses: FAITH_PROMPT_ENTRIES.map((e) => ({ ref: e.verseRef, theme: e.verseTheme })),
+    ...faithMetaFromEntries(FAITH_PROMPT_ENTRIES),
+  },
+  {
+    id: 'angels_heaven',
+    label: 'Angels & Heavenly Guardians (40 Unique + Verses)',
+    group: 'Faith & Planners',
+    ...faithMetaFromEntries(ANGEL_PROMPT_ENTRIES),
+  },
+  {
+    id: 'holy_nature',
+    label: 'Holy Nature & God’s Creation (50 Unique + Verses)',
+    group: 'Faith & Planners',
+    ...faithMetaFromEntries(HOLY_NATURE_ENTRIES),
   },
   {
     id: 'event_planner',
@@ -403,25 +432,129 @@ export const PROMPT_THEMES: PromptThemeMeta[] = [
   },
 ];
 
+const COLORING_ANGLES: string[] = [
+  'eye-level intimate storybook portrait',
+  'wide sweeping panoramic landscape vista',
+  'gentle low-angle looking slightly upward with awe',
+  'calm three-quarter over-the-shoulder perspective',
+  'elevated bird’s-eye courtyard overview',
+  'close-up botanical foreground leading to open distance',
+  'winding S-curve path guiding the eye from foreground to horizon',
+  'symmetrical centered architectural framing',
+  'relaxed diagonal shoreline or hillside sweep',
+  'intimate circular medallion vignette in pure white space',
+  'natural arch framing viewed through leaves or stone doorway',
+  'split foreground-and-sky horizon leaving restful open clouds',
+  'peaceful side-tracking narrative profile',
+  'overhead flat-lay still-life arrangement with breathing room',
+  'asymmetric right-balanced vignette with calming left whitespace',
+  'classic vertical triptych flow uniting earth, heart, and sky',
+];
+
+const COLORING_FRAMES: string[] = [
+  'clean rounded single-line inner border well inside page margins',
+  'graceful arched chapel-window top frame with open clean sides',
+  'delicate woven olive-leaf corner accents fading cleanly into white',
+  'crisp vintage double-hairline editorial frame',
+  'soft organic edge vignette fading naturally to pure #FFFFFF paper',
+  'subtle botanical wildflower sprig anchors in lower corners only',
+  'timeless scalloped heirloom bookplate border',
+  'open borderless floating illustration centered cleanly on white',
+  'simple thin ribbon-corner classic storybook border',
+  'minimal architectural tick-mark frame with generous air',
+  'gentle cloud-and-sunray scalloped upper border with straight base',
+  'delicate ivy-vine side margins stopping cleanly above bottom reserve',
+  'clean octagonal gallery vignette frame',
+  'classic hand-ruled woodcut inset border',
+  'soft curved meadow-hill base line enclosing open bright sky',
+  'airy quarter-frame using two simple delicate L-shaped botanical corners',
+];
+
+const COLORING_ACCENTS: string[] = [
+  'two tiny songbirds resting nearby',
+  'delicate morning wildflower buds along the edge',
+  'gentle curved clouds sweeping across upper sky',
+  'scattered smooth river pebbles and soft grass tufts',
+  'a single butterfly fluttering near the corner',
+  'quiet dappled leaf shapes resting along the path',
+  'tiny sparkling dew droplets on nearby leaves',
+  'soft wind-blown grass blades showing gentle movement',
+  'simple woven basket or earthen vessel adding real life warmth',
+  'drifting olive sprigs tucked gently into foreground',
+  'subtle wooden fence rail receding softly into distance',
+  'clear concentric ripples echoing across still water',
+  'gentle drifting dandelion seeds suggesting calm breeze',
+  'warm sunlight beam lines radiating naturally from one corner',
+  'tiny cozy stepping stones guiding the eye inward',
+  'folded linen cloth or heirloom journal resting cleanly on stone',
+  'distant layered hills giving real depth without clutter',
+  'hand-drawn wooden lantern adding quiet warmth',
+  'small sprig of rosemary and wheat curving naturally',
+  'delicate layered feathers or falling leaves drifting softly',
+];
+
+const COLORING_EMOTIONS: string[] = [
+  'quiet peace that slows down a busy mind',
+  'warm nostalgic belonging that feels like coming home',
+  'gentle wonder celebrating small everyday beauty',
+  'brave calm confidence stepping into a fresh morning',
+  'tender gratitude for simple blessings and kindness',
+  'playful joyful laughter connecting generations together',
+  'deep comforting reassurance during heavy seasons',
+  'hopeful fresh-start clarity replacing anxious noise',
+  'affectionate warmth celebrating family and friendship',
+  'grounding stillness inviting unhurried deep breathing',
+  'uplifting encouragement reminding readers they are valued',
+  'sincere reverence for beauty crafted with care',
+  'curious lighthearted delight ready to discover something new',
+  'soft restorative comfort at the end of a long day',
+  'heartwarming compassion seeing others through kind eyes',
+  'steadfast courage rooted in lasting hope',
+];
+
+const ACTIVITY_PUZZLE_VARIANTS: string[] = [
+  'winding storybook path maze from start star to peaceful finish',
+  '1–18 connect-the-dots reveal framing the main hero illustration',
+  'gentle hidden-object count strip along the lower border (count 3, 4, 5)',
+  'simple visual shadow-or-pair matching column beside the scene',
+  'spot-5-differences twin mini vignette panels side by side',
+  'follow-the-dotted-trail pre-writing trace curves weaving across scenery',
+  'pattern-sequence border strip asking kids to finish the next 2 shapes',
+  'simple word-path or letter-finder bubbles tucked cleanly around the frame',
+  'count-and-tally nature checklist icon box beside the main drawing',
+  'symmetrical finish-the-other-half mirror sketch grid',
+];
+
+const ANTI_AI_SLOP_LINE =
+  'STRICTLY DO NOT INCLUDE: fake glossy AI/CGI sheen, plastic skin, neon glow halos, hyperreal lens blur, extra or warped fingers, distorted faces, uncanny symmetrical stares, muddy grayscale smudges, garbled AI lettering, watermarks, signatures, or page-edge scissor/perforation lines (FolioPress adds vector cut lines automatically only when required).';
+
+const isFaithThemeId = (id: PromptThemeId) =>
+  id === 'jesus_faith' || id === 'angels_heaven' || id === 'holy_nature';
+
 interface ActivityBlueprint {
   activityType: ActivityType;
   badgeLabel: string;
   isTearOut: boolean;
   titlePrefixes: string[];
   formatCaption: (subject: string, verseRef?: string) => string;
-  formatInstruction: (
-    subject: string,
-    setting: string,
-    ageLabel: string,
-    sizeLabel: string,
-    styleRule: string,
-    verse?: { ref: string; theme: string }
-  ) => string;
+  formatInstruction: (opts: {
+    subject: string;
+    setting: string;
+    ageLabel: string;
+    sizeLabel: string;
+    styleRule: string;
+    emotion: string;
+    composition: string;
+    borderFrame: string;
+    accent: string;
+    puzzleVariant: string;
+    verse?: { ref: string; theme: string };
+  }) => string;
 }
 
 const verseClause = (verse?: { ref: string; theme: string }) =>
   verse
-    ? ` Faith Anchor (UNIQUE — do NOT repeat this verse on any other page): Include gentle visual inspiration from ${verse.ref} ("${verse.theme}"). Keep lettering out of the illustration unless requested separately in FolioPress.`
+    ? ` FAITH ANCHOR (UNIQUE — never repeat this verse on any other page): Root visual storytelling in ${verse.ref} ("${verse.theme}"). Keep lettering OUT of the illustration unless added separately inside FolioPress.`
     : '';
 
 const ACTIVITY_BLUEPRINTS: ActivityBlueprint[] = [
@@ -432,8 +565,8 @@ const ACTIVITY_BLUEPRINTS: ActivityBlueprint[] = [
     titlePrefixes: ['Cut-Out Standee:', 'Paper Puppet:', 'Cut & Assemble:', 'Snip-Out Card:', 'Pop-Up Craft:'],
     formatCaption: (s, v) =>
       v ? `${v} — Color your ${s.toLowerCase()}, then carefully cut out the pieces.` : `Color your ${s.toLowerCase()}, then carefully cut out the pieces.`,
-    formatInstruction: (subject, setting, ageLabel, sizeLabel, styleRule, verse) =>
-      `CREATE A PRINTABLE CUTOUT CRAFT SHEET — "${subject}". Composition: isolated centered cutout elements of ${subject} with clean outer contour borders (small tabs or dashed craft-outline guides INSIDE the art area only—DO NOT draw a page-edge scissor/perforation border because FolioPress adds the spine cut line). Include 1 main figure + 2–3 matching mini props (${setting} accents).${verseClause(verse)} Exact target canvas: ${sizeLabel}, 300 DPI. Audience: ${ageLabel}. Style: ${styleRule} No text overlays, no watermarks, no grey boxes.`,
+    formatInstruction: ({ subject, setting, ageLabel, sizeLabel, styleRule, emotion, composition, accent, verse }) =>
+      `GOAL: Create 1 completely unique printable black-and-white CUTOUT CRAFT SHEET titled "${subject}". SUBJECT & SETTING: Isolated centered cutout pieces of ${subject} plus 2–3 matching companion props from ${setting}, adding ${accent}. EMOTION & READER CONNECTION: Evoke ${emotion} so kids and families feel genuine warmth holding the finished craft. UNIQUE COMPOSITION (no repeats): Use ${composition}; clear bold outer cutting contours and optional fold-tab base strictly INSIDE the art area (wide white spacing between pieces).${verseClause(verse)} ART & CRAFT STANDARD: Human-illustrated print quality. ${styleRule} KDP PRINT SPECS: Target ${sizeLabel}, 300 DPI, pure #FFFFFF background, Audience: ${ageLabel}. Keep bottom 0.34" completely clear. ${ANTI_AI_SLOP_LINE}`,
   },
   {
     activityType: 'coloring',
@@ -442,8 +575,8 @@ const ACTIVITY_BLUEPRINTS: ActivityBlueprint[] = [
     titlePrefixes: ['Full Coloring Scene:', 'Color & Reflect:', 'Peaceful Coloring:', 'Big Scene to Color:', 'Creative Coloring:'],
     formatCaption: (s, v) =>
       v ? `${v} — Fill in ${s.toLowerCase()} with your favorite colors.` : `Fill in ${s.toLowerCase()} using your favorite crayons or markers.`,
-    formatInstruction: (subject, setting, ageLabel, sizeLabel, styleRule, verse) =>
-      `CREATE A FULL-PAGE BLACK & WHITE COLORING SHEET — "${subject}". Composition: rich friendly illustration of ${subject} set inside a ${setting} with a clean rounded inner ink border framing the artwork inside the margins. Lots of open white coloring spaces (sky, foreground, joyful background details). DO NOT draw any scissor or cut lines.${verseClause(verse)} Exact target canvas: ${sizeLabel}, 300 DPI. Audience: ${ageLabel}. Style: ${styleRule} No text overlays, no shadows, no watermarks.`,
+    formatInstruction: ({ subject, setting, ageLabel, sizeLabel, styleRule, emotion, composition, borderFrame, accent, verse }) =>
+      `GOAL: Create 1 completely unique, never-repeated FULL-PAGE BLACK & WHITE COLORING PAGE titled "${subject}". SUBJECT & SETTING: Authentic hand-drawn illustration of ${subject} set naturally inside ${setting}, enriched with ${accent}. EMOTION & READER CONNECTION: Capture real human warmth and ${emotion} so the reader feels connected and relaxed on every stroke. UNIQUE COMPOSITION & BORDER (guaranteed distinct from every other page in this book): Frame using ${composition}, enclosed by ${borderFrame}. Leave abundant open white coloring areas across sky, foreground, and focal details so crayons, colored pencils, and alcohol markers glide cleanly.${verseClause(verse)} ART & CRAFT STANDARD: Authentic human artist feel — believable anatomy, gentle natural fabric folds, crisp varying line weights. ${styleRule} KDP PRINT SPECS: Target ${sizeLabel}, 300 DPI, pure #FFFFFF background, Audience: ${ageLabel}. Keep bottom 0.34" completely clear. ${ANTI_AI_SLOP_LINE} Do NOT draw scissor or cut lines.`,
   },
   {
     activityType: 'cutout_and_color',
@@ -452,8 +585,8 @@ const ACTIVITY_BLUEPRINTS: ActivityBlueprint[] = [
     titlePrefixes: ['Color & Cut Badge:', 'Color & Cut Craft:', 'Color, Cut & Share:', 'Build & Color:', 'Double-Joy Craft:'],
     formatCaption: (s, v) =>
       v ? `${v} — Color ${s.toLowerCase()} first, then cut around the craft outline!` : `First color ${s.toLowerCase()}, then cut around the craft outline to play!`,
-    formatInstruction: (subject, setting, ageLabel, sizeLabel, styleRule, verse) =>
-      `CREATE A COLOR-AND-CUT ACTIVITY SHEET — "${subject}". Composition: big bold drawable ${subject} designed to be colored first and then cut out as a playable prop/keepsake/standee (include clearly separated shapes with wide white breathing room and matching decorative mini emblems from ${setting}). DO NOT draw a page-edge vertical perforation line.${verseClause(verse)} Exact target canvas: ${sizeLabel}, 300 DPI. Audience: ${ageLabel}. Style: ${styleRule} Zero grey shading, pure white background.`,
+    formatInstruction: ({ subject, setting, ageLabel, sizeLabel, styleRule, emotion, composition, accent, verse }) =>
+      `GOAL: Create 1 completely unique COLOR-AND-CUT ACTIVITY SHEET titled "${subject}". SUBJECT & SETTING: Bold joyful drawable ${subject} built to be colored first and then trimmed into a keepsake card/standee/badge, paired with mini emblems from ${setting} and ${accent}. EMOTION & READER CONNECTION: Evoke ${emotion} — high-converting giftable keepsake energy that parents love framing or sharing. UNIQUE COMPOSITION (no repeats): Arrange using ${composition}, with clearly separated shapes and generous white breathing room between each cutout piece.${verseClause(verse)} ART & CRAFT STANDARD: Hand-inked human warmth. ${styleRule} KDP PRINT SPECS: Target ${sizeLabel}, 300 DPI, pure #FFFFFF background, Audience: ${ageLabel}. Keep bottom 0.34" completely clear. ${ANTI_AI_SLOP_LINE}`,
   },
   {
     activityType: 'activity',
@@ -462,8 +595,8 @@ const ACTIVITY_BLUEPRINTS: ActivityBlueprint[] = [
     titlePrefixes: ['Find & Color:', 'Trace & Color:', 'Spot & Match:', 'Maze & Color:', 'Count & Color:'],
     formatCaption: (s, v) =>
       v ? `${v} — Complete the challenge, then color ${s.toLowerCase()}!` : `Complete the puzzle challenge, then color ${s.toLowerCase()}!`,
-    formatInstruction: (subject, setting, ageLabel, sizeLabel, styleRule, verse) =>
-      `CREATE A BLACK & WHITE ACTIVITY + COLORING PAGE — "${subject}". Composition: combine a kid-friendly visual puzzle (simple winding path maze, 1–15 connect-the-dots, or hidden-objects count strip) featuring ${subject} inside a ${setting}, with fun coloring elements around it.${verseClause(verse)} Exact target canvas: ${sizeLabel}, 300 DPI. Audience: ${ageLabel}. Style: ${styleRule} No grey fills, no answer key on the page, crisp black lines on pure #FFFFFF.`,
+    formatInstruction: ({ subject, setting, ageLabel, sizeLabel, styleRule, emotion, composition, borderFrame, accent, puzzleVariant, verse }) =>
+      `GOAL: Create 1 completely unique BLACK & WHITE ACTIVITY + COLORING PAGE titled "${subject}". PUZZLE MECHANIC: Build a clear, solvable ${puzzleVariant}. SUBJECT & SETTING: Feature ${subject} naturally inside ${setting} with ${accent}. EMOTION & READER CONNECTION: Evoke ${emotion} so kids feel proud, calm, and rewarded finishing it. UNIQUE COMPOSITION: Lay out with ${composition} inside ${borderFrame}, ensuring crystal-clear readable spacing for pencils.${verseClause(verse)} ART & CRAFT STANDARD: Hand-drawn educational workbook clarity. ${styleRule} KDP PRINT SPECS: Target ${sizeLabel}, 300 DPI, pure #FFFFFF background, Audience: ${ageLabel}. Do NOT include an answer key on the page. Keep bottom 0.34" completely clear. ${ANTI_AI_SLOP_LINE}`,
   },
 ];
 
@@ -623,12 +756,14 @@ export function generateUniquePromptPack(opts: {
     pageBlueprints.push(remainingByBp[bestIdx].bp);
   }
 
-  // Gather candidate (theme, subject, setting, verse) entries — keeping Faith verses strictly unique!
+  // Gather candidate (theme, subject, setting, verse, emotion, composition) entries — keeping Faith verses strictly unique!
   interface CandidateItem {
     theme: PromptThemeMeta;
     subject: string;
     setting: string;
     verse?: { ref: string; theme: string };
+    emotion?: string;
+    composition?: string;
   }
   const freshPairs: CandidateItem[] = [];
   const fallbackPairs: CandidateItem[] = [];
@@ -638,20 +773,21 @@ export function generateUniquePromptPack(opts: {
       const subject = theme.subjects[idx];
       const setting = theme.settings[idx % theme.settings.length];
       const verse = theme.verses?.[idx];
+      const emotion = theme.emotions?.[idx];
+      const composition = theme.compositions?.[idx];
       const seenSubj = recentSubjects.has(`${theme.id}:${subject}`.toLowerCase());
       const seenVerse = verse ? recentVerses.has(verse.ref.toLowerCase()) : false;
       if (seenSubj || seenVerse) {
-        fallbackPairs.push({ theme, subject, setting, verse });
+        fallbackPairs.push({ theme, subject, setting, verse, emotion, composition });
       } else {
-        freshPairs.push({ theme, subject, setting, verse });
+        freshPairs.push({ theme, subject, setting, verse, emotion, composition });
       }
     }
   }
 
   const orderedCandidates = [...shuffle(freshPairs, rng), ...shuffle(fallbackPairs, rng)];
 
-  // Separate deck of ALL 100 unique Bible verses so even if a book exceeds theme length or asks for Faith verses,
-  // zero Bible verses repeat within the first 100 pages!
+  // Separate deck of ALL 180 unique Bible verses so zero Bible verses repeat within the first 180 pages!
   const unusedFaithVerses = shuffle(
     FAITH_PROMPT_ENTRIES.map((e) => ({ ref: e.verseRef, theme: e.verseTheme })),
     rng
@@ -683,6 +819,12 @@ export function generateUniquePromptPack(opts: {
   const pages: GeneratedPromptPage[] = [];
   const adjs = shuffle(ADJECTIVE_VARIATIONS, rng);
   const sufs = shuffle(SUFFIX_VARIATIONS, rng);
+  const anglesDeck = shuffle(COLORING_ANGLES, rng);
+  const framesDeck = shuffle(COLORING_FRAMES, rng);
+  const accentsDeck = shuffle(COLORING_ACCENTS, rng);
+  const emotionsDeck = shuffle(COLORING_EMOTIONS, rng);
+  const puzzleDeck = shuffle(ACTIVITY_PUZZLE_VARIANTS, rng);
+  const usedVisualSignatures = new Set<string>();
 
   const learningDifficulty: LearningDifficulty = opts.learningDifficulty ?? 'all';
   const isLearningMode =
@@ -738,23 +880,53 @@ export function generateUniquePromptPack(opts: {
     const basePair = orderedCandidates[i % orderedCandidates.length];
     const passRound = Math.floor(i / orderedCandidates.length);
     const shouldAttachVerse =
-      opts.themeId === 'jesus_faith' ||
-      basePair.theme.id === 'jesus_faith' ||
+      isFaithThemeId(opts.themeId) ||
+      isFaithThemeId(basePair.theme.id) ||
       basePair.theme.id === 'journals_devotional';
     const verse = bookMode !== 'kids_story' && shouldAttachVerse ? claimUniqueVerse(basePair.verse) : undefined;
+
+    // Guaranteed unique visual signature (angle + border + micro-accent + emotion) per page
+    const pickUniqueVisual = (
+      pageIdx: number,
+      preferComp?: string,
+      preferEmotion?: string,
+      skipDedupe = false
+    ) => {
+      let attemptIdx = 0;
+      let angle = preferComp && passRound === 0 ? preferComp : anglesDeck[(pageIdx + passRound) % anglesDeck.length];
+      let borderFrame = framesDeck[(pageIdx * 3 + passRound) % framesDeck.length];
+      let accent = accentsDeck[(pageIdx * 5 + passRound) % accentsDeck.length];
+      if (!skipDedupe) {
+        while (attemptIdx < 200) {
+          const sig = `${angle}|${borderFrame}|${accent}`.toLowerCase();
+          if (!usedVisualSignatures.has(sig)) {
+            usedVisualSignatures.add(sig);
+            break;
+          }
+          attemptIdx++;
+          angle = anglesDeck[(pageIdx + attemptIdx + passRound) % anglesDeck.length];
+          borderFrame = framesDeck[(pageIdx * 3 + Math.floor(attemptIdx / 3) + attemptIdx * 2) % framesDeck.length];
+          accent = accentsDeck[(pageIdx * 5 + attemptIdx * 3 + Math.floor(attemptIdx / 5)) % accentsDeck.length];
+        }
+      }
+      const emotion = preferEmotion ?? emotionsDeck[(pageIdx + passRound) % emotionsDeck.length];
+      const puzzleVariant = puzzleDeck[(pageIdx + passRound) % puzzleDeck.length];
+      return { angle, borderFrame, accent, emotion, puzzleVariant };
+    };
 
     if (bookMode === 'kids_story') {
       const isIllustrationPage = i % 2 === 1;
       const spreadNum = Math.floor(i / 2) + 1;
       const storyPair = orderedCandidates[Math.floor(i / 2) % orderedCandidates.length];
-      const storyVerse =
-        opts.themeId === 'jesus_faith' || storyPair.theme.id === 'jesus_faith'
-          ? isIllustrationPage
-            ? pages[pages.length - 1]?.verseRef
-              ? { ref: pages[pages.length - 1].verseRef!, theme: pages[pages.length - 1].verseTheme ?? '' }
-              : undefined
-            : claimUniqueVerse(storyPair.verse)
-          : undefined;
+      const spreadFaith = isFaithThemeId(opts.themeId) || isFaithThemeId(storyPair.theme.id);
+      const storyVerse = spreadFaith
+        ? isIllustrationPage
+          ? pages[pages.length - 1]?.verseRef
+            ? { ref: pages[pages.length - 1].verseRef!, theme: pages[pages.length - 1].verseTheme ?? '' }
+            : undefined
+          : claimUniqueVerse(storyPair.verse)
+        : undefined;
+      const vis = pickUniqueVisual(spreadNum - 1, storyPair.composition, storyPair.emotion, isIllustrationPage);
       const title = isIllustrationPage
         ? `Spread ${spreadNum} Picture: ${storyPair.subject}`
         : `Spread ${spreadNum} Story: ${storyPair.subject}`;
@@ -775,13 +947,14 @@ export function generateUniquePromptPack(opts: {
         verseTheme: isIllustrationPage ? undefined : storyVerse?.theme,
         isTearOut: false,
         prompt: isIllustrationPage
-          ? `CREATE A FULL-BLEED CHILDREN'S STORYBOOK ILLUSTRATION for Spread ${spreadNum} — "${storyPair.subject}" set in ${storyPair.setting}. Audience: ${ageLabel}. Warm joyful storytelling art, clear focal characters, high print contrast for ${opts.metrics.trimWidth}×${opts.metrics.trimHeight}" at 300 DPI. Keep a calm breathing zone above the bottom 0.34" for page numbers. NO baked-in text, NO cut lines, NO watermark.`
-          : `WRITE A SHORT, HEARTWARMING KIDS STORY PAGE (2–4 simple read-aloud sentences) for Spread ${spreadNum} featuring "${storyPair.subject}" in ${storyPair.setting}.${storyVerse ? ` Anchor the lesson gently on ${storyVerse.ref} ("${storyVerse.theme}").` : ''} Audience: ${ageLabel}. Leave generous whitespace so it pairs with the matching facing-page illustration.`,
+          ? `GOAL: Paint 1 FULL-BLEED CHILDREN'S STORYBOOK ILLUSTRATION for Spread ${spreadNum} — "${storyPair.subject}". SUBJECT & SETTING: Set in ${storyPair.setting}, including ${vis.accent}. EMOTION & READER CONNECTION: Radiate genuine human warmth and ${vis.emotion} so families feel deeply moved reading aloud at bedtime. UNIQUE COMPOSITION: ${vis.angle}; harmonious natural focal hierarchy matching facing story text. ART & CRAFT STANDARD: Authentic hand-painted watercolor/gouache-and-ink storybook art inspired by beloved heirloom picture books — visible gentle brush texture, warm natural skin tones, believable hands and expressive eyes, soft layered daylight. KDP PRINT SPECS: Full-bleed ${opts.metrics.trimWidth}×${opts.metrics.trimHeight}" at 300 DPI. Audience: ${ageLabel}. Keep calm quiet space above bottom 0.34" for page numbers. ${ANTI_AI_SLOP_LINE} NO baked-in text.`
+          : `GOAL: Write 1 HEARTWARMING, READ-ALOUD CHILDREN'S STORY PAGE (2–4 rhythmic, poetic sentences) for Spread ${spreadNum} featuring "${storyPair.subject}" in ${storyPair.setting}. EMOTIONAL HEART: Make the child feel ${vis.emotion} using concrete sensory language (sounds, warmth, kindness, small honest gestures) — zero robotic filler or preachy clichés.${storyVerse ? ` UNIQUE BIBLE VERSE ANCHOR (do NOT reuse on other spreads): Gently weave the truth of ${storyVerse.ref} ("${storyVerse.theme}").` : ''} AUDIENCE: ${ageLabel}. FORMAT: Leave clean calm whitespace suitable for pairing with its facing-page illustration. Keep text comfortably above bottom 0.34".`,
       });
       continue;
     }
 
     if (bookMode === 'regular_story') {
+      const vis = pickUniqueVisual(i, basePair.composition, basePair.emotion);
       const chTitle = `Chapter ${i + 1}: ${basePair.subject}`;
       if (lastTitles.has(chTitle.toLowerCase())) repeatedFromLastBook++;
       usedThisBookTitles.add(chTitle.toLowerCase());
@@ -798,7 +971,7 @@ export function generateUniquePromptPack(opts: {
         verseRef: verse?.ref,
         verseTheme: verse?.theme,
         isTearOut: false,
-        prompt: `WRITE CHAPTER / DEVOTIONAL ENTRY ${i + 1}: "${basePair.subject}" (Setting/Motif: ${basePair.setting}).${verse ? ` UNIQUE BIBLE VERSE (used ONLY on this page): ${verse.ref} — "${verse.theme}".` : ''} Structure: (1) Compelling 1-paragraph opening story hook, (2) 3–4 reflective paragraphs formatted cleanly above the bottom 0.34" page-number reserve, (3) 2 reflection or journaling questions, (4) Short closing action/prayer prompt. Target trim: ${opts.metrics.trimWidth}×${opts.metrics.trimHeight}". Audience: ${ageLabel}. ZERO reused verses or recycled templates.`,
+        prompt: `GOAL: Write Chapter / Devotional Entry ${i + 1} titled "${basePair.subject}" (Setting/Imagery: ${basePair.setting}).${verse ? ` UNIQUE BIBLE VERSE (strictly used ONLY on this page): ${verse.ref} — "${verse.theme}".` : ''} EMOTIONAL CORE: Write with authentic lived-in human honesty expressing ${vis.emotion} — speak like a compassionate trusted friend, never stiff, generic, or AI-robotic. CLEAR STRUCTURE: (1) Vivid 1-paragraph opening real-life story hook, (2) 3–4 deeply encouraging reflective paragraphs grounded in real human experience, (3) 2 thoughtful personal journaling questions with breathing room, (4) Brief heartfelt closing prayer or step of hope. KDP PRINT SPECS: Format cleanly for ${opts.metrics.trimWidth}×${opts.metrics.trimHeight}" above the bottom 0.34" page-number reserve. Audience: ${ageLabel}. ZERO reused verses, ZERO clichés, ZERO hollow fluff.`,
       });
       continue;
     }
@@ -820,12 +993,12 @@ export function generateUniquePromptPack(opts: {
         verseRef: verse?.ref,
         verseTheme: verse?.theme,
         isTearOut: false,
-        prompt: `CREATE A PRINTABLE KDP EVENT PLANNER / ORGANIZER PAGE — "${epTitle}".${verse ? ` Optional quiet footer inspiration: ${verse.ref}.` : ''} Layout: structured editable worksheet featuring crisp hairline tables, checkbox columns, date/time boxes, budget/notes lines (minimum 0.30" row height for comfortable handwriting), and generous top header title zone. Keep ALL borders and writing lines strictly inside ${sizeLabel} and at least 0.34" above the page number. Style: ${styleRule} Zero grey clutter, pure #FFFFFF background, 300 DPI.`,
+        prompt: `GOAL: Design 1 boutique PRINTABLE KDP EVENT PLANNER / ORGANIZER PAGE titled "${epTitle}".${verse ? ` Quiet bottom inspiration above reserve: ${verse.ref}.` : ''} HUMAN CONNECTION: Help busy hosts feel calm, organized, and truly present with the people they love (zero overwhelm). CLEAR LAYOUT: Crisp 0.75pt hairline tables, clean square checkboxes, date/time boxes, budget/notes columns, generous 0.30" handwriting row height, and calm refined header space. ART & CRAFT STANDARD: ${styleRule} KDP PRINT SPECS: Keep ALL lines strictly inside ${sizeLabel} and at least 0.34" above the page number. Pure #FFFFFF background, 300 DPI. ${ANTI_AI_SLOP_LINE}`,
       });
       continue;
     }
 
-    // Default: activity_cutout (exact 0–100% mix honoring 0% strictly!)
+    // Default: activity_cutout (exact 0–100% mix honoring 0% strictly + 100% unique visual signature per page!)
     const bp = pageBlueprints[i];
     let candidateTitle = '';
     let attempt = 0;
@@ -854,6 +1027,7 @@ export function generateUniquePromptPack(opts: {
     usedThisBookSubjects.push(`${basePair.theme.id}:${basePair.subject}`);
 
     const cleanSubject = candidateTitle.replace(/^[^:]+:\s*/, '');
+    const vis = pickUniqueVisual(i, basePair.composition, basePair.emotion);
     pages.push({
       index: i + 1,
       role: 'interior',
@@ -866,7 +1040,19 @@ export function generateUniquePromptPack(opts: {
       verseRef: verse?.ref,
       verseTheme: verse?.theme,
       isTearOut: bp.isTearOut,
-      prompt: bp.formatInstruction(cleanSubject, basePair.setting, ageLabel, sizeLabel, styleRule, verse),
+      prompt: bp.formatInstruction({
+        subject: cleanSubject,
+        setting: basePair.setting,
+        ageLabel,
+        sizeLabel,
+        styleRule,
+        emotion: vis.emotion,
+        composition: vis.angle,
+        borderFrame: vis.borderFrame,
+        accent: vis.accent,
+        puzzleVariant: vis.puzzleVariant,
+        verse,
+      }),
     });
   }
 
@@ -892,21 +1078,25 @@ export function generateUniquePromptPack(opts: {
   const hasActivities = pages.some((p) => p.activityType === 'activity');
 
   const coverElements: string[] = [];
-  if (opts.themeId === 'jesus_faith' && !isLearningMode) {
-    coverElements.push('warm golden light rays, olive branches, peaceful white dove, soft blooming lilies, and uplifting Scripture-inspired artwork');
+  if (opts.themeId === 'angels_heaven' && !isLearningMode) {
+    coverElements.push('graceful heirloom-painted guardian angels with natural soft feathers, warm gentle sunrise clouds, blooming olive sprigs, and reverent golden-hour stillness');
+  } else if (opts.themeId === 'holy_nature' && !isLearningMode) {
+    coverElements.push('peaceful sunlit mountain river, ancient cedar branches, delicate white lilies in morning dew, soaring dove, and calm hand-painted creation majesty');
+  } else if (opts.themeId === 'jesus_faith' && !isLearningMode) {
+    coverElements.push('warm authentic storybook-painted scene of natural olive branches, calm golden morning light, peaceful white dove, wildflowers, and welcoming heirloom warmth');
   } else if (bookMode === 'event_planner') {
-    coverElements.push('elegant minimalist floral framing, ribbon accents, clean modern editorial geometry, and crisp luxury planner styling');
+    coverElements.push('elegant minimalist floral framing, fine linen ribbon accents, clean modern editorial geometry, and refined boutique stationer styling');
   } else if (bookMode === 'kids_learning_book') {
-    coverElements.push('bright colorful geometric shapes, friendly numbers and alphabet blocks, cheerful pencils, globes, magnifying glasses, and joyful learning stars');
+    coverElements.push('charming hand-painted colorful shapes, friendly numbers and alphabet blocks, crisp pencils, globes, magnifying glasses, and joyful learning motifs');
   } else if (bookMode === 'adult_learning_book') {
-    coverElements.push('sleek modern editorial geometry, crisp study notebooks, architectural grids, subtle botanical lines, and clean executive workbook elegance');
+    coverElements.push('sleek modern editorial geometry, crisp study notebooks, architectural grids, subtle botanical ink lines, and clean executive workbook elegance');
   } else {
-    if (hasRegularCutouts) coverElements.push('cheerful paper cutout crafts');
-    if (hasCutAndColor) coverElements.push('playful color-and-cut badges, masks, and craft standees');
-    if (hasColoring) coverElements.push('vibrant crayons and fun coloring icons');
-    if (hasActivities) coverElements.push('playful puzzle stars, mazes, and tracing icons');
-    if (hasRegularCutouts || hasCutAndColor) coverElements.push('kid-safe craft scissors sparkles');
-    if (coverElements.length === 0) coverElements.push('joyful welcoming story artwork tailored to the theme');
+    if (hasRegularCutouts) coverElements.push('cheerful hand-cut paper crafts');
+    if (hasCutAndColor) coverElements.push('playful color-and-cut keepsake badges and craft standees');
+    if (hasColoring) coverElements.push('vibrant wooden crayons and welcoming coloring art');
+    if (hasActivities) coverElements.push('playful puzzle paths and tracing motifs');
+    if (hasRegularCutouts || hasCutAndColor) coverElements.push('kid-safe craft scissors icon');
+    if (coverElements.length === 0) coverElements.push('joyful welcoming hand-painted story artwork tailored to the theme');
   }
   const coverElementsText = coverElements.join(', ');
 
@@ -920,7 +1110,7 @@ export function generateUniquePromptPack(opts: {
     themeLabel: coverThemeLabel,
     subject: 'Vibrant Front Cover Artwork',
     isTearOut: false,
-    prompt: `CREATE A FULL-COLOR AMAZON KDP FRONT COVER ILLUSTRATION for "${coverTitle}" (${coverThemeLabel}). Mode: ${PROMPT_BOOK_MODES[bookMode].label}. Audience: ${ageLabel}. Show ${coverElementsText} framed in a clean balanced composition with generous upper breathing room for the book title. Full-bleed panel size: ${(opts.metrics.trimWidth + opts.metrics.coverBleedOrWrap).toFixed(3)}" × ${coverWrapH}" at 300 DPI. NO text baked in, NO barcode, NO cut lines, NO watermark.`,
+    prompt: `GOAL: Paint 1 bestselling, human-crafted AMAZON KDP FRONT COVER ILLUSTRATION for "${coverTitle}" (${coverThemeLabel}). Mode: ${PROMPT_BOOK_MODES[bookMode].label}. Audience: ${ageLabel}. SCENE & EMOTION: Show ${coverElementsText} evoking immediate trust, warmth, and gift-worthy shelf appeal. ART & CRAFT STANDARD: Authentic traditional hand-painted editorial illustration (subtle paper grain, rich natural harmonious palette, believable human warmth and proportions — zero plastic AI look). LAYOUT: Clean balanced composition with generous quiet upper third space for title placement. Full-bleed panel size: ${(opts.metrics.trimWidth + opts.metrics.coverBleedOrWrap).toFixed(3)}" × ${coverWrapH}" at 300 DPI. ${ANTI_AI_SLOP_LINE} NO text baked in, NO barcode.`,
   };
 
   const coverBack: GeneratedPromptPage = {
@@ -933,7 +1123,7 @@ export function generateUniquePromptPack(opts: {
     themeLabel: coverThemeLabel,
     subject: 'Coordinating Back Cover Artwork',
     isTearOut: false,
-    prompt: `CREATE A MATCHING FULL-COLOR AMAZON KDP BACK COVER BACKGROUND for "${coverTitle}" (${coverThemeLabel}). Keep the lower-right corner (2.0" × 1.2", 0.25" from spine/hinge & bottom edge) calm and uncluttered for Amazon KDP's ISBN barcode. Full-bleed panel size: ${(opts.metrics.trimWidth + opts.metrics.coverBleedOrWrap).toFixed(3)}" × ${coverWrapH}" (Full wrap: ${coverWrapW}" × ${coverWrapH}"). NO text, NO barcode drawn, NO cut lines.`,
+    prompt: `GOAL: Paint 1 matching full-color AMAZON KDP BACK COVER BACKGROUND for "${coverTitle}" (${coverThemeLabel}). ART & CRAFT STANDARD: Seamless authentic hand-painted editorial texture matching the front cover palette and calm warmth. KDP BARCODE RESERVE: Keep lower-right corner (2.0" × 1.2", 0.25" from spine/hinge & bottom edge) completely calm and uncluttered for Amazon KDP's ISBN barcode. Full-bleed panel size: ${(opts.metrics.trimWidth + opts.metrics.coverBleedOrWrap).toFixed(3)}" × ${coverWrapH}" (Full wrap: ${coverWrapW}" × ${coverWrapH}"). ${ANTI_AI_SLOP_LINE} NO text baked in, NO barcode drawn.`,
   };
 
   const uniqueVerseCount = usedVerseRefs.size;
@@ -953,14 +1143,16 @@ export function generateUniquePromptPack(opts: {
     `Art Style: ${ART_STYLES[opts.artStyle].label}`,
     `Uniqueness Seed: ${seed} · Repeats vs. Previous Book: ${repeatedFromLastBook}`,
     ``,
-    `## IMPORTANT FORMATTING RULES (APPLY TO EVERY PAGE)`,
+    `## IMPORTANT FORMATTING & ANTI-AI-SLOP RULES (APPLY TO EVERY PAGE)`,
     `- Keep ALL text, artwork, captions, and planner lines strictly above the bottom 0.34" page-number reserve.`,
-    `- Generate Front Cover & Back Cover in full vibrant color (NO baked-in text, NO barcode).`,
+    `- Authentic human-crafted art & genuine human emotion ONLY — zero glossy plastic CGI, zero uncanny faces/warped hands, zero magic/holiday motifs.`,
+    `- Every coloring page uses a UNIQUE camera angle, border frame, and micro-detail accent — no two pages may ever look the same.`,
+    `- Generate Front Cover & Back Cover in full rich traditional-art color (NO baked-in text, NO barcode).`,
     bookMode === 'activity_cutout' && !hasRegularCutouts
       ? `- ZERO regular cutout-only pages requested — strictly follow each page's exact activity label (${activeCountsSummary}).`
       : `- Strictly follow each page's exact label (${activeCountsSummary}).`,
     `- DO NOT draw vertical page-edge scissor/perforation lines (FolioPress adds vector cut lines automatically ONLY where needed).`,
-    `- Every title, scene, and Bible verse (when included) must be completely unique.`,
+    `- Every title, scene, visual framing, and Bible verse (when included) must be completely unique.`,
     ``,
     `## COVER PAGES`,
     `[FRONT COVER] ${coverFront.title}`,

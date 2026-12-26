@@ -105,7 +105,12 @@ export function PromptStudioView({
     if (next === 'event_planner') {
       setArtStyle('minimal_planner');
       setAgeBand('adults');
-      if (themeId === 'jesus_faith' || themeId === 'mixed_all') {
+      if (
+        themeId === 'jesus_faith' ||
+        themeId === 'angels_heaven' ||
+        themeId === 'holy_nature' ||
+        themeId === 'mixed_all'
+      ) {
         setThemeId('event_planner');
       }
     } else if (next === 'adult_learning_book') {
@@ -546,9 +551,9 @@ export function PromptStudioView({
           <div className="pt-3 border-t border-indigo-100/80 text-xs text-slate-600">
             <span className="font-semibold text-slate-900">{PROMPT_BOOK_MODES[bookMode].label}:</span>{' '}
             {PROMPT_BOOK_MODES[bookMode].summary}
-            {themeId === 'jesus_faith' && (
+            {(themeId === 'jesus_faith' || themeId === 'angels_heaven' || themeId === 'holy_nature') && (
               <span className="ml-1 font-medium text-indigo-700">
-                Includes 100 unique Bible verse pairings with zero duplicates inside a 100-page book.
+                Includes 180 unique Bible verse pairings across Jesus, Angels & Holy Nature with zero duplicates and unique framing per page.
               </span>
             )}
           </div>

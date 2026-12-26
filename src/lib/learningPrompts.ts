@@ -413,6 +413,6 @@ export function composeLearningPrompt(opts: {
     level: entry.level,
     audience: entry.audience,
     comboId,
-    prompt: `CREATE A PRINTABLE KDP ${audLabel.toUpperCase()} LEARNING PAGE (${levelBadge} — ${entry.domain}) titled "${entry.topic}". Format: ${mechanic} (${pacing}). Real-world context: ${context}. Layout scaffold: ${scaffold}. Visual treatment: ${visual}. Instructional upgrade: ${twist}. Fit ALL content, lines, diagrams, and optional mini answer key strictly inside ${opts.sizeLabel} (${opts.trimLabel}) with at least 0.34" clear above the bottom page number. Pure #FFFFFF background, 300 DPI, zero watermarks, zero magic/holiday motifs. [Universe ID: ${comboId}]`,
+    prompt: `GOAL: Create 1 crystal-clear, human-crafted printable KDP ${audLabel.toUpperCase()} LEARNING PAGE (${levelBadge} — ${entry.domain}) titled "${entry.topic}". FORMAT: ${mechanic} (${pacing}). REAL-WORLD CONNECTION: Ground in ${context} so learners immediately feel why this skill matters in daily life. LAYOUT SCAFFOLD: ${scaffold}. VISUAL STYLE: ${visual} (authentic boutique workbook clarity — crisp natural spacing, zero cluttered fake clipart). INSTRUCTIONAL UPGRADE: ${twist}. KDP PRINT SPECS: Fit ALL content, lines, diagrams, and optional mini answer key strictly inside ${opts.sizeLabel} (${opts.trimLabel}), 300 DPI, pure #FFFFFF background, leaving at least 0.34" clear above bottom page number. STRICTLY DO NOT INCLUDE: watermarks, glossy AI CGI graphics, blurry tiny text, garbled lettering, magic motifs, or holiday themes. [Universe ID: ${comboId}]`,
   };
 }

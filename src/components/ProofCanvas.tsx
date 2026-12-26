@@ -118,12 +118,16 @@ export function ProofCanvas({
     }
   }, [selectedPageIndex]);
 
-  // Completely block native browser scroll/back-swipe/pinch-collapse on the drafting stage at fit zoom
+  // Block native browser horizontal back-swipe / pinch-collapse while keeping smooth vertical scrolling on mobile
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
     const onNativeTouchMove = (e: globalThis.TouchEvent) => {
-      if (zoom <= 1.05 || e.touches.length > 1 || touchStartRef.current?.locked === 'x') {
+      if (e.touches.length > 1 && zoom <= 1.05) {
+        e.preventDefault();
+        return;
+      }
+      if (touchStartRef.current?.locked === 'x') {
         e.preventDefault();
       }
     };
@@ -610,15 +614,15 @@ export function ProofCanvas({
         </div>
       </div>
 
-      {/* Main Drafting Viewport — locked 100% stationary at fit zoom so only the 3D book page flips */}
+      {/* Main Drafting Viewport — allows vertical scroll on mobile while horizontal swipes flip ONLY the 3D book page */}
       <div
         ref={viewportRef}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
-        className={`relative flex-1 min-h-0 drafting-canvas overscroll-none flex flex-col p-2 sm:p-3 md:p-4 transition-colors ${
-          zoom > 1.05 ? 'overflow-auto' : 'overflow-hidden touch-none'
+        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col p-2 sm:p-3 md:p-4 transition-colors ${
+          zoom > 1.05 ? 'overflow-auto' : 'overflow-hidden touch-pan-y'
         } ${isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''}`}
       >
         <div className="m-auto w-full max-w-full flex flex-col items-center shrink-0">

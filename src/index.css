@@ -493,30 +493,22 @@
 
 .fp-page-flip-next {
   transform-origin: left center;
-  transform-style: preserve-3d;
-  backface-visibility: hidden;
-  animation: fp-flip-turn-next 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fp-flip-turn-next 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .fp-page-flip-prev {
   transform-origin: right center;
-  transform-style: preserve-3d;
-  backface-visibility: hidden;
-  animation: fp-flip-turn-prev 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fp-flip-turn-prev 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .fp-spread-flip-next {
   transform-origin: center center;
-  transform-style: preserve-3d;
-  backface-visibility: hidden;
-  animation: fp-spread-turn-next 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fp-spread-turn-next 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .fp-spread-flip-prev {
   transform-origin: center center;
-  transform-style: preserve-3d;
-  backface-visibility: hidden;
-  animation: fp-spread-turn-prev 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fp-spread-turn-prev 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
