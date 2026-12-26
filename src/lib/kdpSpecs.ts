@@ -1355,47 +1355,43 @@ export function reflowCoverDesignerForConfigChange(
   const clampPct = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   const round2 = (v: number) => Math.round(v * 100) / 100;
 
-  const scaleRatio = clampPct(nextG.panelW / Math.max(1, prevG.panelW), 0.72, 1.38);
-  const panelChanged =
-    Math.abs(nextG.panelW - prevG.panelW) > 0.01 ||
-    Math.abs(nextG.contentH - prevG.contentH) > 0.01 ||
-    prevConfig.binding !== nextConfig.binding;
+  // Only scale fixed-point text layers when the physical cover panel width meaningfully changes (e.g. trim switch).
+  // Front title already scales directly off panelW in both preview & PDF export, so never double-scale it.
+  const panelWidthChanged = Math.abs(nextG.panelW - prevG.panelW) > 0.05;
+  const scaleRatio = panelWidthChanged
+    ? clampPct(nextG.panelW / Math.max(1, prevG.panelW), 0.72, 1.38)
+    : 1;
 
-  const remapText = (
+  const keepLayer = (
     layer: CoverElementLayout | undefined,
     fallback: CoverElementLayout,
-    side: 'front' | 'back',
-    extraBottomReserveIn = 0
+    opts?: { autoScale?: boolean; extraBottomReserveIn?: number }
   ): CoverElementLayout => {
     const src = { ...fallback, ...layer };
-    const prevMinX = (prevG.safePadX / prevG.panelW) * 100;
-    const prevMaxX = 100 - prevMinX;
-    const prevMinY = (prevG.safePadY / prevG.contentH) * 100;
-    const prevMaxY = ((prevG.contentH - Math.max(prevG.safePadY, extraBottomReserveIn)) / prevG.contentH) * 100;
-
-    const nextMinX = clampPct(((nextG.safePadX + 0.25) / nextG.panelW) * 100, 6, 26);
-    const nextMaxX = 100 - nextMinX;
-    const nextMinY = clampPct(((nextG.safePadY + 0.15) / nextG.contentH) * 100, 5, 22);
-    const nextMaxY = clampPct(
-      ((nextG.contentH - Math.max(nextG.safePadY + 0.15, extraBottomReserveIn)) / nextG.contentH) * 100,
+    const safeMinX = clampPct((nextG.safePadX / Math.max(1, nextG.panelW)) * 100, 4, 24);
+    const safeMaxX = 100 - safeMinX;
+    const safeMinY = clampPct((nextG.safePadY / Math.max(1, nextG.contentH)) * 100, 4, 22);
+    const bottomReserve = Math.max(nextG.safePadY, opts?.extraBottomReserveIn ?? 0);
+    const safeMaxY = clampPct(
+      ((nextG.contentH - bottomReserve) / Math.max(1, nextG.contentH)) * 100,
       36,
-      94
+      96
     );
 
-    // Normalize relative position within old safe rect, then project onto new safe rect
-    const normX = (src.x - prevMinX) / Math.max(1, prevMaxX - prevMinX);
-    const normY = (src.y - prevMinY) / Math.max(1, prevMaxY - prevMinY);
-    const mappedX = nextMinX + clampPct(normX, 0, 1) * (nextMaxX - nextMinX);
-    const mappedY = nextMinY + clampPct(normY, 0, 1) * (nextMaxY - nextMinY);
+    const nextX = round2(clampPct(src.x, safeMinX, safeMaxX));
+    const nextY = round2(clampPct(src.y, safeMinY, safeMaxY));
+    const nextScale = opts?.autoScale && panelWidthChanged
+      ? round2(clampPct((src.scale || 1) * scaleRatio, 0.45, 2.2))
+      : round2(src.scale || 1);
 
     return {
-      x: round2(panelChanged ? mappedX : clampPct(src.x, nextMinX, nextMaxX)),
-      y: round2(panelChanged ? mappedY : clampPct(src.y, nextMinY, nextMaxY)),
-      scale: round2(clampPct((src.scale || 1) * (panelChanged ? scaleRatio : 1), 0.45, 2.2)),
+      x: nextX,
+      y: nextY,
+      scale: nextScale,
     };
   };
 
-  const backBarcodeReserve = nextG.barcodeH + 0.55;
+  const backBarcodeReserve = nextG.barcodeH + nextG.overhang + 0.3;
   const keepImage = (img: CoverImageLayer | undefined): CoverImageLayer | undefined => {
     if (!img) return undefined;
     if (img.fit === 'cover') {
@@ -1418,11 +1414,33 @@ export function reflowCoverDesignerForConfigChange(
     ...prevDesign,
     ...(prevDesign.frontImage ? { frontImage: keepImage(prevDesign.frontImage) } : {}),
     ...(prevDesign.backImage ? { backImage: keepImage(prevDesign.backImage) } : {}),
-    frontTitle: remapText(prevDesign.frontTitle, { x: 50, y: 15, scale: 1 }, 'front'),
-    frontSubtitle: remapText(prevDesign.frontSubtitle, { x: 50, y: 24, scale: 1 }, 'front'),
-    frontAuthor: remapText(prevDesign.frontAuthor, { x: 50, y: 90, scale: 1 }, 'front'),
-    backHeading: remapText(prevDesign.backHeading, { x: 50, y: 26, scale: 1 }, 'back', backBarcodeReserve),
-    backText: remapText(prevDesign.backText, { x: 50, y: 46, scale: 1 }, 'back', backBarcodeReserve + 0.15),
+    ...(prevDesign.frontTitle
+      ? { frontTitle: keepLayer(prevDesign.frontTitle, { x: 50, y: 15, scale: 1 }, { autoScale: false }) }
+      : {}),
+    ...(prevDesign.frontSubtitle
+      ? { frontSubtitle: keepLayer(prevDesign.frontSubtitle, { x: 50, y: 24, scale: 1 }, { autoScale: true }) }
+      : {}),
+    ...(prevDesign.frontAuthor
+      ? { frontAuthor: keepLayer(prevDesign.frontAuthor, { x: 50, y: 90, scale: 1 }, { autoScale: true }) }
+      : {}),
+    ...(prevDesign.backHeading
+      ? {
+          backHeading: keepLayer(
+            prevDesign.backHeading,
+            { x: 50, y: 26, scale: 1 },
+            { autoScale: true, extraBottomReserveIn: backBarcodeReserve }
+          ),
+        }
+      : {}),
+    ...(prevDesign.backText
+      ? {
+          backText: keepLayer(
+            prevDesign.backText,
+            { x: 50, y: 46, scale: 1 },
+            { autoScale: true, extraBottomReserveIn: backBarcodeReserve + 0.15 }
+          ),
+        }
+      : {}),
     ...(prevDesign.spine ? { spine: { ...prevDesign.spine } } : {}),
   };
 }
