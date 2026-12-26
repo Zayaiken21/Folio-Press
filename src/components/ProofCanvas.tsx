@@ -4,6 +4,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
   Redo2,
@@ -36,6 +38,8 @@ interface ProofCanvasProps {
   onAddEmptyCutoutPage: () => void;
   onOpenStoryEditor?: (pageId: string) => void;
   onEditActivePage?: () => void;
+  isSidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -54,6 +58,8 @@ export function ProofCanvas({
   onAddEmptyCutoutPage,
   onOpenStoryEditor,
   onEditActivePage,
+  isSidebarOpen = true,
+  onToggleSidebar,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -222,13 +228,16 @@ export function ProofCanvas({
     setSwipeOffsetX(0);
   };
 
-  // Dynamically fit EVERY trim size (portrait, square, landscape, A4, custom) inside the visible viewport
+  // Dynamically fit EVERY trim size generously inside the visible viewport so the book is crisp & easy to read
   const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
   const isCompactMobile = viewportSize.w < 640;
-  const availW = Math.max(220, viewportSize.w - (isCompactMobile ? 20 : 64));
-  const availH = Math.max(220, viewportSize.h - (isCompactMobile ? 110 : 140));
-  const perSheetMaxW = viewMode === 'spread' ? (availW - 8) / 2 : availW;
-  const naturalW = Math.max(120, Math.min(perSheetMaxW, availH * sheetAspect, viewMode === 'spread' ? 420 : 540));
+  const availW = Math.max(240, viewportSize.w - (isCompactMobile ? 16 : 48));
+  const availH = Math.max(260, viewportSize.h - (isCompactMobile ? 96 : 108));
+  const perSheetMaxW = viewMode === 'spread' ? (availW - 10) / 2 : availW;
+  const naturalW = Math.max(
+    140,
+    Math.min(perSheetMaxW, availH * sheetAspect, viewMode === 'spread' ? 560 : 720)
+  );
   const sheetWidthPx = Math.round(naturalW * zoom);
 
   const toggleGuide = (key: keyof GuideVisibility) => {
@@ -354,8 +363,28 @@ export function ProofCanvas({
       onDrop={handleDrop}
     >
       {/* Toolbar */}
-      <div className="bg-white/95 backdrop-blur-xs border-b border-slate-200 px-3 sm:px-5 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+      <div className="bg-white/92 backdrop-blur-md border-b border-pink-200/70 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+          {onToggleSidebar && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              title={isSidebarOpen ? 'Hide side panel for a bigger book view' : 'Show side panel'}
+              className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-indigo-200/80 bg-white text-slate-700 hover:bg-pink-50 hover:border-pink-300 transition-colors whitespace-nowrap"
+            >
+              {isSidebarOpen ? (
+                <>
+                  <PanelLeftClose className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
+                  Focus View
+                </>
+              ) : (
+                <>
+                  <PanelLeftOpen className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" />
+                  Show Panel
+                </>
+              )}
+            </button>
+          )}
           {(onUndo || onRedo) && (
             <>
               <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 border border-slate-200/80 rounded-md">
@@ -498,7 +527,7 @@ export function ProofCanvas({
             <button
               type="button"
               aria-label="Zoom out"
-              onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
               className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
             >
               <ZoomOut className="w-3.5 h-3.5" />
@@ -514,7 +543,7 @@ export function ProofCanvas({
             <button
               type="button"
               aria-label="Zoom in"
-              onClick={() => setZoom((z) => Math.min(1.5, Number((z + 0.1).toFixed(2))))}
+              onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.1).toFixed(2))))}
               className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
             >
               <ZoomIn className="w-3.5 h-3.5" />
@@ -623,7 +652,12 @@ export function ProofCanvas({
                   </span>
                   <div
                     key={`spread-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
-                    className="fp-3d-book-frame"
+                    className="fp-3d-book-frame cursor-pointer"
+                    title={
+                      spreadPair.left.item.kind === 'story_text'
+                        ? 'Click again to open Full Story Editor'
+                        : 'Click to select page'
+                    }
                   >
                     <PageSheet
                       page={spreadPair.left}
@@ -634,16 +668,36 @@ export function ProofCanvas({
                       sequence={sequence}
                       isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
                       onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
-                      onClick={() =>
-                        onSelectPageIndex(
-                          Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber))
-                        )
-                      }
+                      onClick={() => {
+                        const targetIdx = Math.max(
+                          0,
+                          sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber)
+                        );
+                        if (
+                          targetIdx === safeIndex &&
+                          spreadPair.left!.item.kind === 'story_text' &&
+                          onOpenStoryEditor
+                        ) {
+                          onOpenStoryEditor(spreadPair.left!.item.id);
+                        } else {
+                          onSelectPageIndex(targetIdx);
+                        }
+                      }}
                     />
                   </div>
                   <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
                     {describeSide(spreadPair.left)}
                   </span>
+                  {spreadPair.left.item.kind === 'story_text' && onOpenStoryEditor && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenStoryEditor(spreadPair.left!.item.id)}
+                      className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold text-white bg-white/14 hover:bg-pink-500/40 border border-white/25 rounded-md transition-colors"
+                    >
+                      <BookOpen className="w-3 h-3" aria-hidden="true" />
+                      Open Editor
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center">
@@ -675,7 +729,12 @@ export function ProofCanvas({
                   </span>
                   <div
                     key={`spread-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
-                    className="fp-3d-book-frame"
+                    className="fp-3d-book-frame cursor-pointer"
+                    title={
+                      spreadPair.right.item.kind === 'story_text'
+                        ? 'Click again to open Full Story Editor'
+                        : 'Click to select page'
+                    }
                   >
                     <PageSheet
                       page={spreadPair.right}
@@ -686,16 +745,36 @@ export function ProofCanvas({
                       sequence={sequence}
                       isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
                       onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
-                      onClick={() =>
-                        onSelectPageIndex(
-                          Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber))
-                        )
-                      }
+                      onClick={() => {
+                        const targetIdx = Math.max(
+                          0,
+                          sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber)
+                        );
+                        if (
+                          targetIdx === safeIndex &&
+                          spreadPair.right!.item.kind === 'story_text' &&
+                          onOpenStoryEditor
+                        ) {
+                          onOpenStoryEditor(spreadPair.right!.item.id);
+                        } else {
+                          onSelectPageIndex(targetIdx);
+                        }
+                      }}
                     />
                   </div>
                   <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
                     {describeSide(spreadPair.right)}
                   </span>
+                  {spreadPair.right.item.kind === 'story_text' && onOpenStoryEditor && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenStoryEditor(spreadPair.right!.item.id)}
+                      className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold text-white bg-white/14 hover:bg-pink-500/40 border border-white/25 rounded-md transition-colors"
+                    >
+                      <BookOpen className="w-3 h-3" aria-hidden="true" />
+                      Open Editor
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center">
@@ -726,7 +805,16 @@ export function ProofCanvas({
                 </span>
                 <div
                   key={`single-${currentPage.item.id}-${currentPage.pageNumber}`}
-                  className="fp-3d-book-frame"
+                  className={`fp-3d-book-frame ${
+                    (currentPage.item.kind === 'story_text' && onOpenStoryEditor) || onEditActivePage
+                      ? 'cursor-pointer'
+                      : ''
+                  }`}
+                  title={
+                    currentPage.item.kind === 'story_text'
+                      ? 'Click page to open Full Story Editor'
+                      : 'Click page to edit'
+                  }
                 >
                   <PageSheet
                     page={currentPage}
@@ -737,6 +825,13 @@ export function ProofCanvas({
                     sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(currentPage)}
                     onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
+                    onClick={() => {
+                      if (currentPage.item.kind === 'story_text' && onOpenStoryEditor) {
+                        onOpenStoryEditor(currentPage.item.id);
+                      } else if (onEditActivePage) {
+                        onEditActivePage();
+                      }
+                    }}
                   />
                 </div>
                 <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">

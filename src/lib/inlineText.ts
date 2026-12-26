@@ -7,7 +7,7 @@
 export interface InlineTextStyle {
   isBold?: boolean;
   isItalic?: boolean;
-  /** Font size override in points (7.5–48pt). */
+  /** Font size override in points (1–96pt). */
   sizePt?: number;
   /** Text hex color override (e.g. "#0f172a"). */
   color?: string;
@@ -28,12 +28,16 @@ export interface StyledTextSegment {
   style: InlineTextStyle;
 }
 
+function clampSizePt(val: number): number {
+  return Math.round(Math.min(96, Math.max(1, val)) * 2) / 2;
+}
+
 function cleanStyle(style: InlineTextStyle): InlineTextStyle {
   const out: InlineTextStyle = {};
   if (style.isBold !== undefined) out.isBold = style.isBold;
   if (style.isItalic !== undefined) out.isItalic = style.isItalic;
   if (style.sizePt !== undefined && Number.isFinite(style.sizePt)) {
-    out.sizePt = Math.round(Math.min(48, Math.max(7.5, style.sizePt)) * 2) / 2;
+    out.sizePt = clampSizePt(style.sizePt);
   }
   if (style.color !== undefined && style.color.trim()) {
     out.color = style.color.trim();
@@ -208,6 +212,59 @@ export function clearInlineStylesInRange(
 }
 
 /**
+ * Scales every character inside `[start, end]` relative to its OWN current size
+ * so mixed-size selections (e.g. a 4pt word and a 3pt word) keep their individual
+ * size differences instead of flattening everything to a single number.
+ */
+export function scaleSizesInRange(
+  ranges: TextStyleRange[] | undefined,
+  textLength: number,
+  start: number,
+  end: number,
+  deltaPt: number,
+  baseSizePt: number
+): TextStyleRange[] {
+  const s = Math.max(0, Math.min(textLength, Math.floor(Math.min(start, end))));
+  const e = Math.max(0, Math.min(textLength, Math.floor(Math.max(start, end))));
+  const base = normalizeStyleRanges(ranges, textLength);
+  if (e <= s || deltaPt === 0) return base;
+
+  const pointsSet = new Set<number>([s, e]);
+  for (const r of base) {
+    pointsSet.add(r.start);
+    pointsSet.add(r.end);
+  }
+  const points = Array.from(pointsSet).sort((a, b) => a - b);
+
+  const out: TextStyleRange[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (b <= a) continue;
+
+    const existing = base.find((r) => r.start <= a && r.end >= b);
+    const nextStyle: InlineTextStyle = existing ? { ...existing.style } : {};
+
+    if (a >= s && b <= e) {
+      const currentPt = existing?.style.sizePt ?? baseSizePt;
+      nextStyle.sizePt = clampSizePt(currentPt + deltaPt);
+    }
+
+    const cleaned = cleanStyle(nextStyle);
+    if (isStyleEmpty(cleaned)) continue;
+
+    const prev = out[out.length - 1];
+    if (prev && prev.end === a && stylesEqual(prev.style, cleaned)) {
+      prev.end = b;
+    } else {
+      out.push({ start: a, end: b, style: cleaned });
+    }
+  }
+
+  return out;
+}
+
+/**
  * Splits `text` into contiguous non-overlapping segments covering `[0, text.length]`.
  * Unstyled regions have `style: {}`.
  */
@@ -333,9 +390,15 @@ export function getSelectionStyleState(
   isBold: boolean;
   isItalic: boolean;
   sizePt: number;
+  minSizePt: number;
+  maxSizePt: number;
   color: string;
   letterSpacingEm: number;
   hasMixedSize: boolean;
+  hasMixedBold: boolean;
+  hasMixedItalic: boolean;
+  hasMixedColor: boolean;
+  hasMixedSpacing: boolean;
   hasInlineOverrides: boolean;
 } {
   const s = Math.max(0, Math.min(textLength, Math.floor(Math.min(start, end))));
@@ -345,7 +408,13 @@ export function getSelectionStyleState(
   if (e <= s) {
     return {
       ...baseStyle,
+      minSizePt: baseStyle.sizePt,
+      maxSizePt: baseStyle.sizePt,
       hasMixedSize: false,
+      hasMixedBold: false,
+      hasMixedItalic: false,
+      hasMixedColor: false,
+      hasMixedSpacing: false,
       hasInlineOverrides: norm.length > 0,
     };
   }
@@ -361,20 +430,30 @@ export function getSelectionStyleState(
   }
   if (cursor < segLen) covered.push({ style: {} });
 
-  const allBold = covered.every((c) => (c.style.isBold ?? baseStyle.isBold) === true);
-  const allItalic = covered.every((c) => (c.style.isItalic ?? baseStyle.isItalic) === true);
-  const sizes = new Set(covered.map((c) => c.style.sizePt ?? baseStyle.sizePt));
-  const firstSize = covered[0]?.style.sizePt ?? baseStyle.sizePt;
+  const boldValues = new Set(covered.map((c) => (c.style.isBold ?? baseStyle.isBold) === true));
+  const italicValues = new Set(covered.map((c) => (c.style.isItalic ?? baseStyle.isItalic) === true));
+  const sizeList = covered.map((c) => c.style.sizePt ?? baseStyle.sizePt);
+  const sizes = new Set(sizeList);
+  const colors = new Set(covered.map((c) => (c.style.color ?? baseStyle.color).toLowerCase()));
+  const spacings = new Set(covered.map((c) => c.style.letterSpacingEm ?? baseStyle.letterSpacingEm));
+
+  const firstSize = sizeList[0] ?? baseStyle.sizePt;
   const firstColor = covered[0]?.style.color ?? baseStyle.color;
   const firstSpacing = covered[0]?.style.letterSpacingEm ?? baseStyle.letterSpacingEm;
 
   return {
-    isBold: allBold,
-    isItalic: allItalic,
+    isBold: boldValues.size === 1 && boldValues.has(true),
+    isItalic: italicValues.size === 1 && italicValues.has(true),
     sizePt: firstSize,
+    minSizePt: Math.min(...sizeList),
+    maxSizePt: Math.max(...sizeList),
     color: firstColor,
     letterSpacingEm: firstSpacing,
     hasMixedSize: sizes.size > 1,
+    hasMixedBold: boldValues.size > 1,
+    hasMixedItalic: italicValues.size > 1,
+    hasMixedColor: colors.size > 1,
+    hasMixedSpacing: spacings.size > 1,
     hasInlineOverrides: slices.length > 0,
   };
 }

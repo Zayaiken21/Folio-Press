@@ -104,9 +104,11 @@ export default function App() {
   const [exportProgress, setExportProgress] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [sidebarTabOverride, setSidebarTabOverride] = useState<{ tab: 'book' | 'page'; seq: number } | null>(null);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const studioTopRef = useRef<HTMLDivElement>(null);
 
   const openPageEditorPanel = () => {
+    setIsSidebarOpen(true);
     setSidebarTabOverride((prev) => ({ tab: 'page', seq: (prev?.seq ?? 0) + 1 }));
     if (window.innerWidth < 1024) {
       studioTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1515,31 +1517,33 @@ export default function App() {
         <>
           {activeView === 'studio' && activeDraft && (
             <div ref={studioTopRef} className="flex-1 w-full max-w-full overflow-x-hidden flex flex-col lg:flex-row">
-              <InspectorSidebar
-                config={config}
-                metrics={metrics}
-                activePage={activeMasterPage}
-                onUpdateConfig={handleUpdateConfig}
-                onUpdatePage={handleUpdatePage}
-                onUploadForPage={triggerPageUpload}
-                onUploadBackPageImage={triggerBackPageImageUpload}
-                onClearBackPageImage={handleClearBackPageImage}
-                onUploadStoryImage={triggerStoryImageUpload}
-                onClearStoryImage={handleClearStoryImage}
-                onAddMatchingIllustration={handleAddMatchingIllustration}
-                onOpenStoryEditor={setStoryEditorPageId}
-                onOpenImportPdf={() => setIsImportPdfOpen(true)}
-                onBulkUpload={() => bulkInputRef.current?.click()}
-                onClearPageImage={handleClearPageImage}
-                onDeletePage={handleDeletePage}
-                onNewStory={() => setIsNewStoryOpen(true)}
-                onApplyFullBleedAll={handleApplyFullBleedAll}
-                totalMasterPages={pages.length}
-                tabOverride={sidebarTabOverride}
-                sequence={sequence}
-                onToggleIndexPage={handleToggleIndexPage}
-                onSelectPageIndex={setSelectedPageIndex}
-              />
+              {isSidebarOpen && (
+                <InspectorSidebar
+                  config={config}
+                  metrics={metrics}
+                  activePage={activeMasterPage}
+                  onUpdateConfig={handleUpdateConfig}
+                  onUpdatePage={handleUpdatePage}
+                  onUploadForPage={triggerPageUpload}
+                  onUploadBackPageImage={triggerBackPageImageUpload}
+                  onClearBackPageImage={handleClearBackPageImage}
+                  onUploadStoryImage={triggerStoryImageUpload}
+                  onClearStoryImage={handleClearStoryImage}
+                  onAddMatchingIllustration={handleAddMatchingIllustration}
+                  onOpenStoryEditor={setStoryEditorPageId}
+                  onOpenImportPdf={() => setIsImportPdfOpen(true)}
+                  onBulkUpload={() => bulkInputRef.current?.click()}
+                  onClearPageImage={handleClearPageImage}
+                  onDeletePage={handleDeletePage}
+                  onNewStory={() => setIsNewStoryOpen(true)}
+                  onApplyFullBleedAll={handleApplyFullBleedAll}
+                  totalMasterPages={pages.length}
+                  tabOverride={sidebarTabOverride}
+                  sequence={sequence}
+                  onToggleIndexPage={handleToggleIndexPage}
+                  onSelectPageIndex={setSelectedPageIndex}
+                />
+              )}
               <ProofCanvas
                 config={config}
                 metrics={metrics}
@@ -1556,6 +1560,8 @@ export default function App() {
                 }
                 onOpenStoryEditor={setStoryEditorPageId}
                 onEditActivePage={openPageEditorPanel}
+                isSidebarOpen={isSidebarOpen}
+                onToggleSidebar={() => setIsSidebarOpen((v) => !v)}
                 canUndo={historyMeta.canUndo}
                 canRedo={historyMeta.canRedo}
                 onUndo={handleUndo}

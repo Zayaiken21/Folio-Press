@@ -32,6 +32,7 @@ import {
   applyInlineStyleToRange,
   clearInlineStylesInRange,
   getSelectionStyleState,
+  scaleSizesInRange,
   type TextStyleRange,
 } from '../lib/inlineText';
 import { PageSheet } from './PageSheet';
@@ -72,7 +73,16 @@ export function StoryEditorModal({
   const [showFormatPanel, setShowFormatPanel] = useState(true);
   const [showImageDrawer, setShowImageDrawer] = useState(false);
   const [selection, setSelection] = useState<SelectionRange>({ start: 0, end: 0 });
+  const [sizeInputFocused, setSizeInputFocused] = useState(false);
+  const [sizeDraft, setSizeDraft] = useState<string>('');
   const editorRef = useRef<RichStoryEditorHandle>(null);
+
+  // Reset active selection cleanly whenever switching pages or closing the editor
+  useEffect(() => {
+    setSelection({ start: 0, end: 0 });
+    setSizeInputFocused(false);
+    setSizeDraft('');
+  }, [page?.id, open]);
 
   const typo = useMemo(
     () => (page ? resolvePageTypography(page, config) : null),
@@ -118,6 +128,7 @@ export function StoryEditorModal({
   const selStart = Math.max(0, Math.min(text.length, selection.start));
   const selEnd = Math.max(selStart, Math.min(text.length, selection.end));
   const hasSelection = selEnd > selStart;
+  const isAllSelected = text.length > 0 && selStart === 0 && selEnd === text.length;
   const selectedText = hasSelection ? text.slice(selStart, selEnd) : '';
   const selectedWordCount = selectedText.trim()
     ? selectedText.trim().split(/\s+/).length
@@ -146,6 +157,17 @@ export function StoryEditorModal({
     });
   };
 
+  const getTargetSelection = () => {
+    // Preserve highlighted range while user is typing in the size input box
+    if (sizeInputFocused && selEnd > selStart) {
+      return { start: selStart, end: selEnd };
+    }
+    const liveSel = editorRef.current?.getSelection() ?? selection;
+    const s = Math.max(0, Math.min(text.length, Math.min(liveSel.start, liveSel.end)));
+    const e = Math.max(s, Math.min(text.length, Math.max(liveSel.start, liveSel.end)));
+    return { start: s, end: e };
+  };
+
   const applyRangePatch = (
     patch: {
       isBold?: boolean | null;
@@ -156,12 +178,11 @@ export function StoryEditorModal({
     },
     restoreFocus = true
   ) => {
-    const liveSel = editorRef.current?.getSelection() ?? selection;
-    const s = Math.max(0, Math.min(text.length, Math.min(liveSel.start, liveSel.end)));
-    const e = Math.max(s, Math.min(text.length, Math.max(liveSel.start, liveSel.end)));
+    const { start: s, end: e } = getTargetSelection();
     if (e > s) {
       const nextRanges = applyInlineStyleToRange(bodyRanges, text.length, s, e, patch);
       onUpdatePage(page.id, { bodyStyleRanges: nextRanges });
+      setSelection({ start: s, end: e });
       if (restoreFocus) {
         window.requestAnimationFrame(() => {
           editorRef.current?.setSelection({ start: s, end: e });
@@ -170,7 +191,7 @@ export function StoryEditorModal({
       return;
     }
 
-    // Whole page mode: update base page typography cleanly
+    // Whole page mode: update base page typography cleanly (preserves individual word overrides)
     const nextTypo: Partial<typeof typo> = {};
     if (patch.isBold !== undefined && patch.isBold !== null) nextTypo.isBold = patch.isBold;
     if (patch.isItalic !== undefined && patch.isItalic !== null) nextTypo.isItalic = patch.isItalic;
@@ -183,19 +204,41 @@ export function StoryEditorModal({
   };
 
   const handleToggleBold = () => {
-    applyRangePatch({ isBold: !activeStyle.isBold });
+    applyRangePatch({ isBold: activeStyle.hasMixedBold ? true : !activeStyle.isBold });
   };
 
   const handleToggleItalic = () => {
-    applyRangePatch({ isItalic: !activeStyle.isItalic });
+    applyRangePatch({ isItalic: activeStyle.hasMixedItalic ? true : !activeStyle.isItalic });
   };
 
   const handleSetSize = (nextPt: number, restoreFocus = true) => {
-    const clamped = Math.round(Math.min(48, Math.max(7.5, nextPt)) * 2) / 2;
+    const clamped = Math.round(Math.min(96, Math.max(1, nextPt)) * 2) / 2;
     applyRangePatch({ sizePt: clamped }, restoreFocus);
   };
 
   const handleStepSize = (delta: number) => {
+    const { start: s, end: e } = getTargetSelection();
+    // When multiple different sizes are selected (or Select All has mixed sizes),
+    // scale EVERY character relative to its own current size so individual sizes stay preserved!
+    if (e > s && activeStyle.hasMixedSize) {
+      const nextRanges = scaleSizesInRange(bodyRanges, text.length, s, e, delta, typo.bodySizePt);
+      onUpdatePage(page.id, { bodyStyleRanges: nextRanges });
+      setSelection({ start: s, end: e });
+      window.requestAnimationFrame(() => {
+        editorRef.current?.setSelection({ start: s, end: e });
+      });
+      return;
+    }
+    // Collapsed cursor on a page that has custom word sizes: scale BOTH base size AND every custom word size together
+    if (e <= s && bodyRanges && bodyRanges.some((r) => r.style.sizePt !== undefined)) {
+      const nextBase = Math.round(Math.min(96, Math.max(1, typo.bodySizePt + delta)) * 2) / 2;
+      const nextRanges = scaleSizesInRange(bodyRanges, text.length, 0, text.length, delta, typo.bodySizePt);
+      onUpdatePage(page.id, {
+        typography: { ...typo, bodySizePt: nextBase },
+        bodyStyleRanges: nextRanges,
+      });
+      return;
+    }
     handleSetSize((activeStyle.sizePt || typo.bodySizePt) + delta, true);
   };
 
@@ -367,11 +410,15 @@ export function StoryEditorModal({
                     <button
                       type="button"
                       aria-label="Bold selection or page"
-                      title="Bold (Ctrl+B)"
+                      title={activeStyle.hasMixedBold ? 'Mixed bold — click to bold all selected' : 'Bold (Ctrl+B)'}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={handleToggleBold}
                       className={`h-7 w-7 flex items-center justify-center transition-colors ${
-                        activeStyle.isBold ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                        activeStyle.isBold
+                          ? 'bg-slate-900 text-white'
+                          : activeStyle.hasMixedBold
+                          ? 'bg-blue-100 text-blue-900'
+                          : 'text-slate-600 hover:bg-slate-50'
                       }`}
                     >
                       <Bold className="w-3.5 h-3.5" />
@@ -379,23 +426,27 @@ export function StoryEditorModal({
                     <button
                       type="button"
                       aria-label="Italic selection or page"
-                      title="Italic (Ctrl+I)"
+                      title={activeStyle.hasMixedItalic ? 'Mixed italic — click to italicize all selected' : 'Italic (Ctrl+I)'}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={handleToggleItalic}
                       className={`h-7 w-7 flex items-center justify-center border-l border-slate-200 transition-colors ${
-                        activeStyle.isItalic ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                        activeStyle.isItalic
+                          ? 'bg-slate-900 text-white'
+                          : activeStyle.hasMixedItalic
+                          ? 'bg-blue-100 text-blue-900'
+                          : 'text-slate-600 hover:bg-slate-50'
                       }`}
                     >
                       <Italic className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  {/* Quick inline Size stepper (- / pt / +) */}
+                  {/* Quick inline Size stepper (- / pt / +) — scales mixed/Select-All proportionally! */}
                   <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden">
                     <button
                       type="button"
-                      aria-label="Decrease font size"
-                      title="Smaller"
+                      aria-label={activeStyle.hasMixedSize ? 'Scale all selected sizes down' : 'Decrease font size'}
+                      title={activeStyle.hasMixedSize ? 'Scale all selected sizes down (keeps relative sizes)' : 'Smaller'}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleStepSize(-0.5)}
                       className="h-7 w-6 flex items-center justify-center text-slate-600 hover:bg-slate-50"
@@ -405,21 +456,55 @@ export function StoryEditorModal({
                     <input
                       type="number"
                       aria-label={hasSelection ? 'Selected text size (pt)' : 'Body font size (pt)'}
-                      min={7.5}
-                      max={48}
+                      title={
+                        activeStyle.hasMixedSize
+                          ? 'Multiple sizes selected — use − / + to scale everything proportionally, or type a size to unify'
+                          : hasSelection
+                          ? `Current size for selected text: ${activeStyle.sizePt}pt`
+                          : `Base page font size: ${activeStyle.sizePt}pt`
+                      }
+                      min={1}
+                      max={96}
                       step={0.5}
-                      value={activeStyle.hasMixedSize ? '' : activeStyle.sizePt}
-                      placeholder="—"
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (Number.isFinite(v) && v >= 7.5) handleSetSize(v, false);
+                      value={
+                        sizeInputFocused
+                          ? sizeDraft
+                          : activeStyle.hasMixedSize
+                          ? ''
+                          : String(activeStyle.sizePt)
+                      }
+                      placeholder={activeStyle.hasMixedSize ? 'Mix' : '—'}
+                      onFocus={() => {
+                        setSizeInputFocused(true);
+                        setSizeDraft(activeStyle.hasMixedSize ? '' : String(activeStyle.sizePt));
                       }}
-                      className="w-11 h-7 px-1 font-mono text-[11px] bg-white border-x border-slate-200 text-slate-900 text-center focus:outline-none"
+                      onBlur={() => {
+                        setSizeInputFocused(false);
+                        const parsed = Number(sizeDraft);
+                        if (sizeDraft.trim() !== '' && Number.isFinite(parsed) && parsed >= 1) {
+                          handleSetSize(parsed, false);
+                        }
+                        setSizeDraft('');
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setSizeDraft(raw);
+                        const v = Number(raw);
+                        if (raw.trim() !== '' && Number.isFinite(v) && v >= 1) {
+                          handleSetSize(v, false);
+                        }
+                      }}
+                      className="w-12 h-7 px-1 font-mono text-[11px] bg-white border-x border-slate-200 text-slate-900 text-center placeholder:text-[10px] placeholder:text-slate-400 focus:outline-none"
                     />
                     <button
                       type="button"
-                      aria-label="Increase font size"
-                      title="Larger"
+                      aria-label={activeStyle.hasMixedSize ? 'Scale all selected sizes up' : 'Increase font size'}
+                      title={activeStyle.hasMixedSize ? 'Scale all selected sizes up (keeps relative sizes)' : 'Larger'}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleStepSize(0.5)}
                       className="h-7 w-6 flex items-center justify-center text-slate-600 hover:bg-slate-50"
@@ -428,7 +513,7 @@ export function StoryEditorModal({
                     </button>
                   </div>
 
-                  {(activeStyle.hasInlineOverrides) && (
+                  {activeStyle.hasInlineOverrides && (
                     <button
                       type="button"
                       aria-label={hasSelection ? 'Clear style on selection' : 'Clear all inline word styles'}
@@ -450,8 +535,14 @@ export function StoryEditorModal({
                       : 'text-slate-500'
                   }`}
                 >
-                  {hasSelection
-                    ? `Editing ${selectedWordCount} ${selectedWordCount === 1 ? 'word' : 'words'}`
+                  {isAllSelected
+                    ? activeStyle.hasMixedSize
+                      ? 'All selected · Mixed sizes (use − / + to scale)'
+                      : `All selected · ${activeStyle.sizePt}pt`
+                    : hasSelection
+                    ? activeStyle.hasMixedSize
+                      ? `${selectedWordCount} ${selectedWordCount === 1 ? 'word' : 'words'} · Mixed (use − / + to scale)`
+                      : `${selectedWordCount} ${selectedWordCount === 1 ? 'word' : 'words'} · ${activeStyle.sizePt}pt`
                     : 'Whole page'}
                 </span>
               </div>
@@ -518,7 +609,7 @@ export function StoryEditorModal({
                         onClick={() => handleSetColor(swatch.hex)}
                         style={{ backgroundColor: swatch.hex }}
                         className={`w-4.5 h-4.5 rounded-full border transition-transform ${
-                          activeStyle.color.toLowerCase() === swatch.hex.toLowerCase()
+                          !activeStyle.hasMixedColor && activeStyle.color.toLowerCase() === swatch.hex.toLowerCase()
                             ? 'ring-2 ring-blue-600 ring-offset-1 scale-110 border-white'
                             : 'border-slate-300 hover:scale-105'
                         }`}
@@ -534,13 +625,14 @@ export function StoryEditorModal({
                         min={-0.04}
                         max={0.15}
                         step={0.01}
-                        value={activeStyle.letterSpacingEm}
+                        value={activeStyle.hasMixedSpacing ? typo.letterSpacingEm : activeStyle.letterSpacingEm}
                         onChange={(e) => handleSetSpacing(Number(e.target.value))}
                         className="w-16 accent-blue-700"
                       />
                       <span className="font-mono w-9 text-right text-slate-900 tabular-nums">
-                        {activeStyle.letterSpacingEm > 0 ? '+' : ''}
-                        {activeStyle.letterSpacingEm.toFixed(2)}
+                        {activeStyle.hasMixedSpacing
+                          ? 'Mix'
+                          : `${activeStyle.letterSpacingEm > 0 ? '+' : ''}${activeStyle.letterSpacingEm.toFixed(2)}`}
                       </span>
                     </label>
 
