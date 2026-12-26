@@ -1911,21 +1911,21 @@ export function computeOptimalBookFit(params: {
   const aspect = safePageW / safePageH;
   const isCompact = containerW < 640;
 
-  // Proportional "desk stage" breathing room (never cramped on phones, never floating too tiny on desktop)
-  const padX = Math.max(isCompact ? 12 : 28, Math.round(containerW * (isCompact ? 0.035 : 0.05)));
-  const padY = Math.max(isCompact ? 12 : 20, Math.round(containerH * (isCompact ? 0.035 : 0.045)));
+  // Proportional "desk stage" breathing room (never cramped on phones, crisp & generously readable on desktop)
+  const padX = Math.max(isCompact ? 8 : 16, Math.round(containerW * (isCompact ? 0.024 : 0.028)));
+  const padY = Math.max(isCompact ? 8 : 10, Math.round(containerH * (isCompact ? 0.022 : 0.024)));
 
   const availW = Math.max(160, containerW - reservedW - padX * 2);
   const availH = Math.max(160, containerH - reservedH - padY * 2);
 
-  // Subtle aspect-aware optical balance: square books feel heavier visually than tall trade trims
-  let opticalFactor = 0.96;
+  // Subtle aspect-aware optical balance: fill desktop cleanly so every line of book text is crisp to read
+  let opticalFactor = 0.98;
   if (aspect >= 0.9 && aspect <= 1.1) {
-    opticalFactor = 0.92;
+    opticalFactor = 0.95;
   } else if (aspect > 1.1) {
-    opticalFactor = 0.94;
+    opticalFactor = 0.96;
   } else if (aspect < 0.72) {
-    opticalFactor = 0.97;
+    opticalFactor = 0.99;
   }
 
   const spineGapPx = viewMode === 'spread' ? (isCompact ? 2 : 3) : 0;

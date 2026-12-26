@@ -28,6 +28,7 @@ import {
 import { FullscreenBookViewer } from './FullscreenBookViewer';
 import { InfoTip } from './InfoTip';
 import { PageSheet, type GuideVisibility } from './PageSheet';
+import { SakuraAmbientLayer } from './SakuraAmbientLayer';
 
 interface ProofCanvasProps {
   config: BookConfig;
@@ -271,7 +272,7 @@ export function ProofCanvas({
     setSwipeDragX(0);
   };
 
-  // Optical "physical book on a desk" auto-fit: crisp, detailed, never cramped or overly zoomed
+  // Optical "physical book on a desk" auto-fit: generous, crisp & readable on laptop/desktop monitors
   const isCompactMobile = viewportSize.w < 640;
   const optimalFit = useMemo(
     () =>
@@ -281,9 +282,9 @@ export function ProofCanvas({
         pageWIn: metrics.pdfWidth,
         pageHIn: metrics.pdfHeight,
         viewMode,
-        reservedW: isCompactMobile ? 8 : 16,
-        reservedH: isCompactMobile ? 64 : 74,
-        maxSheetWidthPx: viewMode === 'spread' ? 580 : 760,
+        reservedW: isCompactMobile ? 8 : 112,
+        reservedH: isCompactMobile ? 28 : 34,
+        maxSheetWidthPx: viewMode === 'spread' ? 680 : 880,
       }),
     [viewportSize.w, viewportSize.h, metrics.pdfWidth, metrics.pdfHeight, viewMode, isCompactMobile]
   );
@@ -412,7 +413,7 @@ export function ProofCanvas({
       onDrop={handleDrop}
     >
       {/* Toolbar */}
-      <div className="bg-white/92 backdrop-blur-md border-b border-pink-200/70 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <div className="bg-white/94 backdrop-blur-md border-b border-pink-200/70 px-3 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           {onToggleSidebar && (
             <button
@@ -621,16 +622,43 @@ export function ProofCanvas({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
-        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col p-2 sm:p-3 md:p-4 transition-colors ${
+        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col px-2 py-1.5 sm:px-3 sm:py-2 transition-colors ${
           zoom > 1.05 ? 'overflow-auto' : 'overflow-hidden touch-pan-y'
         } ${isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''}`}
       >
-        <div className="m-auto w-full max-w-full flex flex-col items-center shrink-0">
-          {/* Quiet KDP Metrics Strip floating softly on the glowing Royal Blue × Sakura studio backdrop */}
-          <div className="mb-1.5 sm:mb-2 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/12 backdrop-blur-md border border-white/20 rounded-md px-2.5 py-0.5 text-[9.5px] sm:text-[10.5px] max-w-full text-blue-50/90 shadow-lg">
-            <span className="inline-flex items-center text-blue-100/90">
-              <span className="mr-1">
-                {isCutoutMode ? 'Cutout:' : 'Safe Area:'}
+        {/* Lush falling multi-depth SVG sakura petals strictly behind the crisp white book page */}
+        <SakuraAmbientLayer variant="studio" />
+
+        {/* Sleek floating desktop page-turn arrows flanking the book */}
+        {sequence.length > 1 && (
+          <>
+            <button
+              type="button"
+              aria-label="Previous page"
+              disabled={!canStepPrev}
+              onClick={() => handleStep(-1)}
+              className="fp-stage-arrow hidden sm:flex absolute left-3 lg:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full items-center justify-center bg-slate-950/55 border border-white/20 text-white shadow-xl backdrop-blur-md disabled:opacity-20 disabled:pointer-events-none"
+            >
+              <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Next page"
+              disabled={!canStepNext}
+              onClick={() => handleStep(1)}
+              className="fp-stage-arrow hidden sm:flex absolute right-3 lg:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full items-center justify-center bg-slate-950/55 border border-white/20 text-white shadow-xl backdrop-blur-md disabled:opacity-20 disabled:pointer-events-none"
+            >
+              <ChevronRight className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </>
+        )}
+
+        <div className="relative z-10 m-auto w-full max-w-full flex flex-col items-center shrink-0">
+          {/* Sleek unboxed hairline metadata line — saves vertical height so the book prints much larger on desktop */}
+          <div className="mb-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[10.5px] max-w-full text-blue-100/80 tracking-wide">
+            <span className="inline-flex items-center">
+              <span className="mr-1 text-blue-200/75">
+                {isCutoutMode ? 'Cutout' : 'Safe Area'}
               </span>
               <span className="font-mono font-semibold text-pink-200 tabular-nums">
                 {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
@@ -645,20 +673,32 @@ export function ProofCanvas({
                 }
               />
             </span>
-            <span className="text-white/30" aria-hidden="true">·</span>
-            <span className="font-mono text-blue-100/90 tabular-nums">
+            <span className="text-white/25" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
               PDF {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
             </span>
-            <span className="text-white/30" aria-hidden="true">·</span>
-            <span className="font-mono text-blue-100/90 tabular-nums">
+            <span className="text-white/25" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
               {isCutoutMode
                 ? `Spine ${metrics.tearOutGutterEdge.toFixed(3)}"`
                 : `Gutter ${metrics.effectiveInsideMargin.toFixed(3)}"`}
             </span>
-            <span className="text-white/30" aria-hidden="true">·</span>
-            <span className="font-mono text-blue-100/90 tabular-nums">
+            <span className="text-white/25 hidden sm:inline" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums hidden sm:inline">
               Outer {metrics.outsideMargin.toFixed(3)}&quot;
             </span>
+            {currentPage && viewMode === 'single' && (
+              <>
+                <span className="text-white/25" aria-hidden="true">·</span>
+                <span
+                  className={`font-semibold ${
+                    isFrontSide(currentPage) ? 'text-pink-200' : 'text-blue-200'
+                  }`}
+                >
+                  {getActivityBadge(currentPage)}
+                </span>
+              </>
+            )}
           </div>
 
           {sequence.length === 0 ? (
@@ -724,7 +764,7 @@ export function ProofCanvas({
                     </span>
                     <div
                       key={`spread-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
-                      className="relative fp-3d-book-frame cursor-pointer"
+                      className="relative fp-3d-book-frame fp-paper-stack cursor-pointer"
                       title={
                         spreadPair.left.item.kind === 'story_text'
                           ? 'Click again to open Full Story Editor'
@@ -802,7 +842,7 @@ export function ProofCanvas({
                     </span>
                     <div
                       key={`spread-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
-                      className="relative fp-3d-book-frame cursor-pointer"
+                      className="relative fp-3d-book-frame fp-paper-stack cursor-pointer"
                       title={
                         spreadPair.right.item.kind === 'story_text'
                           ? 'Click again to open Full Story Editor'
@@ -864,13 +904,6 @@ export function ProofCanvas({
           ) : (
             currentPage && (
               <div className="fp-3d-stage flex flex-col items-center">
-                <span
-                  className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
-                    isFrontSide(currentPage) ? 'text-pink-200' : 'text-blue-200/85'
-                  }`}
-                >
-                  {getActivityBadge(currentPage)}
-                </span>
                 <div
                   key={`single-${currentPage.item.id}-${currentPage.pageNumber}-${flipState?.seq ?? 0}`}
                   style={{
@@ -882,7 +915,7 @@ export function ProofCanvas({
                     transition: isSwiping ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
                     willChange: isSwiping ? 'transform' : undefined,
                   }}
-                  className={`fp-3d-book-frame ${
+                  className={`fp-3d-book-frame fp-paper-stack ${
                     !isSwiping && flipState
                       ? flipState.dir === 'next'
                         ? 'fp-page-flip-next'
@@ -988,7 +1021,7 @@ export function ProofCanvas({
       )}
 
       {/* Bottom Thumbnail Strip */}
-      <div className="bg-white border-t border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 sm:gap-2.5 overflow-x-auto shrink-0">
+      <div className="bg-white border-t border-slate-200 px-3 sm:px-4 py-1.5 flex items-center gap-2 overflow-x-auto shrink-0">
         {sequence.map((page, idx) => {
           const isSelected = idx === safeIndex;
           const front = isFrontSide(page);
@@ -1011,7 +1044,7 @@ export function ProofCanvas({
                   tearOut: false,
                   dimensions: false,
                 }}
-                widthPx={42}
+                widthPx={38}
                 compact
                 sequence={sequence}
                 isSelected={isSelected}

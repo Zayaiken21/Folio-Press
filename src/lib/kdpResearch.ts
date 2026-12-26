@@ -66,11 +66,29 @@ export interface RoyaltyBreakdown {
 }
 
 export interface OpenLibraryBookSample {
+  key?: string;
   title: string;
   author: string;
+  authors: string[];
   firstPublishYear?: number;
   editionCount: number;
+  numberOfPagesMedian?: number;
+  ratingsAverage?: number;
+  ratingsCount?: number;
+  coverId?: number;
+  publishers: string[];
+  languages: string[];
+  isbn?: string;
   subjects: string[];
+  openLibraryUrl: string;
+  amazonSearchUrl: string;
+}
+
+export interface OpenLibraryWorkDetails {
+  description?: string;
+  firstSentence?: string;
+  subjects: string[];
+  links: Array<{ title: string; url: string }>;
 }
 
 export interface PublicCatalogResearchResult {
@@ -584,7 +602,22 @@ export async function fetchPublicCatalogResearch(
   if (!clean) {
     throw new Error('Enter a topic or keyword to search.');
   }
-  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(clean)}&limit=24&fields=title,author_name,first_publish_year,edition_count,subject`;
+  const fields = [
+    'key',
+    'title',
+    'author_name',
+    'first_publish_year',
+    'edition_count',
+    'number_of_pages_median',
+    'ratings_average',
+    'ratings_count',
+    'cover_i',
+    'subject',
+    'publisher',
+    'language',
+    'isbn',
+  ].join(',');
+  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(clean)}&limit=24&fields=${fields}`;
   const res = await fetch(url, { method: 'GET' });
   if (!res.ok) {
     throw new Error(`Open Library returned status ${res.status}. Try again in a moment.`);
@@ -592,11 +625,19 @@ export async function fetchPublicCatalogResearch(
   const data = (await res.json()) as {
     numFound?: number;
     docs?: Array<{
+      key?: string;
       title?: string;
       author_name?: string[];
       first_publish_year?: number;
       edition_count?: number;
+      number_of_pages_median?: number;
+      ratings_average?: number;
+      ratings_count?: number;
+      cover_i?: number;
       subject?: string[];
+      publisher?: string[];
+      language?: string[];
+      isbn?: string[];
     }>;
   };
 
@@ -611,18 +652,37 @@ export async function fetchPublicCatalogResearch(
     if (yr && yr >= currentYear - 3) recentCount++;
     const eds = typeof d.edition_count === 'number' ? d.edition_count : 1;
     totalEditions += eds;
-    const subjects = Array.isArray(d.subject) ? d.subject.slice(0, 6) : [];
-    for (const raw of subjects) {
+    const subjects = Array.isArray(d.subject) ? d.subject.slice(0, 12) : [];
+    for (const raw of subjects.slice(0, 6)) {
       const tag = raw.trim().toLowerCase();
       if (tag.length < 3 || tag.length > 34) continue;
       subjectCounts.set(tag, (subjectCounts.get(tag) ?? 0) + 1);
     }
+    const title = d.title || 'Untitled';
+    const authors = Array.isArray(d.author_name) && d.author_name.length > 0 ? d.author_name.slice(0, 4) : ['Unknown author'];
+    const author = authors[0];
+    const key = typeof d.key === 'string' ? d.key : undefined;
+    const openLibraryUrl = key
+      ? `https://openlibrary.org${key}`
+      : `https://openlibrary.org/search?q=${encodeURIComponent(`${title} ${author}`)}`;
+    const amazonSearchUrl = `https://www.amazon.com/s?k=${encodeURIComponent(`${title} ${author === 'Unknown author' ? '' : author}`.trim())}&i=stripbooks`;
     return {
-      title: d.title || 'Untitled',
-      author: Array.isArray(d.author_name) && d.author_name[0] ? d.author_name[0] : 'Unknown author',
+      key,
+      title,
+      author,
+      authors,
       firstPublishYear: yr,
       editionCount: eds,
+      numberOfPagesMedian: typeof d.number_of_pages_median === 'number' ? d.number_of_pages_median : undefined,
+      ratingsAverage: typeof d.ratings_average === 'number' ? d.ratings_average : undefined,
+      ratingsCount: typeof d.ratings_count === 'number' ? d.ratings_count : undefined,
+      coverId: typeof d.cover_i === 'number' ? d.cover_i : undefined,
+      publishers: Array.isArray(d.publisher) ? d.publisher.slice(0, 4) : [],
+      languages: Array.isArray(d.language) ? d.language.slice(0, 4) : [],
+      isbn: Array.isArray(d.isbn) && d.isbn[0] ? d.isbn[0] : undefined,
       subjects,
+      openLibraryUrl,
+      amazonSearchUrl,
     };
   });
 
@@ -644,5 +704,46 @@ export async function fetchPublicCatalogResearch(
     competitionSignal,
     topSubjects,
     samples,
+  };
+}
+
+/**
+ * Fetches full live work metadata (description, first sentence, complete subjects, links)
+ * from Open Library when a user clicks on any author's book title.
+ */
+export async function fetchOpenLibraryWorkDetails(
+  workKey: string
+): Promise<OpenLibraryWorkDetails> {
+  const safeKey = workKey.startsWith('/') ? workKey : `/${workKey}`;
+  const res = await fetch(`https://openlibrary.org${safeKey}.json`, { method: 'GET' });
+  if (!res.ok) {
+    throw new Error(`Could not load full book details (status ${res.status}).`);
+  }
+  const json = (await res.json()) as {
+    description?: string | { value?: string };
+    first_sentence?: string | { value?: string };
+    subjects?: string[];
+    links?: Array<{ title?: string; url?: string }>;
+  };
+
+  const extractText = (field?: string | { value?: string }) => {
+    if (!field) return undefined;
+    const raw = typeof field === 'string' ? field : field.value;
+    if (!raw) return undefined;
+    return raw.trim() || undefined;
+  };
+
+  const links = Array.isArray(json.links)
+    ? json.links
+        .filter((l): l is { title?: string; url: string } => typeof l?.url === 'string' && /^https?:\/\//i.test(l.url))
+        .slice(0, 4)
+        .map((l) => ({ title: l.title?.trim() || 'External link', url: l.url }))
+    : [];
+
+  return {
+    description: extractText(json.description),
+    firstSentence: extractText(json.first_sentence),
+    subjects: Array.isArray(json.subjects) ? json.subjects.slice(0, 18) : [],
+    links,
   };
 }

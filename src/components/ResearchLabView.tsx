@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   BookOpen,
@@ -7,21 +8,27 @@ import {
   Copy,
   DollarSign,
   Download,
+  ExternalLink,
   Globe,
   Loader2,
   Pin,
   Search,
   Sparkles,
+  Star,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
 import {
   RESEARCH_NICHES,
   calculateKdpRoyalties,
   deriveIsLargeTrim,
+  fetchOpenLibraryWorkDetails,
   fetchPublicCatalogResearch,
   generateKeywordOpportunities,
   generateSevenKdpKeywordBoxes,
+  type OpenLibraryBookSample,
+  type OpenLibraryWorkDetails,
   type PublicCatalogResearchResult,
   type ResearchNicheId,
 } from '../lib/kdpResearch';
@@ -85,6 +92,22 @@ export function ResearchLabView({
   const [liveError, setLiveError] = useState<string | null>(null);
   const [liveData, setLiveData] = useState<PublicCatalogResearchResult | null>(null);
 
+  // Selected competitor book detail modal
+  const [selectedBook, setSelectedBook] = useState<OpenLibraryBookSample | null>(null);
+  const [workDetails, setWorkDetails] = useState<OpenLibraryWorkDetails | null>(null);
+  const [detailsLoading, setDetailsLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [modalCoverFailed, setModalCoverFailed] = useState(false);
+
+  useEffect(() => {
+    if (!selectedBook) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedBook(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedBook]);
+
   const activeNiche = RESEARCH_NICHES.find((n) => n.id === nicheId) ?? RESEARCH_NICHES[0];
   const isLargeTrim = deriveIsLargeTrim(config);
 
@@ -146,11 +169,14 @@ export function ResearchLabView({
     );
   };
 
-  const runLiveLookup = async () => {
+  const runLiveLookup = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? liveQuery).trim();
+    if (!q) return;
+    if (overrideQuery !== undefined) setLiveQuery(overrideQuery);
     setLiveLoading(true);
     setLiveError(null);
     try {
-      const result = await fetchPublicCatalogResearch(liveQuery);
+      const result = await fetchPublicCatalogResearch(q);
       setLiveData(result);
     } catch (err) {
       setLiveError(err instanceof Error ? err.message : 'Public catalog lookup failed.');
@@ -158,6 +184,38 @@ export function ResearchLabView({
       setLiveLoading(false);
     }
   };
+
+  const openBookInspector = async (book: OpenLibraryBookSample) => {
+    setSelectedBook(book);
+    setModalCoverFailed(false);
+    setWorkDetails(null);
+    setDetailsError(null);
+    if (!book.key) return;
+    setDetailsLoading(true);
+    try {
+      const details = await fetchOpenLibraryWorkDetails(book.key);
+      setWorkDetails(details);
+    } catch (err) {
+      setDetailsError(err instanceof Error ? err.message : 'Unable to load extended book synopsis.');
+    } finally {
+      setDetailsLoading(false);
+    }
+  };
+
+  const selectedBookRoyalties = useMemo(() => {
+    if (!selectedBook) return null;
+    const estPages = Math.max(24, Math.min(828, selectedBook.numberOfPagesMedian ?? simPages));
+    return calculateKdpRoyalties({
+      pageCount: estPages,
+      isLargeTrim,
+      paperType: config.paperType,
+      paperbackPrice,
+      hardcoverPrice,
+      ebookPrice,
+      ebookSizeMb,
+      binding: config.binding,
+    });
+  }, [selectedBook, simPages, isLargeTrim, config.paperType, config.binding, paperbackPrice, hardcoverPrice, ebookPrice, ebookSizeMb]);
 
   const exportFullReport = () => {
     const lines = [
@@ -642,7 +700,7 @@ export function ResearchLabView({
             />
             <button
               type="button"
-              onClick={runLiveLookup}
+              onClick={() => runLiveLookup()}
               disabled={liveLoading}
               className="fp-glow-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-md whitespace-nowrap shrink-0"
             >
@@ -700,23 +758,370 @@ export function ResearchLabView({
             )}
 
             {liveData.samples.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                {liveData.samples.map((b, i) => (
-                  <div key={`${b.title}-${i}`} className="rounded-lg border border-slate-200 bg-white p-3 space-y-1">
-                    <p className="text-xs font-semibold text-slate-900 line-clamp-1 flex items-center gap-1.5">
-                      <BookOpen className="w-3 h-3 text-blue-600 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{b.title}</span>
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">
-                      {b.author} · {b.firstPublishYear ?? '—'} · {b.editionCount} ed.
-                    </p>
-                  </div>
-                ))}
+              <div className="space-y-2">
+                <p className="text-[11px] font-medium text-slate-600">
+                  Click any book title below to view full book data, cover, description, royalties &amp; direct links.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {liveData.samples.map((b, i) => (
+                    <div
+                      key={`${b.key ?? b.title}-${i}`}
+                      className="rounded-lg border border-indigo-100 bg-white hover:border-pink-300 hover:shadow-md transition-all p-3 flex items-start gap-3"
+                    >
+                      {/* Cover thumbnail (with clean styled fallback) */}
+                      <button
+                        type="button"
+                        onClick={() => openBookInspector(b)}
+                        aria-label={`Inspect ${b.title}`}
+                        className="w-12 h-16 rounded overflow-hidden border border-slate-200 bg-gradient-to-br from-indigo-900 via-blue-900 to-pink-800 shrink-0 flex items-center justify-center shadow-xs hover:scale-[1.03] transition-transform"
+                      >
+                        {b.coverId ? (
+                          <img
+                            src={`https://covers.openlibrary.org/b/id/${b.coverId}-S.jpg`}
+                            alt={`Cover of ${b.title}`}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
+                          />
+                        ) : (
+                          <BookOpen className="w-4 h-4 text-pink-100" aria-hidden="true" />
+                        )}
+                      </button>
+
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => openBookInspector(b)}
+                          className="text-left text-xs font-bold text-indigo-950 hover:text-pink-700 hover:underline line-clamp-2 leading-snug transition-colors"
+                        >
+                          {b.title}
+                        </button>
+                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                          <button
+                            type="button"
+                            onClick={() => runLiveLookup(b.author)}
+                            title={`Search more books by ${b.author}`}
+                            className="hover:text-blue-700 hover:underline truncate max-w-[140px]"
+                          >
+                            {b.author}
+                          </button>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{b.firstPublishYear ?? '—'}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] font-mono text-slate-500 tabular-nums">
+                          <span>{b.editionCount} ed.</span>
+                          {b.numberOfPagesMedian && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{b.numberOfPagesMedian} pp</span>
+                            </>
+                          )}
+                          {b.ratingsAverage && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-0.5 text-amber-700 font-semibold">
+                                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-500" aria-hidden="true" />
+                                {b.ratingsAverage.toFixed(1)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
         )}
       </section>
+
+      {/* Book Data & Competitor Intelligence Popup Modal */}
+      {selectedBook &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${selectedBook.title} book data`}
+            onClick={() => setSelectedBook(null)}
+            className="fixed inset-0 z-[120] bg-slate-950/75 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-3xl bg-white rounded-xl border border-indigo-200/80 shadow-2xl overflow-hidden my-auto max-h-[90dvh] flex flex-col"
+            >
+              {/* Header */}
+              <div className="fp-glow-panel text-white px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <p className="text-[10.5px] font-mono text-pink-200 uppercase tracking-wider">
+                    Live Book Data Inspector
+                  </p>
+                  <h3 className="font-display text-base sm:text-lg font-bold truncate">
+                    {selectedBook.title}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedBook(null)}
+                  aria-label="Close book data popup"
+                  className="p-1.5 rounded-md bg-white/15 hover:bg-white/25 text-white shrink-0 transition-colors"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Scrollable Content */}
+              <div className="p-5 sm:p-6 overflow-y-auto space-y-5">
+                <div className="flex flex-col sm:flex-row gap-5">
+                  {/* Large Book Cover Preview */}
+                  <div className="w-32 sm:w-40 aspect-[2/3] rounded-lg overflow-hidden border border-slate-200 bg-gradient-to-br from-indigo-950 via-blue-900 to-pink-800 shrink-0 mx-auto sm:mx-0 shadow-lg flex items-center justify-center">
+                    {selectedBook.coverId && !modalCoverFailed ? (
+                      <img
+                        src={`https://covers.openlibrary.org/b/id/${selectedBook.coverId}-L.jpg`}
+                        alt={`Cover of ${selectedBook.title}`}
+                        referrerPolicy="no-referrer"
+                        onError={() => setModalCoverFailed(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="p-4 text-center text-white space-y-2">
+                        <BookOpen className="w-8 h-8 text-pink-200 mx-auto" aria-hidden="true" />
+                        <p className="text-[11px] font-semibold leading-tight line-clamp-4">
+                          {selectedBook.title}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Metadata & Direct Links */}
+                  <div className="flex-1 min-w-0 space-y-3.5">
+                    <div>
+                      <h4 className="font-display text-xl font-bold text-slate-900 leading-snug">
+                        {selectedBook.title}
+                      </h4>
+                      <p className="text-sm text-slate-600 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span>by</span>
+                        {selectedBook.authors.map((a, idx) => (
+                          <button
+                            key={`${a}-${idx}`}
+                            type="button"
+                            onClick={() => {
+                              setSelectedBook(null);
+                              runLiveLookup(a);
+                            }}
+                            className="font-semibold text-blue-700 hover:text-pink-700 hover:underline"
+                          >
+                            {a}
+                          </button>
+                        ))}
+                      </p>
+                    </div>
+
+                    {/* Key Book Metrics Strip */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      <div className="rounded-lg border border-indigo-100 bg-indigo-50/45 px-3 py-2">
+                        <p className="text-[10px] text-slate-500">First Published</p>
+                        <p className="text-sm font-bold text-slate-900 tabular-nums">
+                          {selectedBook.firstPublishYear ?? '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-indigo-100 bg-indigo-50/45 px-3 py-2">
+                        <p className="text-[10px] text-slate-500">Page Count (Median)</p>
+                        <p className="text-sm font-bold text-slate-900 tabular-nums">
+                          {selectedBook.numberOfPagesMedian ? `${selectedBook.numberOfPagesMedian} pp` : '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-indigo-100 bg-indigo-50/45 px-3 py-2">
+                        <p className="text-[10px] text-slate-500">Editions</p>
+                        <p className="text-sm font-bold text-slate-900 tabular-nums">
+                          {selectedBook.editionCount}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-amber-100 bg-amber-50/50 px-3 py-2">
+                        <p className="text-[10px] text-slate-500">Reader Rating</p>
+                        <p className="text-sm font-bold text-amber-900 tabular-nums inline-flex items-center gap-1">
+                          {selectedBook.ratingsAverage ? (
+                            <>
+                              <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />
+                              {selectedBook.ratingsAverage.toFixed(2)}
+                              <span className="text-[10.5px] font-normal text-slate-500">
+                                ({selectedBook.ratingsCount ?? 0})
+                              </span>
+                            </>
+                          ) : (
+                            'Unrated'
+                          )}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-indigo-100 bg-slate-50 px-3 py-2">
+                        <p className="text-[10px] text-slate-500">ISBN</p>
+                        <p className="text-xs font-mono font-semibold text-slate-900 tabular-nums truncate">
+                          {selectedBook.isbn ?? '—'}
+                        </p>
+                      </div>
+                      <div className="rounded-lg border border-indigo-100 bg-slate-50 px-3 py-2">
+                        <p className="text-[10px] text-slate-500">Language</p>
+                        <p className="text-xs font-semibold text-slate-900 uppercase">
+                          {selectedBook.languages.length > 0 ? selectedBook.languages.join(', ') : '—'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {selectedBook.publishers.length > 0 && (
+                      <p className="text-xs text-slate-600">
+                        <span className="font-semibold text-slate-800">Publisher(s):</span>{' '}
+                        {selectedBook.publishers.join(' · ')}
+                      </p>
+                    )}
+
+                    {/* Direct Links to Open the Book */}
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <a
+                        href={selectedBook.openLibraryUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="fp-glow-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-md whitespace-nowrap"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        Open Book on Open Library
+                      </a>
+                      <a
+                        href={selectedBook.amazonSearchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-indigo-900 bg-indigo-50 hover:bg-pink-50 border border-indigo-200 rounded-md whitespace-nowrap transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        Check on Amazon
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopy(
+                            'selected-book',
+                            [
+                              `Title: ${selectedBook.title}`,
+                              `Author: ${selectedBook.authors.join(', ')}`,
+                              `First Published: ${selectedBook.firstPublishYear ?? '—'}`,
+                              `Pages: ${selectedBook.numberOfPagesMedian ?? '—'}`,
+                              `Editions: ${selectedBook.editionCount}`,
+                              `Rating: ${selectedBook.ratingsAverage ? `${selectedBook.ratingsAverage.toFixed(2)} (${selectedBook.ratingsCount ?? 0} ratings)` : 'Unrated'}`,
+                              `ISBN: ${selectedBook.isbn ?? '—'}`,
+                              `Open Library: ${selectedBook.openLibraryUrl}`,
+                              `Subjects: ${(workDetails?.subjects.length ? workDetails.subjects : selectedBook.subjects).join(', ')}`,
+                              workDetails?.description ? `\nSynopsis:\n${workDetails.description}` : '',
+                            ].join('\n'),
+                            `"${selectedBook.title}" data`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-md whitespace-nowrap"
+                      >
+                        {copiedKey === 'selected-book' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                        Copy Data
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Estimated Royalty Benchmark for this Book's Length */}
+                {selectedBookRoyalties && (
+                  <div className="rounded-lg border border-pink-200/80 bg-gradient-to-r from-indigo-50/70 to-pink-50/70 p-3.5">
+                    <p className="text-[11px] font-bold text-indigo-950 mb-1.5">
+                      Estimated KDP Royalty Benchmark ({selectedBook.numberOfPagesMedian ?? simPages} pp · using your prices)
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs font-mono tabular-nums text-slate-800">
+                      <span>
+                        Paperback @ {fmtMoney(paperbackPrice)}:{' '}
+                        <strong className="text-indigo-900">{fmtMoney(selectedBookRoyalties.paperbackNetRoyalty)}/sale</strong>{' '}
+                        <span className="text-slate-500">(print {fmtMoney(selectedBookRoyalties.paperbackPrintCost)})</span>
+                      </span>
+                      <span>
+                        Kindle eBook @ {fmtMoney(ebookPrice)}:{' '}
+                        <strong className="text-pink-700">{fmtMoney(selectedBookRoyalties.bestEbookNetRoyalty)}/sale</strong>
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Synopsis / Description */}
+                <div className="space-y-1.5">
+                  <p className="text-xs font-bold text-slate-900">Book Description / Synopsis</p>
+                  {detailsLoading ? (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 py-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-pink-600" />
+                      Loading full book synopsis from Open Library...
+                    </div>
+                  ) : detailsError ? (
+                    <p className="text-xs text-rose-700">{detailsError}</p>
+                  ) : workDetails?.description ? (
+                    <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                      {workDetails.description}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-slate-500 italic">
+                      No public synopsis is stored for this edition on Open Library yet. Click &ldquo;Check on Amazon&rdquo; or &ldquo;Open Book on Open Library&rdquo; above to read more.
+                    </p>
+                  )}
+                  {workDetails?.firstSentence && (
+                    <p className="text-xs text-slate-600 pt-1 italic">
+                      <span className="font-semibold not-italic text-slate-800">Opening line:</span>{' '}
+                      &ldquo;{workDetails.firstSentence}&rdquo;
+                    </p>
+                  )}
+                </div>
+
+                {/* Clickable Subjects / Reader Keywords */}
+                {(workDetails?.subjects.length || selectedBook.subjects.length) > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-slate-900">
+                      Subjects &amp; Reader Keywords (click any tag to explore it)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(workDetails?.subjects.length ? workDetails.subjects : selectedBook.subjects).map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => {
+                            setTopicSeed(tag.toLowerCase());
+                            setSelectedBook(null);
+                            onNotify('success', `Loaded "${tag}" into Keyword Explorer.`);
+                          }}
+                          className="px-2.5 py-1 text-[11px] rounded border border-indigo-200 bg-white hover:bg-pink-50 text-slate-700 transition-colors"
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {workDetails && workDetails.links.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-bold text-slate-900">Reference Links</p>
+                    <div className="flex flex-wrap gap-2">
+                      {workDetails.links.map((link) => (
+                        <a
+                          key={link.url}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs text-blue-700 hover:text-pink-700 hover:underline"
+                        >
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                          {link.title}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </main>
   );
 }

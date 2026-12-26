@@ -30,6 +30,7 @@ import {
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 import { PageSheet, type GuideVisibility } from './PageSheet';
+import { SakuraAmbientLayer } from './SakuraAmbientLayer';
 
 interface FullscreenBookViewerProps {
   open: boolean;
@@ -790,6 +791,9 @@ export function FullscreenBookViewer({
           isZoomed ? (isGesturing ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
         }`}
       >
+        {/* Serene falling sakura petals strictly behind the book */}
+        <SakuraAmbientLayer variant="fullscreen" />
+
         {/* Left Navigation Button (Desktop / Tablet) */}
         <button
           type="button"
@@ -806,7 +810,7 @@ export function FullscreenBookViewer({
 
         {/* Single GPU Zoom/Pan Layer — stable PageSheet widthPx prevents mobile reflow/glitches */}
         <div
-          className={`flex items-center justify-center origin-center ${
+          className={`relative z-10 flex items-center justify-center origin-center ${
             isGesturing ? '' : 'transition-transform duration-[180ms] ease-out'
           }`}
           style={{
