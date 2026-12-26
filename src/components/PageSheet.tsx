@@ -218,7 +218,12 @@ export function PageSheet({
             }
           : undefined
       }
-      style={{ width: widthPx, height: heightPx }}
+      style={{
+        width: widthPx,
+        height: heightPx,
+        textRendering: 'geometricPrecision',
+        WebkitFontSmoothing: 'subpixel-antialiased',
+      }}
       className={`relative bg-white overflow-hidden select-none shrink-0 transition-shadow ${
         compact ? 'rounded-[2px]' : 'shadow-[0_14px_38px_rgba(15,23,42,0.13)]'
       } ${

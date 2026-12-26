@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
 import {
+  computeOptimalBookFit,
   isPageOnFrontSide,
   isReservedBarcodeLeaf,
   resolveActiveChapterForPage,
@@ -71,10 +72,12 @@ export function ProofCanvas({
   const [zoom, setZoom] = useState<number>(1);
   const [isFullscreenOpen, setIsFullscreenOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [swipeDragX, setSwipeDragX] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
+  const [flipState, setFlipState] = useState<{ dir: 'next' | 'prev'; seq: number } | null>(null);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 520 });
   const viewportRef = useRef<HTMLDivElement>(null);
+  const prevPageIndexRef = useRef<number>(selectedPageIndex);
   const touchStartRef = useRef<{ x: number; y: number; t: number; locked: 'x' | 'y' | null } | null>(null);
 
   const [guides, setGuides] = useState<GuideVisibility>({
@@ -105,16 +108,22 @@ export function ProofCanvas({
     return () => ro.disconnect();
   }, []);
 
-  // Block native pinch-zoom collapse and horizontal screen panning while swiping pages on mobile
+  // Trigger crisp 3D page-turn animation whenever moving forward or backward between pages
+  useEffect(() => {
+    const prev = prevPageIndexRef.current;
+    if (prev !== selectedPageIndex) {
+      const dir: 'next' | 'prev' = selectedPageIndex > prev ? 'next' : 'prev';
+      setFlipState((s) => ({ dir, seq: (s?.seq ?? 0) + 1 }));
+      prevPageIndexRef.current = selectedPageIndex;
+    }
+  }, [selectedPageIndex]);
+
+  // Completely block native browser scroll/back-swipe/pinch-collapse on the drafting stage at fit zoom
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
     const onNativeTouchMove = (e: globalThis.TouchEvent) => {
-      if (e.touches.length > 1 && zoom <= 1.05) {
-        e.preventDefault();
-        return;
-      }
-      if (touchStartRef.current?.locked === 'x') {
+      if (zoom <= 1.05 || e.touches.length > 1 || touchStartRef.current?.locked === 'x') {
         e.preventDefault();
       }
     };
@@ -206,18 +215,17 @@ export function ProofCanvas({
     const dy = touch.clientY - start.y;
 
     if (start.locked === null) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      start.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      start.locked = Math.abs(dx) >= Math.abs(dy) * 0.75 ? 'x' : 'y';
     }
     if (start.locked !== 'x') return;
 
     setIsSwiping(true);
-    // Gentle resistance when pulling past the first or last page
-    const atStart = safeIndex === 0 && (config.readingDirection === 'ltr' ? dx > 0 : dx < 0);
-    const atEnd =
-      safeIndex >= sequence.length - 1 && (config.readingDirection === 'ltr' ? dx < 0 : dx > 0);
-    const damped = atStart || atEnd ? dx * 0.25 : Math.max(-140, Math.min(140, dx * 0.72));
-    setSwipeOffsetX(damped);
+    // Gentle resistance when pulling past the first or last page — ONLY tilts the page, never moves the screen
+    const atStart = !canStepPrev && (config.readingDirection === 'ltr' ? dx > 0 : dx < 0);
+    const atEnd = !canStepNext && (config.readingDirection === 'ltr' ? dx < 0 : dx > 0);
+    const damped = atStart || atEnd ? dx * 0.16 : Math.max(-180, Math.min(180, dx));
+    setSwipeDragX(damped);
   };
 
   const handleTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
@@ -225,14 +233,14 @@ export function ProofCanvas({
     touchStartRef.current = null;
     if (!start || start.locked !== 'x') {
       setIsSwiping(false);
-      setSwipeOffsetX(0);
+      setSwipeDragX(0);
       return;
     }
     const endX = e.changedTouches[0]?.clientX ?? start.x;
     const dx = endX - start.x;
     const dt = Math.max(1, Date.now() - start.t);
     const velocity = Math.abs(dx) / dt;
-    const isSwipe = Math.abs(dx) >= 48 || (Math.abs(dx) >= 24 && velocity >= 0.35);
+    const isSwipe = Math.abs(dx) >= 40 || (Math.abs(dx) >= 18 && velocity >= 0.28);
 
     if (isSwipe) {
       const swipedLeft = dx < 0;
@@ -244,30 +252,38 @@ export function ProofCanvas({
           : swipedLeft
           ? -1
           : 1;
-      handleStep(dir);
+      if ((dir === -1 && canStepPrev) || (dir === 1 && canStepNext)) {
+        handleStep(dir);
+      }
     }
 
     setIsSwiping(false);
-    setSwipeOffsetX(0);
+    setSwipeDragX(0);
   };
 
   const handleTouchCancel = () => {
     touchStartRef.current = null;
     setIsSwiping(false);
-    setSwipeOffsetX(0);
+    setSwipeDragX(0);
   };
 
-  // Dynamically fit EVERY trim size cleanly inside the visible viewport with zero scroll at 100% zoom
-  const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
+  // Optical "physical book on a desk" auto-fit: crisp, detailed, never cramped or overly zoomed
   const isCompactMobile = viewportSize.w < 640;
-  const availW = Math.max(240, viewportSize.w - (isCompactMobile ? 16 : 40));
-  const availH = Math.max(220, viewportSize.h - (isCompactMobile ? 104 : 114));
-  const perSheetMaxW = viewMode === 'spread' ? (availW - 10) / 2 : availW;
-  const naturalW = Math.max(
-    140,
-    Math.min(perSheetMaxW, availH * sheetAspect, viewMode === 'spread' ? 560 : 720)
+  const optimalFit = useMemo(
+    () =>
+      computeOptimalBookFit({
+        containerW: viewportSize.w,
+        containerH: viewportSize.h,
+        pageWIn: metrics.pdfWidth,
+        pageHIn: metrics.pdfHeight,
+        viewMode,
+        reservedW: isCompactMobile ? 8 : 16,
+        reservedH: isCompactMobile ? 64 : 74,
+        maxSheetWidthPx: viewMode === 'spread' ? 580 : 760,
+      }),
+    [viewportSize.w, viewportSize.h, metrics.pdfWidth, metrics.pdfHeight, viewMode, isCompactMobile]
   );
-  const sheetWidthPx = Math.round(naturalW * zoom);
+  const sheetWidthPx = Math.round(optimalFit.sheetWidthPx * zoom);
 
   const toggleGuide = (key: keyof GuideVisibility) => {
     setGuides((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -594,26 +610,18 @@ export function ProofCanvas({
         </div>
       </div>
 
-      {/* Main Drafting Viewport — locked horizontally at 100% zoom so swipes & pinches never shift or collapse the frame */}
+      {/* Main Drafting Viewport — locked 100% stationary at fit zoom so only the 3D book page flips */}
       <div
         ref={viewportRef}
-        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col p-2 sm:p-3 md:p-4 transition-colors ${
-          zoom > 1.05 ? 'overflow-auto' : 'overflow-x-hidden overflow-y-auto touch-pan-y'
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchCancel}
+        className={`relative flex-1 min-h-0 drafting-canvas overscroll-none flex flex-col p-2 sm:p-3 md:p-4 transition-colors ${
+          zoom > 1.05 ? 'overflow-auto' : 'overflow-hidden touch-none'
         } ${isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''}`}
       >
-        <div
-          className={`m-auto w-full max-w-full flex flex-col items-center shrink-0 touch-pan-y ${
-            isSwiping ? '' : 'transition-transform duration-200 ease-out'
-          }`}
-          style={{
-            transform: swipeOffsetX !== 0 ? `translateX(${swipeOffsetX}px)` : undefined,
-            willChange: isSwiping ? 'transform' : undefined,
-          }}
-          onTouchStart={handleTouchStart}
-          onTouchMove={handleTouchMove}
-          onTouchEnd={handleTouchEnd}
-          onTouchCancel={handleTouchCancel}
-        >
+        <div className="m-auto w-full max-w-full flex flex-col items-center shrink-0">
           {/* Quiet KDP Metrics Strip floating softly on the glowing Royal Blue × Sakura studio backdrop */}
           <div className="mb-1.5 sm:mb-2 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/12 backdrop-blur-md border border-white/20 rounded-md px-2.5 py-0.5 text-[9.5px] sm:text-[10.5px] max-w-full text-blue-50/90 shadow-lg">
             <span className="inline-flex items-center text-blue-100/90">
@@ -682,138 +690,172 @@ export function ProofCanvas({
               </div>
             </div>
           ) : viewMode === 'spread' ? (
-            <div className="fp-3d-stage inline-flex items-start">
-              {spreadPair.left ? (
-                <div className="flex flex-col items-center">
-                  <span
-                    className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
-                      isFrontSide(spreadPair.left) ? 'text-pink-200' : 'text-blue-200/80'
-                    }`}
-                  >
-                    {getActivityBadge(spreadPair.left)}
-                  </span>
-                  <div
-                    key={`spread-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
-                    className="fp-3d-book-frame cursor-pointer"
-                    title={
-                      spreadPair.left.item.kind === 'story_text'
-                        ? 'Click again to open Full Story Editor'
-                        : 'Click to select page'
-                    }
-                  >
-                    <PageSheet
-                      page={spreadPair.left}
-                      config={config}
-                      metrics={metrics}
-                      guides={guides}
-                      widthPx={sheetWidthPx}
-                      sequence={sequence}
-                      isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
-                      onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
-                      onClick={() => {
-                        const targetIdx = Math.max(
-                          0,
-                          sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber)
-                        );
-                        if (
-                          targetIdx === safeIndex &&
-                          spreadPair.left!.item.kind === 'story_text' &&
-                          onOpenStoryEditor
-                        ) {
-                          onOpenStoryEditor(spreadPair.left!.item.id);
-                        } else {
-                          onSelectPageIndex(targetIdx);
-                        }
+            <div
+              key={`spread-flip-${spreadPair.left?.pageNumber ?? 'x'}-${spreadPair.right?.pageNumber ?? 'x'}-${flipState?.seq ?? 0}`}
+              className={`fp-3d-stage inline-flex items-start ${
+                !isSwiping && flipState
+                  ? flipState.dir === 'next'
+                    ? 'fp-spread-flip-next'
+                    : 'fp-spread-flip-prev'
+                  : ''
+              }`}
+              style={{
+                transform:
+                  isSwiping && swipeDragX !== 0
+                    ? `perspective(2000px) rotateY(${Math.max(-18, Math.min(18, -swipeDragX * 0.12))}deg) scale(${Math.max(0.96, 1 - Math.abs(swipeDragX) * 0.00025)})`
+                    : undefined,
+                transition: isSwiping ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                willChange: isSwiping ? 'transform' : undefined,
+              }}
+            >
+              <div className="relative flex flex-col items-center">
+                {spreadPair.left ? (
+                  <>
+                    <span
+                      className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                        isFrontSide(spreadPair.left) ? 'text-pink-200' : 'text-blue-200/80'
+                      }`}
+                    >
+                      {getActivityBadge(spreadPair.left)}
+                    </span>
+                    <div
+                      key={`spread-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
+                      className="relative fp-3d-book-frame cursor-pointer"
+                      title={
+                        spreadPair.left.item.kind === 'story_text'
+                          ? 'Click again to open Full Story Editor'
+                          : 'Click to select page'
+                      }
+                    >
+                      <PageSheet
+                        page={spreadPair.left}
+                        config={config}
+                        metrics={metrics}
+                        guides={guides}
+                        widthPx={sheetWidthPx}
+                        sequence={sequence}
+                        isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
+                        onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
+                        onClick={() => {
+                          const targetIdx = Math.max(
+                            0,
+                            sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber)
+                          );
+                          if (
+                            targetIdx === safeIndex &&
+                            spreadPair.left!.item.kind === 'story_text' &&
+                            onOpenStoryEditor
+                          ) {
+                            onOpenStoryEditor(spreadPair.left!.item.id);
+                          } else {
+                            onSelectPageIndex(targetIdx);
+                          }
+                        }}
+                      />
+                      {/* Delicate physical gutter crease shadow (purely visual, never blocks ink) */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 right-0 w-[10%] max-w-[26px] bg-gradient-to-l from-slate-900/14 via-slate-900/5 to-transparent"
+                      />
+                    </div>
+                    <span className="mt-1.5 font-mono text-[10.5px] text-blue-100/90 tabular-nums">
+                      p. {spreadPair.left.pageNumber} · {isFrontSide(spreadPair.left) ? 'FRONT' : 'BACK'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="mb-1 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
+                      Inside Cover
+                    </span>
+                    <div
+                      style={{
+                        width: sheetWidthPx,
+                        height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
                       }}
-                    />
-                  </div>
-                  <span className="mt-1.5 font-mono text-[10.5px] text-blue-100/90 tabular-nums">
-                    p. {spreadPair.left.pageNumber} · {isFrontSide(spreadPair.left) ? 'FRONT' : 'BACK'}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center">
-                  <span className="mb-1 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
-                    Inside Cover
-                  </span>
-                  <div
-                    style={{
-                      width: sheetWidthPx,
-                      height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                    }}
-                    className="border border-dashed border-white/25 bg-white/8 backdrop-blur-xs flex items-center justify-center text-xs text-blue-100/70"
-                  >
-                    Inside front cover
-                  </div>
-                </div>
-              )}
+                      className="border border-dashed border-white/25 bg-white/8 backdrop-blur-xs flex items-center justify-center text-xs text-blue-100/70"
+                    >
+                      Inside front cover
+                    </div>
+                  </>
+                )}
+              </div>
 
-              <div aria-hidden="true" className="w-[2px] self-stretch bg-gradient-to-b from-blue-300/60 via-pink-300/60 to-blue-300/60 mt-5" />
+              <div
+                aria-hidden="true"
+                style={{ width: optimalFit.spineGapPx }}
+                className="self-stretch bg-gradient-to-b from-slate-300/70 via-pink-200/80 to-slate-300/70 mt-5 shrink-0"
+              />
 
-              {spreadPair.right ? (
-                <div className="flex flex-col items-center">
-                  <span
-                    className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
-                      isFrontSide(spreadPair.right) ? 'text-pink-200' : 'text-blue-200/80'
-                    }`}
-                  >
-                    {getActivityBadge(spreadPair.right)}
-                  </span>
-                  <div
-                    key={`spread-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
-                    className="fp-3d-book-frame cursor-pointer"
-                    title={
-                      spreadPair.right.item.kind === 'story_text'
-                        ? 'Click again to open Full Story Editor'
-                        : 'Click to select page'
-                    }
-                  >
-                    <PageSheet
-                      page={spreadPair.right}
-                      config={config}
-                      metrics={metrics}
-                      guides={guides}
-                      widthPx={sheetWidthPx}
-                      sequence={sequence}
-                      isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
-                      onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
-                      onClick={() => {
-                        const targetIdx = Math.max(
-                          0,
-                          sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber)
-                        );
-                        if (
-                          targetIdx === safeIndex &&
-                          spreadPair.right!.item.kind === 'story_text' &&
-                          onOpenStoryEditor
-                        ) {
-                          onOpenStoryEditor(spreadPair.right!.item.id);
-                        } else {
-                          onSelectPageIndex(targetIdx);
-                        }
+              <div className="relative flex flex-col items-center">
+                {spreadPair.right ? (
+                  <>
+                    <span
+                      className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                        isFrontSide(spreadPair.right) ? 'text-pink-200' : 'text-blue-200/80'
+                      }`}
+                    >
+                      {getActivityBadge(spreadPair.right)}
+                    </span>
+                    <div
+                      key={`spread-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
+                      className="relative fp-3d-book-frame cursor-pointer"
+                      title={
+                        spreadPair.right.item.kind === 'story_text'
+                          ? 'Click again to open Full Story Editor'
+                          : 'Click to select page'
+                      }
+                    >
+                      <PageSheet
+                        page={spreadPair.right}
+                        config={config}
+                        metrics={metrics}
+                        guides={guides}
+                        widthPx={sheetWidthPx}
+                        sequence={sequence}
+                        isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
+                        onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
+                        onClick={() => {
+                          const targetIdx = Math.max(
+                            0,
+                            sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber)
+                          );
+                          if (
+                            targetIdx === safeIndex &&
+                            spreadPair.right!.item.kind === 'story_text' &&
+                            onOpenStoryEditor
+                          ) {
+                            onOpenStoryEditor(spreadPair.right!.item.id);
+                          } else {
+                            onSelectPageIndex(targetIdx);
+                          }
+                        }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-0 w-[10%] max-w-[26px] bg-gradient-to-r from-slate-900/14 via-slate-900/5 to-transparent"
+                      />
+                    </div>
+                    <span className="mt-1.5 font-mono text-[10.5px] text-blue-100/90 tabular-nums">
+                      p. {spreadPair.right.pageNumber} · {isFrontSide(spreadPair.right) ? 'FRONT' : 'BACK'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="mb-1 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
+                      Inside Cover
+                    </span>
+                    <div
+                      style={{
+                        width: sheetWidthPx,
+                        height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
                       }}
-                    />
-                  </div>
-                  <span className="mt-1.5 font-mono text-[10.5px] text-blue-100/90 tabular-nums">
-                    p. {spreadPair.right.pageNumber} · {isFrontSide(spreadPair.right) ? 'FRONT' : 'BACK'}
-                  </span>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center">
-                  <span className="mb-1 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
-                    Inside Cover
-                  </span>
-                  <div
-                    style={{
-                      width: sheetWidthPx,
-                      height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                    }}
-                    className="border border-dashed border-white/25 bg-white/8 backdrop-blur-xs flex items-center justify-center text-xs text-blue-100/70"
-                  >
-                    Inside back cover
-                  </div>
-                </div>
-              )}
+                      className="border border-dashed border-white/25 bg-white/8 backdrop-blur-xs flex items-center justify-center text-xs text-blue-100/70"
+                    >
+                      Inside back cover
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           ) : (
             currentPage && (
@@ -826,8 +868,23 @@ export function ProofCanvas({
                   {getActivityBadge(currentPage)}
                 </span>
                 <div
-                  key={`single-${currentPage.item.id}-${currentPage.pageNumber}`}
+                  key={`single-${currentPage.item.id}-${currentPage.pageNumber}-${flipState?.seq ?? 0}`}
+                  style={{
+                    transform:
+                      isSwiping && swipeDragX !== 0
+                        ? `perspective(1800px) rotateY(${Math.max(-24, Math.min(24, -swipeDragX * 0.16))}deg) scale(${Math.max(0.95, 1 - Math.abs(swipeDragX) * 0.0003)})`
+                        : undefined,
+                    transformOrigin: swipeDragX < 0 ? 'left center' : swipeDragX > 0 ? 'right center' : 'center center',
+                    transition: isSwiping ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    willChange: isSwiping ? 'transform' : undefined,
+                  }}
                   className={`fp-3d-book-frame ${
+                    !isSwiping && flipState
+                      ? flipState.dir === 'next'
+                        ? 'fp-page-flip-next'
+                        : 'fp-page-flip-prev'
+                      : ''
+                  } ${
                     (currentPage.item.kind === 'story_text' && onOpenStoryEditor) || onEditActivePage
                       ? 'cursor-pointer'
                       : ''

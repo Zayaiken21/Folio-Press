@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
 import {
+  computeOptimalBookFit,
   isPageOnFrontSide,
   isReservedBarcodeLeaf,
   type RenderedSpreadPage,
@@ -76,13 +77,16 @@ export function FullscreenBookViewer({
 }: FullscreenBookViewerProps) {
   const [viewMode, setViewMode] = useState<'single' | 'spread'>(initialViewMode);
   const [zoom, setZoom] = useState<number>(1);
+  const [committedZoom, setCommittedZoom] = useState<number>(1);
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showGuides, setShowGuides] = useState(false);
-  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const [swipeDragX, setSwipeDragX] = useState(0);
   const [isGesturing, setIsGesturing] = useState(false);
+  const [flipState, setFlipState] = useState<{ dir: 'next' | 'prev'; seq: number } | null>(null);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 960, h: 640 });
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const prevPageIndexRef = useRef<number>(selectedPageIndex);
   const touchSwipeRef = useRef<{ x: number; y: number; t: number; locked: 'x' | 'y' | null } | null>(null);
   const pinchRef = useRef<{
     startDist: number;
@@ -117,10 +121,24 @@ export function FullscreenBookViewer({
     if (!open) return;
     setViewMode(initialViewMode);
     setZoom(1);
+    setCommittedZoom(1);
     setPan({ x: 0, y: 0 });
-    setSwipeOffsetX(0);
+    setSwipeDragX(0);
     setIsGesturing(false);
-  }, [open, initialViewMode]);
+    setFlipState(null);
+    prevPageIndexRef.current = selectedPageIndex;
+  }, [open, initialViewMode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Trigger crisp 3D page-turn animation whenever moving forward or backward
+  useEffect(() => {
+    if (!open) return;
+    const prev = prevPageIndexRef.current;
+    if (prev !== selectedPageIndex) {
+      const dir: 'next' | 'prev' = selectedPageIndex > prev ? 'next' : 'prev';
+      setFlipState((s) => ({ dir, seq: (s?.seq ?? 0) + 1 }));
+      prevPageIndexRef.current = selectedPageIndex;
+    }
+  }, [open, selectedPageIndex]);
 
   // Lock background page scroll while popup is open
   useEffect(() => {
@@ -175,13 +193,32 @@ export function FullscreenBookViewer({
   }, [config.readingDirection, currentPage, safeIndex, sequence, viewMode]);
 
   const isCompact = stageSize.w < 640;
-  const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
-  const availW = Math.max(220, stageSize.w - (isCompact ? 16 : 96));
-  const availH = Math.max(200, stageSize.h - (isCompact ? 20 : 32));
-  const perSheetMaxW = viewMode === 'spread' ? (availW - 8) / 2 : availW;
-  const baseWidthPx = Math.max(120, Math.min(perSheetMaxW, availH * sheetAspect));
-  const baseHeightPx = (metrics.pdfHeight / metrics.pdfWidth) * baseWidthPx;
-  const contentW = viewMode === 'spread' ? baseWidthPx * 2 + 2 : baseWidthPx;
+  const optimalFit = useMemo(
+    () =>
+      computeOptimalBookFit({
+        containerW: stageSize.w,
+        containerH: stageSize.h,
+        pageWIn: metrics.pdfWidth,
+        pageHIn: metrics.pdfHeight,
+        viewMode,
+        reservedW: isCompact ? 8 : 96,
+        reservedH: isCompact ? 8 : 16,
+      }),
+    [stageSize.w, stageSize.h, metrics.pdfWidth, metrics.pdfHeight, viewMode, isCompact]
+  );
+
+  const baseWidthPx = optimalFit.sheetWidthPx;
+  const baseHeightPx = optimalFit.sheetHeightPx;
+  const spineGapPx = optimalFit.spineGapPx;
+
+  // Two-stage razor-sharp zoom:
+  // While gesturing (pinching), scale smoothly on GPU at 60fps.
+  // Once settled, re-render PageSheet at native higher widthPx (up to 2.5x) so text & SVGs stay vector-sharp!
+  const renderZoom = Math.min(2.5, Math.max(1, committedZoom));
+  const renderedWidthPx = Math.round(baseWidthPx * renderZoom);
+  const renderedHeightPx = Math.round(baseHeightPx * renderZoom);
+  const visualScale = zoom / renderZoom;
+  const contentW = viewMode === 'spread' ? baseWidthPx * 2 + spineGapPx : baseWidthPx;
   const contentH = baseHeightPx;
 
   const clampPan = useCallback(
@@ -201,6 +238,7 @@ export function FullscreenBookViewer({
     (nextZoom: number, resetPanIfFit = true) => {
       const clamped = clampZoom(nextZoom);
       setZoom(clamped);
+      setCommittedZoom(clamped);
       if (clamped <= 1.02 && resetPanIfFit) {
         setPan({ x: 0, y: 0 });
       } else {
@@ -212,14 +250,16 @@ export function FullscreenBookViewer({
 
   const handleResetView = useCallback(() => {
     setZoom(1);
+    setCommittedZoom(1);
     setPan({ x: 0, y: 0 });
-    setSwipeOffsetX(0);
+    setSwipeDragX(0);
   }, []);
 
   const handleSetViewMode = useCallback(
     (mode: 'single' | 'spread') => {
       setViewMode(mode);
       setZoom(1);
+      setCommittedZoom(1);
       setPan({ x: 0, y: 0 });
       onChangeViewMode?.(mode);
     },
@@ -507,8 +547,8 @@ export function FullscreenBookViewer({
     const dy = t.clientY - start.y;
 
     if (start.locked === null) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
-      start.locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+      start.locked = Math.abs(dx) >= Math.abs(dy) * 0.75 ? 'x' : 'y';
     }
     if (start.locked !== 'x') return;
 
@@ -519,15 +559,16 @@ export function FullscreenBookViewer({
       !canStepNext && (config.readingDirection === 'ltr' ? dx < 0 : dx > 0);
     const damped =
       pullBlockedStart || pullBlockedEnd
-        ? dx * 0.22
-        : Math.max(-180, Math.min(180, dx * 0.8));
-    setSwipeOffsetX(damped);
+        ? dx * 0.16
+        : Math.max(-180, Math.min(180, dx));
+    setSwipeDragX(damped);
   };
 
   const handleTouchEnd = (e: ReactTouchEvent<HTMLDivElement>) => {
     // Transition gracefully if one finger lifts while still zoomed in after pinching
     if (pinchRef.current && e.touches.length === 1) {
       pinchRef.current = null;
+      setCommittedZoom(zoomRef.current);
       if (zoomRef.current > 1.04) {
         const t = e.touches[0];
         touchPanRef.current = {
@@ -545,9 +586,12 @@ export function FullscreenBookViewer({
     if (pinchRef.current) {
       pinchRef.current = null;
       setIsGesturing(false);
-      if (zoomRef.current < 1.03 && zoomRef.current > 0.94) {
+      if (zoomRef.current < 1.04 && zoomRef.current > 0.94) {
         setZoom(1);
+        setCommittedZoom(1);
         setPan({ x: 0, y: 0 });
+      } else {
+        setCommittedZoom(zoomRef.current);
       }
       return;
     }
@@ -562,14 +606,14 @@ export function FullscreenBookViewer({
     touchSwipeRef.current = null;
     if (!start || start.locked !== 'x') {
       setIsGesturing(false);
-      setSwipeOffsetX(0);
+      setSwipeDragX(0);
       return;
     }
     const endX = e.changedTouches[0]?.clientX ?? start.x;
     const dx = endX - start.x;
     const dt = Math.max(1, Date.now() - start.t);
     const velocity = Math.abs(dx) / dt;
-    const triggered = Math.abs(dx) >= 44 || (Math.abs(dx) >= 22 && velocity >= 0.32);
+    const triggered = Math.abs(dx) >= 40 || (Math.abs(dx) >= 18 && velocity >= 0.28);
 
     if (triggered) {
       const swipedLeft = dx < 0;
@@ -587,7 +631,7 @@ export function FullscreenBookViewer({
     }
 
     setIsGesturing(false);
-    setSwipeOffsetX(0);
+    setSwipeDragX(0);
   };
 
   const handleTouchCancel = () => {
@@ -595,7 +639,7 @@ export function FullscreenBookViewer({
     touchPanRef.current = null;
     touchSwipeRef.current = null;
     setIsGesturing(false);
-    setSwipeOffsetX(0);
+    setSwipeDragX(0);
   };
 
   const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -776,13 +820,13 @@ export function FullscreenBookViewer({
           <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
 
-        {/* Smooth Pinch-Zoomable / Pannable / Swipeable Book Surface */}
+        {/* Smooth Pinch-Zoomable / Pannable / 3D-Flippable Book Surface (screen NEVER moves on swipe!) */}
         <div
           className={`flex items-center justify-center origin-center ${
             isGesturing ? '' : 'transition-transform duration-180 ease-out'
           }`}
           style={{
-            transform: `translate3d(${pan.x + swipeOffsetX}px, ${pan.y}px, 0) scale(${zoom})`,
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${visualScale})`,
             willChange: isGesturing || isZoomed ? 'transform' : undefined,
           }}
         >
@@ -794,15 +838,34 @@ export function FullscreenBookViewer({
               </p>
             </div>
           ) : viewMode === 'spread' ? (
-            <div className="inline-flex items-stretch shadow-[0_24px_70px_rgba(0,0,0,0.65)] rounded-xs">
+            <div
+              key={`fs-spread-${spreadPair.left?.pageNumber ?? 'x'}-${spreadPair.right?.pageNumber ?? 'x'}-${flipState?.seq ?? 0}`}
+              style={{
+                transform:
+                  isGesturing && swipeDragX !== 0
+                    ? `perspective(2200px) rotateY(${Math.max(-18, Math.min(18, -swipeDragX * 0.12))}deg) scale(${Math.max(0.96, 1 - Math.abs(swipeDragX) * 0.00025)})`
+                    : undefined,
+                transition: isGesturing ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }}
+              className={`inline-flex items-stretch shadow-[0_24px_70px_rgba(0,0,0,0.65)] rounded-xs ${
+                !isGesturing && flipState
+                  ? flipState.dir === 'next'
+                    ? 'fp-spread-flip-next'
+                    : 'fp-spread-flip-prev'
+                  : ''
+              }`}
+            >
               {spreadPair.left ? (
-                <div key={`fs-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}>
+                <div
+                  key={`fs-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
+                  className="relative"
+                >
                   <PageSheet
                     page={spreadPair.left}
                     config={config}
                     metrics={metrics}
                     guides={guides}
-                    widthPx={baseWidthPx}
+                    widthPx={renderedWidthPx}
                     sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
                     onClick={() => {
@@ -813,10 +876,14 @@ export function FullscreenBookViewer({
                       if (idx >= 0) onSelectPageIndex(idx);
                     }}
                   />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 right-0 w-[10%] max-w-[32px] bg-gradient-to-l from-slate-900/15 via-slate-900/5 to-transparent"
+                  />
                 </div>
               ) : (
                 <div
-                  style={{ width: baseWidthPx, height: baseHeightPx }}
+                  style={{ width: renderedWidthPx, height: renderedHeightPx }}
                   className="bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-xs text-blue-100/70"
                 >
                   Inside front cover
@@ -825,17 +892,21 @@ export function FullscreenBookViewer({
 
               <div
                 aria-hidden="true"
-                className="w-[2px] self-stretch bg-gradient-to-b from-slate-300/60 via-pink-300/70 to-slate-300/60"
+                style={{ width: Math.max(2, Math.round(spineGapPx * renderZoom)) }}
+                className="self-stretch bg-gradient-to-b from-slate-300/70 via-pink-200/80 to-slate-300/70 shrink-0"
               />
 
               {spreadPair.right ? (
-                <div key={`fs-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}>
+                <div
+                  key={`fs-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
+                  className="relative"
+                >
                   <PageSheet
                     page={spreadPair.right}
                     config={config}
                     metrics={metrics}
                     guides={guides}
-                    widthPx={baseWidthPx}
+                    widthPx={renderedWidthPx}
                     sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
                     onClick={() => {
@@ -846,10 +917,14 @@ export function FullscreenBookViewer({
                       if (idx >= 0) onSelectPageIndex(idx);
                     }}
                   />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 left-0 w-[10%] max-w-[32px] bg-gradient-to-r from-slate-900/15 via-slate-900/5 to-transparent"
+                  />
                 </div>
               ) : (
                 <div
-                  style={{ width: baseWidthPx, height: baseHeightPx }}
+                  style={{ width: renderedWidthPx, height: renderedHeightPx }}
                   className="bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-xs text-blue-100/70"
                 >
                   Inside back cover
@@ -859,15 +934,29 @@ export function FullscreenBookViewer({
           ) : (
             currentPage && (
               <div
-                key={`fs-s-${currentPage.item.id}-${currentPage.pageNumber}`}
-                className="shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
+                key={`fs-s-${currentPage.item.id}-${currentPage.pageNumber}-${flipState?.seq ?? 0}`}
+                style={{
+                  transform:
+                    isGesturing && swipeDragX !== 0
+                      ? `perspective(1800px) rotateY(${Math.max(-24, Math.min(24, -swipeDragX * 0.16))}deg) scale(${Math.max(0.95, 1 - Math.abs(swipeDragX) * 0.0003)})`
+                      : undefined,
+                  transformOrigin: swipeDragX < 0 ? 'left center' : swipeDragX > 0 ? 'right center' : 'center center',
+                  transition: isGesturing ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+                className={`shadow-[0_24px_70px_rgba(0,0,0,0.65)] ${
+                  !isGesturing && flipState
+                    ? flipState.dir === 'next'
+                      ? 'fp-page-flip-next'
+                      : 'fp-page-flip-prev'
+                    : ''
+                }`}
               >
                 <PageSheet
                   page={currentPage}
                   config={config}
                   metrics={metrics}
                   guides={guides}
-                  widthPx={baseWidthPx}
+                  widthPx={renderedWidthPx}
                   sequence={sequence}
                   isLastPage={isReservedBarcodeLeaf(currentPage)}
                 />

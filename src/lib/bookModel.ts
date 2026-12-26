@@ -1871,3 +1871,85 @@ export function countMaxConsecutiveBlankPages(sequence: RenderedSpreadPage[]): {
   const trailingBlankCount = currentRun;
   return { maxMidConsecutive, trailingBlankCount };
 }
+
+export interface OptimalBookFitResult {
+  sheetWidthPx: number;
+  sheetHeightPx: number;
+  spineGapPx: number;
+  opticalScaleLabel: string;
+}
+
+/**
+ * Computes a natural, comfortable "physical book on a desk" fit for ANY KDP trim
+ * (portrait, square, landscape, or A4) in either Single or Spread view across all viewports.
+ * Preserves exact PDF aspect ratio, keeps breathing-room margins proportional to screen size,
+ * and integer-snaps dimensions for crisp hairline and typography rendering.
+ */
+export function computeOptimalBookFit(params: {
+  containerW: number;
+  containerH: number;
+  pageWIn: number;
+  pageHIn: number;
+  viewMode: 'single' | 'spread';
+  reservedW?: number;
+  reservedH?: number;
+  maxSheetWidthPx?: number;
+}): OptimalBookFitResult {
+  const {
+    containerW,
+    containerH,
+    pageWIn,
+    pageHIn,
+    viewMode,
+    reservedW = 0,
+    reservedH = 0,
+    maxSheetWidthPx,
+  } = params;
+
+  const safePageW = Math.max(1, pageWIn);
+  const safePageH = Math.max(1, pageHIn);
+  const aspect = safePageW / safePageH;
+  const isCompact = containerW < 640;
+
+  // Proportional "desk stage" breathing room (never cramped on phones, never floating too tiny on desktop)
+  const padX = Math.max(isCompact ? 12 : 28, Math.round(containerW * (isCompact ? 0.035 : 0.05)));
+  const padY = Math.max(isCompact ? 12 : 20, Math.round(containerH * (isCompact ? 0.035 : 0.045)));
+
+  const availW = Math.max(160, containerW - reservedW - padX * 2);
+  const availH = Math.max(160, containerH - reservedH - padY * 2);
+
+  // Subtle aspect-aware optical balance: square books feel heavier visually than tall trade trims
+  let opticalFactor = 0.96;
+  if (aspect >= 0.9 && aspect <= 1.1) {
+    opticalFactor = 0.92;
+  } else if (aspect > 1.1) {
+    opticalFactor = 0.94;
+  } else if (aspect < 0.72) {
+    opticalFactor = 0.97;
+  }
+
+  const spineGapPx = viewMode === 'spread' ? (isCompact ? 2 : 3) : 0;
+  const maxPerSheetW =
+    viewMode === 'spread' ? (availW - spineGapPx) / 2 : availW;
+
+  const fitByW = maxPerSheetW * opticalFactor;
+  const fitByH = availH * aspect * opticalFactor;
+  let sheetWidthPx = Math.min(fitByW, fitByH);
+  if (maxSheetWidthPx && maxSheetWidthPx > 0) {
+    sheetWidthPx = Math.min(sheetWidthPx, maxSheetWidthPx);
+  }
+  sheetWidthPx = Math.max(112, Math.round(sheetWidthPx));
+  const sheetHeightPx = Math.round(sheetWidthPx / aspect);
+
+  // Real-world perceived scale vs. 96 DPI physical page size (for quiet informative readout)
+  const physicalPxW = safePageW * 96;
+  const pct = Math.round((sheetWidthPx / Math.max(1, physicalPxW)) * 100);
+
+  return {
+    sheetWidthPx,
+    sheetHeightPx,
+    spineGapPx,
+    opticalScaleLabel: `${pct}%`,
+  };
+}
+
