@@ -9,6 +9,8 @@ import {
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
+  Check,
+  Copy,
   Crosshair,
   Download,
   GripHorizontal,
@@ -128,6 +130,28 @@ export function CoverAndSpecsView({
   const [linkAboutLayers, setLinkAboutLayers] = useState<boolean>(true);
   const [snapAxis, setSnapAxis] = useState<{ side: PanelSide; x: boolean; y: boolean } | null>(null);
   const [zoomPct, setZoomPct] = useState<number | null>(null); // null = Fit to container width (shows Back + Spine + Front on mobile!)
+  const [copiedSpecKey, setCopiedSpecKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const handleCopySpec = (key: string, value: string) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(value).catch(() => {});
+    }
+    setCopiedSpecKey(key);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedSpecKey(null), 1600);
+  };
+
+  const toPx300 = (inVal: number) => Math.round(inVal * 300);
+  const fmtPxPair = (w: number, h: number) =>
+    `${toPx300(w).toLocaleString()} × ${toPx300(h).toLocaleString()} px`;
+  const fmtInPair = (w: number, h: number) => `${w.toFixed(3)} × ${h.toFixed(3)}"`;
 
   const dragStateRef = useRef<{
     key: LayerKey;
@@ -518,6 +542,16 @@ export function CoverAndSpecsView({
 
   const backImgBox = computeCoverImageBox('back', backImgLayer.fit ?? 'cover', geom);
   const frontImgBox = computeCoverImageBox('front', frontImgLayer.fit ?? 'cover', geom);
+  const backBleedBox = computeCoverImageBox('back', 'cover', geom);
+  const backSafeBox = computeCoverImageBox('back', 'contain', geom);
+  const frontBleedBox = computeCoverImageBox('front', 'cover', geom);
+  const frontSafeBox = computeCoverImageBox('front', 'contain', geom);
+  const activeImgBox =
+    selectedLayer === 'backImage'
+      ? backImgBox
+      : selectedLayer === 'frontImage'
+      ? frontImgBox
+      : null;
 
   return (
     <main className="max-w-6xl mx-auto px-3 sm:px-5 md:px-8 py-5 sm:py-8 space-y-8 sm:space-y-10 overflow-x-hidden">
@@ -779,10 +813,19 @@ export function CoverAndSpecsView({
                       left: `${(safePadX / panelW) * 100}%`,
                       right: `${(safePadX / panelW) * 100}%`,
                     }}
-                    className="absolute border border-slate-200 rounded-xs pointer-events-none"
+                    className="absolute border border-slate-200 rounded-xs flex flex-col items-center justify-start pt-2 px-1 text-center pointer-events-none"
                   >
-                    <span className="absolute top-1.5 inset-x-0 text-center text-[8.5px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                    <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-slate-500">
                       Back Cover · Drop Image
+                    </span>
+                    <span className="font-mono text-[8.5px] font-semibold text-blue-700/85 mt-1 tabular-nums">
+                      {backBleedBox.w.toFixed(3)} × {backBleedBox.h.toFixed(3)}&quot;
+                    </span>
+                    <span className="font-mono text-[7.5px] text-slate-400 mt-0.5 tabular-nums">
+                      {fmtPxPair(backBleedBox.w, backBleedBox.h)} @ 300 DPI
+                    </span>
+                    <span className="font-mono text-[7px] text-slate-400 mt-0.5 tabular-nums">
+                      Trim {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
                     </span>
                   </div>
                 )}
@@ -979,8 +1022,14 @@ export function CoverAndSpecsView({
                     <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-blue-700/80">
                       Front Cover · Drop Image
                     </span>
-                    <span className="font-mono text-[8.5px] text-slate-400 mt-1 tabular-nums">
-                      {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
+                    <span className="font-mono text-[8.5px] font-semibold text-blue-700/85 mt-1 tabular-nums">
+                      {frontBleedBox.w.toFixed(3)} × {frontBleedBox.h.toFixed(3)}&quot;
+                    </span>
+                    <span className="font-mono text-[7.5px] text-slate-400 mt-0.5 tabular-nums">
+                      {fmtPxPair(frontBleedBox.w, frontBleedBox.h)} @ 300 DPI
+                    </span>
+                    <span className="font-mono text-[7px] text-slate-400 mt-0.5 tabular-nums">
+                      Trim {metrics.trimWidth.toFixed(2)} × {metrics.trimHeight.toFixed(2)}&quot;
                     </span>
                   </div>
                 )}
@@ -1374,6 +1423,17 @@ export function CoverAndSpecsView({
                 </div>
               </div>
 
+              {activeImgBox && (
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] bg-blue-50/70 border border-blue-200/80 text-blue-950 rounded-md px-3 py-1.5 font-mono tabular-nums">
+                  <span className="font-sans font-semibold text-blue-900">
+                    {selectedLayer === 'backImage' ? 'Back Art' : 'Front Art'} ({(activeLayout.fit ?? 'cover') === 'cover' ? 'Fill Bleed' : 'Fit Safe Inside'}):
+                  </span>
+                  <span className="font-semibold">{fmtInPair(activeImgBox.w, activeImgBox.h)}</span>
+                  <span className="text-blue-700">·</span>
+                  <span>{fmtPxPair(activeImgBox.w, activeImgBox.h)} @ 300 DPI</span>
+                </div>
+              )}
+
               <p className="text-[11px] text-slate-500 text-center">
                 <strong>Fit Safe Inside</strong> keeps your whole cover strictly inside the blue KDP safe border (no top/bottom cutoff). <strong>Fill Bleed</strong> extends background art out to the red trim/bleed edge. Guides are preview-only and never printed.
               </p>
@@ -1496,6 +1556,237 @@ export function CoverAndSpecsView({
               />
             </span>
           </div>
+        </div>
+      </section>
+
+      {/* Cover Artwork Dimensions Guide (Always Visible — Inches + 300 DPI Pixels) */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 flex items-center">
+              Cover Artwork Sizes (Back, Front &amp; Full Wrap)
+              <InfoTip
+                title="Exact Sizing for Back & Front Cover Art"
+                description="Use the Fill Bleed size when making background art in Canva, Photoshop, or AI tools so zero white edges appear after cutting. Always keep text and faces away from the 2.0 × 1.2 in barcode box on the back bottom-right."
+              />
+            </h2>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Exact canvas dimensions for{' '}
+              <strong className="font-semibold text-slate-900">
+                {metrics.trimWidth} × {metrics.trimHeight}&quot; {config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'}
+              </strong>{' '}
+              ({metrics.evenSpinePageCount} pp) at print-ready <strong>300 DPI</strong>.
+            </p>
+          </div>
+          <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+            Bleed / Wrap: {bleedWrap.toFixed(3)}&quot; · Spine: {spineW.toFixed(3)}&quot;
+            {hinge > 0 ? ` · Hinge: ${hinge.toFixed(3)}"` : ''}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          {[
+            {
+              key: 'back',
+              eyebrow: 'BACK COVER ART',
+              badge: (backImgLayer.fit ?? 'cover') === 'cover' ? 'Active: Fill Bleed' : 'Active: Fit Safe',
+              highlighted: true,
+              primaryIn: fmtInPair(backBleedBox.w, backBleedBox.h),
+              primaryPx: `${toPx300(backBleedBox.w)} × ${toPx300(backBleedBox.h)} px`,
+              primaryPxDisplay: fmtPxPair(backBleedBox.w, backBleedBox.h),
+              safeIn: fmtInPair(backSafeBox.w, backSafeBox.h),
+              safePx: fmtPxPair(backSafeBox.w, backSafeBox.h),
+              note: `Visible trim ${metrics.trimWidth.toFixed(2)} × ${metrics.trimHeight.toFixed(2)}" · keep bottom ${config.readingDirection === 'ltr' ? 'right' : 'left'} clear for 2.0×1.2" barcode.`,
+              onSelect: () => {
+                setSelectedLayer('backImage');
+                wrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              },
+              selectLabel: 'Highlight on wrap',
+            },
+            {
+              key: 'front',
+              eyebrow: 'FRONT COVER ART',
+              badge: (frontImgLayer.fit ?? 'cover') === 'cover' ? 'Active: Fill Bleed' : 'Active: Fit Safe',
+              highlighted: false,
+              primaryIn: fmtInPair(frontBleedBox.w, frontBleedBox.h),
+              primaryPx: `${toPx300(frontBleedBox.w)} × ${toPx300(frontBleedBox.h)} px`,
+              primaryPxDisplay: fmtPxPair(frontBleedBox.w, frontBleedBox.h),
+              safeIn: fmtInPair(frontSafeBox.w, frontSafeBox.h),
+              safePx: fmtPxPair(frontSafeBox.w, frontSafeBox.h),
+              note: `Visible trim ${metrics.trimWidth.toFixed(2)} × ${metrics.trimHeight.toFixed(2)}" · keep titles inside ${safePadX.toFixed(3)}" blue safe margin.`,
+              onSelect: () => {
+                setSelectedLayer('frontImage');
+                wrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              },
+              selectLabel: 'Highlight on wrap',
+            },
+            {
+              key: 'wrap',
+              eyebrow: 'FULL COVER WRAP (PDF)',
+              badge: `Spine ${spineW.toFixed(3)}"`,
+              highlighted: false,
+              primaryIn: fmtInPair(wrapW, wrapH),
+              primaryPx: `${toPx300(wrapW)} × ${toPx300(wrapH)} px`,
+              primaryPxDisplay: fmtPxPair(wrapW, wrapH),
+              safeIn: `${barcodeW.toFixed(3)} × ${barcodeH.toFixed(3)}"`,
+              safePx: fmtPxPair(barcodeW, barcodeH),
+              isWrapCard: true,
+              note: `Combined Back + ${hinge > 0 ? 'Hinges + ' : ''}Spine (${spineW.toFixed(3)}") + Front + outer ${bleedWrap.toFixed(3)}" ${config.binding === 'hardcover' ? 'wrap flap' : 'bleed'}.`,
+              onSelect: undefined,
+              selectLabel: undefined,
+            },
+          ].map((card) => {
+            const pxCopied = copiedSpecKey === `${card.key}-px`;
+            const inCopied = copiedSpecKey === `${card.key}-in`;
+            return (
+              <div
+                key={card.key}
+                className={`bg-white rounded-md p-4 flex flex-col justify-between gap-3 border ${
+                  card.highlighted
+                    ? 'border-blue-600/70 ring-1 ring-blue-600/15'
+                    : 'border-slate-200'
+                }`}
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`font-mono text-[10px] font-bold tracking-wider ${
+                        card.highlighted ? 'text-blue-700' : 'text-slate-500'
+                      }`}
+                    >
+                      {card.eyebrow}
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded tabular-nums whitespace-nowrap">
+                      {card.badge}
+                    </span>
+                  </div>
+
+                  <div>
+                    <p className="font-mono text-lg font-bold text-slate-900 tabular-nums leading-tight">
+                      {card.primaryIn}
+                    </p>
+                    <p className="font-mono text-xs text-blue-700 font-semibold tabular-nums mt-0.5">
+                      {card.primaryPxDisplay}{' '}
+                      <span className="text-[10px] font-normal text-slate-500">@ 300 DPI</span>
+                    </p>
+                  </div>
+
+                  <div className="border-t border-slate-100 pt-2 space-y-1 text-[11px] font-mono tabular-nums">
+                    <div className="flex items-center justify-between gap-2 text-slate-600">
+                      <span className="font-sans">
+                        {card.isWrapCard ? 'Barcode keep-out' : 'Fit Safe Inside'}
+                      </span>
+                      <span className="text-slate-900 font-medium">{card.safeIn}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-slate-500 text-[10.5px]">
+                      <span className="font-sans">
+                        {card.isWrapCard ? 'Keep-out (300 DPI)' : 'Safe (300 DPI)'}
+                      </span>
+                      <span>{card.safePx}</span>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-slate-500 leading-snug">{card.note}</p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => handleCopySpec(`${card.key}-px`, card.primaryPx)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded transition-colors whitespace-nowrap"
+                  >
+                    {pxCopied ? (
+                      <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    {pxCopied ? 'Copied px' : 'Copy px'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleCopySpec(`${card.key}-in`, card.primaryIn)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded transition-colors whitespace-nowrap"
+                  >
+                    {inCopied ? (
+                      <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                    )}
+                    {inCopied ? 'Copied in' : 'Copy in'}
+                  </button>
+                  {card.onSelect && (
+                    <button
+                      type="button"
+                      onClick={card.onSelect}
+                      className="ml-auto text-[10.5px] font-semibold text-blue-700 hover:text-blue-900 whitespace-nowrap"
+                    >
+                      {card.selectLabel}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Exact Breakdown Table for Back Art / Front Art / Barcode Clearance */}
+        <div className="bg-white border border-slate-200 rounded-md overflow-x-auto">
+          <table className="w-full text-xs min-w-[560px]">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th className="text-left py-2 px-4 font-semibold">Artwork Zone</th>
+                <th className="text-right py-2 px-4 font-semibold">Width × Height (in)</th>
+                <th className="text-right py-2 px-4 font-semibold">300 DPI Pixels</th>
+                <th className="text-left py-2 px-4 font-semibold">What It Covers</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 tabular-nums font-mono">
+              <tr className="bg-blue-50/40">
+                <td className="py-2 px-4 font-sans font-semibold text-slate-900">Back Cover Art (Fill Bleed)</td>
+                <td className="py-2 px-4 text-right text-slate-900 font-semibold">{fmtInPair(backBleedBox.w, backBleedBox.h)}</td>
+                <td className="py-2 px-4 text-right text-blue-800 font-semibold">{fmtPxPair(backBleedBox.w, backBleedBox.h)}</td>
+                <td className="py-2 px-4 font-sans text-slate-600">
+                  Outer {bleedWrap.toFixed(3)}&quot; {config.binding === 'hardcover' ? 'wrap' : 'bleed'} + full back panel up to {hinge > 0 ? 'hinge' : 'spine'}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 font-sans text-slate-700">Back Cover Art (Fit Safe Inside)</td>
+                <td className="py-2 px-4 text-right text-slate-900">{fmtInPair(backSafeBox.w, backSafeBox.h)}</td>
+                <td className="py-2 px-4 text-right text-slate-700">{fmtPxPair(backSafeBox.w, backSafeBox.h)}</td>
+                <td className="py-2 px-4 font-sans text-slate-600">Centered illustration strictly inside {safePadX.toFixed(3)}&quot; safe margins</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 font-sans text-slate-700">Front Cover Art (Fill Bleed)</td>
+                <td className="py-2 px-4 text-right text-slate-900">{fmtInPair(frontBleedBox.w, frontBleedBox.h)}</td>
+                <td className="py-2 px-4 text-right text-slate-700">{fmtPxPair(frontBleedBox.w, frontBleedBox.h)}</td>
+                <td className="py-2 px-4 font-sans text-slate-600">
+                  {hinge > 0 ? 'Hinge' : 'Spine'} to outer {bleedWrap.toFixed(3)}&quot; {config.binding === 'hardcover' ? 'wrap' : 'bleed'} edge
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 font-sans text-slate-700">Visible Panel (Trim Size)</td>
+                <td className="py-2 px-4 text-right text-slate-900">{fmtInPair(metrics.trimWidth, metrics.trimHeight)}</td>
+                <td className="py-2 px-4 text-right text-slate-700">{fmtPxPair(metrics.trimWidth, metrics.trimHeight)}</td>
+                <td className="py-2 px-4 font-sans text-slate-600">Final printed front or back face after trimming</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 font-sans text-slate-700">Spine Width</td>
+                <td className="py-2 px-4 text-right text-slate-900">{spineW.toFixed(3)} × {metrics.trimHeight.toFixed(3)}&quot;</td>
+                <td className="py-2 px-4 text-right text-slate-700">{fmtPxPair(spineW, metrics.trimHeight)}</td>
+                <td className="py-2 px-4 font-sans text-slate-600">
+                  {metrics.evenSpinePageCount >= 80 ? 'Eligible for spine text' : 'Under 80 pp — leave spine blank'}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-4 font-sans text-slate-700">Barcode Keep-Out (Back)</td>
+                <td className="py-2 px-4 text-right text-slate-900">{fmtInPair(barcodeW, barcodeH)}</td>
+                <td className="py-2 px-4 text-right text-slate-700">{fmtPxPair(barcodeW, barcodeH)}</td>
+                <td className="py-2 px-4 font-sans text-slate-600">
+                  0.25&quot; from bottom &amp; {config.readingDirection === 'ltr' ? (hinge > 0 ? 'left hinge' : 'spine') : 'outer left edge'} (keep text clear)
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
