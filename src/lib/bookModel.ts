@@ -100,35 +100,245 @@ export interface CustomIndexEntry {
   note?: string;
 }
 
-export const FONT_FAMILY_OPTIONS: Array<{
+export type FontFamilyCategory =
+  | 'Classic Serifs'
+  | 'Modern Sans'
+  | 'Display & Kids'
+  | 'Handwritten & Script'
+  | 'Monospace';
+
+export interface FontFamilyOption {
   id: FontFamilyId;
   label: string;
   shortLabel: string;
+  category: FontFamilyCategory;
   pdfFont: 'times' | 'helvetica' | 'courier';
   cssStack: string;
-}> = [
+  /** Primary Google Font family name used to preload font weights before 300 DPI PDF export. */
+  loadName: string;
+}
+
+export const FONT_FAMILY_OPTIONS: FontFamilyOption[] = [
+  // Classic Serifs
   {
     id: 'serif',
-    label: 'Classic Book Serif',
-    shortLabel: 'Serif',
+    label: 'Classic Book Serif (EB Garamond)',
+    shortLabel: 'Garamond',
+    category: 'Classic Serifs',
     pdfFont: 'times',
-    cssStack: '"Times New Roman", Georgia, Cambria, serif',
+    cssStack: '"EB Garamond", "Times New Roman", Georgia, serif',
+    loadName: 'EB Garamond',
   },
+  {
+    id: 'merriweather',
+    label: 'Merriweather (Warm Editorial)',
+    shortLabel: 'Merriweather',
+    category: 'Classic Serifs',
+    pdfFont: 'times',
+    cssStack: '"Merriweather", Georgia, serif',
+    loadName: 'Merriweather',
+  },
+  {
+    id: 'lora',
+    label: 'Lora (Literary Novel)',
+    shortLabel: 'Lora',
+    category: 'Classic Serifs',
+    pdfFont: 'times',
+    cssStack: '"Lora", Georgia, serif',
+    loadName: 'Lora',
+  },
+  {
+    id: 'playfair',
+    label: 'Playfair Display (Luxury Cover)',
+    shortLabel: 'Playfair',
+    category: 'Classic Serifs',
+    pdfFont: 'times',
+    cssStack: '"Playfair Display", Georgia, serif',
+    loadName: 'Playfair Display',
+  },
+  {
+    id: 'libre_baskerville',
+    label: 'Libre Baskerville (Traditional Print)',
+    shortLabel: 'Baskerville',
+    category: 'Classic Serifs',
+    pdfFont: 'times',
+    cssStack: '"Libre Baskerville", Georgia, serif',
+    loadName: 'Libre Baskerville',
+  },
+  {
+    id: 'crimson',
+    label: 'Crimson Pro (Fine Publishing)',
+    shortLabel: 'Crimson',
+    category: 'Classic Serifs',
+    pdfFont: 'times',
+    cssStack: '"Crimson Pro", Georgia, serif',
+    loadName: 'Crimson Pro',
+  },
+  {
+    id: 'cormorant',
+    label: 'Cormorant Garamond (Elegant Classic)',
+    shortLabel: 'Cormorant',
+    category: 'Classic Serifs',
+    pdfFont: 'times',
+    cssStack: '"Cormorant Garamond", Georgia, serif',
+    loadName: 'Cormorant Garamond',
+  },
+  // Modern Sans
   {
     id: 'sans',
-    label: 'Clean Modern Sans',
-    shortLabel: 'Sans',
+    label: 'Clean Modern Sans (Plus Jakarta)',
+    shortLabel: 'Jakarta',
+    category: 'Modern Sans',
     pdfFont: 'helvetica',
     cssStack: '"Plus Jakarta Sans", Helvetica, Arial, sans-serif',
+    loadName: 'Plus Jakarta Sans',
   },
   {
+    id: 'inter',
+    label: 'Inter (Sharp Neutral)',
+    shortLabel: 'Inter',
+    category: 'Modern Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"Inter", Helvetica, Arial, sans-serif',
+    loadName: 'Inter',
+  },
+  {
+    id: 'dm_sans',
+    label: 'DM Sans (Friendly Editorial)',
+    shortLabel: 'DM Sans',
+    category: 'Modern Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"DM Sans", Helvetica, Arial, sans-serif',
+    loadName: 'DM Sans',
+  },
+  {
+    id: 'montserrat',
+    label: 'Montserrat (Bold Title & Spine)',
+    shortLabel: 'Montserrat',
+    category: 'Modern Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"Montserrat", Helvetica, Arial, sans-serif',
+    loadName: 'Montserrat',
+  },
+  {
+    id: 'oswald',
+    label: 'Oswald (Tall Impact Spine)',
+    shortLabel: 'Oswald',
+    category: 'Modern Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"Oswald", Helvetica, Arial, sans-serif',
+    loadName: 'Oswald',
+  },
+  {
+    id: 'nunito',
+    label: 'Nunito (Soft Rounded Kids)',
+    shortLabel: 'Nunito',
+    category: 'Modern Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"Nunito", Helvetica, Arial, sans-serif',
+    loadName: 'Nunito',
+  },
+  {
+    id: 'lato',
+    label: 'Lato (Warm Humanist)',
+    shortLabel: 'Lato',
+    category: 'Modern Sans',
+    pdfFont: 'helvetica',
+    cssStack: '"Lato", Helvetica, Arial, sans-serif',
+    loadName: 'Lato',
+  },
+  // Display & Kids
+  {
+    id: 'fredoka',
+    label: 'Fredoka (Playful Kids Story)',
+    shortLabel: 'Fredoka',
+    category: 'Display & Kids',
+    pdfFont: 'helvetica',
+    cssStack: '"Fredoka", "Nunito", sans-serif',
+    loadName: 'Fredoka',
+  },
+  {
+    id: 'baloo',
+    label: 'Baloo 2 (Chunky Picture Book)',
+    shortLabel: 'Baloo 2',
+    category: 'Display & Kids',
+    pdfFont: 'helvetica',
+    cssStack: '"Baloo 2", "Nunito", sans-serif',
+    loadName: 'Baloo 2',
+  },
+  {
+    id: 'abril',
+    label: 'Abril Fatface (Vintage Poster)',
+    shortLabel: 'Abril',
+    category: 'Display & Kids',
+    pdfFont: 'times',
+    cssStack: '"Abril Fatface", Georgia, serif',
+    loadName: 'Abril Fatface',
+  },
+  {
+    id: 'cinzel',
+    label: 'Cinzel (Regal Engraved Caps)',
+    shortLabel: 'Cinzel',
+    category: 'Display & Kids',
+    pdfFont: 'times',
+    cssStack: '"Cinzel", Georgia, serif',
+    loadName: 'Cinzel',
+  },
+  // Handwritten & Script
+  {
+    id: 'caveat',
+    label: 'Caveat (Handwritten Journal)',
+    shortLabel: 'Caveat',
+    category: 'Handwritten & Script',
+    pdfFont: 'times',
+    cssStack: '"Caveat", cursive',
+    loadName: 'Caveat',
+  },
+  {
+    id: 'dancing',
+    label: 'Dancing Script (Flowing Cursive)',
+    shortLabel: 'Dancing',
+    category: 'Handwritten & Script',
+    pdfFont: 'times',
+    cssStack: '"Dancing Script", cursive',
+    loadName: 'Dancing Script',
+  },
+  {
+    id: 'pacifico',
+    label: 'Pacifico (Retro Brush Script)',
+    shortLabel: 'Pacifico',
+    category: 'Handwritten & Script',
+    pdfFont: 'times',
+    cssStack: '"Pacifico", cursive',
+    loadName: 'Pacifico',
+  },
+  // Monospace
+  {
     id: 'mono',
-    label: 'Typewriter Mono',
+    label: 'Typewriter Mono (JetBrains)',
     shortLabel: 'Mono',
+    category: 'Monospace',
     pdfFont: 'courier',
     cssStack: '"JetBrains Mono", "Courier New", monospace',
+    loadName: 'JetBrains Mono',
   },
 ];
+
+export const FONT_FAMILY_GROUPS: Array<{
+  category: FontFamilyCategory;
+  options: FontFamilyOption[];
+}> = (
+  [
+    'Classic Serifs',
+    'Modern Sans',
+    'Display & Kids',
+    'Handwritten & Script',
+    'Monospace',
+  ] as FontFamilyCategory[]
+).map((category) => ({
+  category,
+  options: FONT_FAMILY_OPTIONS.filter((f) => f.category === category),
+}));
 
 export const TEXT_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
   { hex: '#0f172a', label: 'Ink Black' },
@@ -140,13 +350,22 @@ export const TEXT_COLOR_SWATCHES: Array<{ hex: string; label: string }> = [
 ];
 
 export function getPdfFontFamily(font?: FontFamilyId): 'times' | 'helvetica' | 'courier' {
-  if (font === 'times' as unknown as FontFamilyId || font === 'serif') return 'times';
-  if (font === 'mono') return 'courier';
-  return 'helvetica';
+  if (font === ('times' as unknown as FontFamilyId)) return 'times';
+  return FONT_FAMILY_OPTIONS.find((f) => f.id === (font ?? 'sans'))?.pdfFont ?? 'helvetica';
 }
 
 export function getCssFontFamily(font?: FontFamilyId): string {
-  return FONT_FAMILY_OPTIONS.find((f) => f.id === (font ?? 'sans'))?.cssStack ?? FONT_FAMILY_OPTIONS[1].cssStack;
+  return (
+    FONT_FAMILY_OPTIONS.find((f) => f.id === (font ?? 'sans'))?.cssStack ??
+    FONT_FAMILY_OPTIONS.find((f) => f.id === 'sans')!.cssStack
+  );
+}
+
+export function getFontLoadName(font?: FontFamilyId): string {
+  return (
+    FONT_FAMILY_OPTIONS.find((f) => f.id === (font ?? 'sans'))?.loadName ??
+    'Plus Jakarta Sans'
+  );
 }
 
 export function hexToRgbTuple(hex?: string): [number, number, number] {

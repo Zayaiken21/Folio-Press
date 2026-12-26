@@ -27,7 +27,29 @@ export type BackDesignId =
   | 'rays'
   | 'custom_image';
 
-export type FontFamilyId = 'serif' | 'sans' | 'mono';
+export type FontFamilyId =
+  | 'serif'
+  | 'merriweather'
+  | 'lora'
+  | 'playfair'
+  | 'libre_baskerville'
+  | 'crimson'
+  | 'cormorant'
+  | 'sans'
+  | 'inter'
+  | 'dm_sans'
+  | 'montserrat'
+  | 'oswald'
+  | 'nunito'
+  | 'lato'
+  | 'fredoka'
+  | 'baloo'
+  | 'abril'
+  | 'cinzel'
+  | 'caveat'
+  | 'dancing'
+  | 'pacifico'
+  | 'mono';
 
 export type TextAlignMode = 'left' | 'center' | 'right';
 

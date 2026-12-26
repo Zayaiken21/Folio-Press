@@ -40,11 +40,10 @@ import {
   type CoverImageLayer,
   type CoverSpineState,
   type CoverTextBackdropStyle,
-  type FontFamilyId,
   type KdpMetrics,
   type OverlayImageItem,
 } from '../lib/kdpSpecs';
-import { FONT_FAMILY_OPTIONS, formatAuthorByline, getCssFontFamily } from '../lib/bookModel';
+import { formatAuthorByline, getCssFontFamily } from '../lib/bookModel';
 import {
   COVER_BACKDROP_OPTIONS,
   SPINE_BG_SWATCHES,
@@ -62,6 +61,7 @@ import {
   sampleCoverEdgeGradient,
   sampleCoverPaletteForSpine,
 } from '../lib/coverStyle';
+import { FontFamilySelect } from './FontFamilySelect';
 import { InfoTip } from './InfoTip';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
 import { OverlayImagesPanel } from './OverlayImagesPanel';
@@ -1870,17 +1870,12 @@ export function CoverAndSpecsView({
 
                     <label className="space-y-1">
                       <span className="text-[10.5px] font-semibold text-slate-600">Spine Font</span>
-                      <select
+                      <FontFamilySelect
+                        ariaLabel="Spine font family"
                         value={spineCfg.fontFamily}
-                        onChange={(e) => patchSpine({ fontFamily: e.target.value as FontFamilyId })}
-                        className="w-full h-8 px-2 bg-white border border-slate-300 rounded text-xs"
-                      >
-                        {FONT_FAMILY_OPTIONS.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(fontFamily) => patchSpine({ fontFamily })}
+                        className="w-full h-8 px-2 bg-white border border-slate-300 rounded text-xs text-slate-800"
+                      />
                     </label>
 
                     <div className="space-y-1">
@@ -2232,20 +2227,12 @@ export function CoverAndSpecsView({
 
                 <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 shrink-0">
                   <span className="font-medium whitespace-nowrap">Cover Font</span>
-                  <select
-                    aria-label="Cover font family"
+                  <FontFamilySelect
+                    ariaLabel="Cover font family"
                     value={config.coverFontFamily ?? 'serif'}
-                    onChange={(e) =>
-                      onUpdateConfig({ coverFontFamily: e.target.value as FontFamilyId })
-                    }
-                    className="h-7 px-2 text-[11px] font-medium bg-white border border-slate-300 rounded text-slate-800"
-                  >
-                    {FONT_FAMILY_OPTIONS.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(coverFontFamily) => onUpdateConfig({ coverFontFamily })}
+                    className="h-7 px-2 text-[11px] font-medium bg-white border border-slate-300 rounded text-slate-800 max-w-[205px]"
+                  />
                 </label>
 
                 <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 shrink-0">

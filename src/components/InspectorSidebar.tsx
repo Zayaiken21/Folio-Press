@@ -51,7 +51,6 @@ import {
 } from '../lib/kdpSpecs';
 import {
   BACK_DESIGN_OPTIONS,
-  FONT_FAMILY_OPTIONS,
   INDEX_STYLE_OPTIONS,
   TEXT_COLOR_SWATCHES,
   computeIndexEntries,
@@ -66,6 +65,7 @@ import {
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 import { shiftRangesForTextEdit } from '../lib/inlineText';
+import { FontFamilySelect } from './FontFamilySelect';
 import { InfoTip } from './InfoTip';
 import { OverlayImagesPanel } from './OverlayImagesPanel';
 
@@ -978,20 +978,12 @@ export function InspectorSidebar({
                     description="Sets the default font for titles, story text, and captions. Override any single page under Selected Page."
                   />
                 </div>
-                <select
+                <FontFamilySelect
                   id="default-book-font"
                   value={config.defaultFontFamily ?? (config.formatType === 'regular' ? 'serif' : 'sans')}
-                  onChange={(e) =>
-                    onUpdateConfig({ defaultFontFamily: e.target.value as FontFamilyId })
-                  }
+                  onChange={(fontFamily) => onUpdateConfig({ defaultFontFamily: fontFamily })}
                   className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
-                >
-                  {FONT_FAMILY_OPTIONS.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               {onToggleIndexPage && (
@@ -1824,18 +1816,12 @@ export function InspectorSidebar({
                       <span className="text-xs font-semibold text-slate-900">Font &amp; Text Style</span>
                     </div>
 
-                    <select
-                      aria-label="Page font family"
+                    <FontFamilySelect
+                      ariaLabel="Page font family"
                       value={typo.fontFamily}
-                      onChange={(e) => patchTypo({ fontFamily: e.target.value as FontFamilyId })}
-                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md"
-                    >
-                      {FONT_FAMILY_OPTIONS.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.label}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(fontFamily) => patchTypo({ fontFamily })}
+                      className="w-full h-8 px-2 text-xs bg-white border border-slate-300 rounded-md text-slate-800"
+                    />
 
                     <div className="grid grid-cols-2 gap-2">
                       <label className="text-[10.5px] text-slate-600">

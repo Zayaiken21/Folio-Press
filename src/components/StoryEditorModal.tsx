@@ -19,9 +19,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { BookConfig, FontFamilyId, KdpMetrics, TextAlignMode } from '../lib/kdpSpecs';
+import type { BookConfig, KdpMetrics, TextAlignMode } from '../lib/kdpSpecs';
 import {
-  FONT_FAMILY_OPTIONS,
   TEXT_COLOR_SWATCHES,
   getCssFontFamily,
   resolvePageTypography,
@@ -35,6 +34,7 @@ import {
   scaleSizesInRange,
   type TextStyleRange,
 } from '../lib/inlineText';
+import { FontFamilySelect } from './FontFamilySelect';
 import { PageSheet } from './PageSheet';
 import {
   RichStoryEditor,
@@ -550,18 +550,12 @@ export function StoryEditorModal({
               {/* Collapsible Style Toolbar */}
               {showFormatPanel && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <select
-                    aria-label="Font family"
+                  <FontFamilySelect
+                    ariaLabel="Font family"
                     value={typo.fontFamily}
-                    onChange={(e) => patchTypo({ fontFamily: e.target.value as FontFamilyId })}
-                    className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-800"
-                  >
-                    {FONT_FAMILY_OPTIONS.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(fontFamily) => patchTypo({ fontFamily })}
+                    className="h-8 px-2 text-xs font-medium bg-white border border-slate-300 rounded-md text-slate-800 max-w-[230px]"
+                  />
 
                   <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
                     <span>Title</span>

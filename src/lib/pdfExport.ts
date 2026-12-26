@@ -7,6 +7,7 @@ import {
   type CoverTextBackdropStyle,
   type CutLineStyle,
   type CutLineWeight,
+  type FontFamilyId,
   type KdpMetrics,
   type OverlayImageItem,
 } from './kdpSpecs';
@@ -19,6 +20,7 @@ import {
   formatAuthorByline,
   getCssFontFamily,
   getDefaultIndexHeading,
+  getFontLoadName,
   getRunningChapterHeaderText,
   isDuplicateChapterHeading,
   isReservedBarcodeLeaf,
@@ -48,13 +50,30 @@ import {
   type InlineTextStyle,
 } from './inlineText';
 
-async function waitForFonts(): Promise<void> {
-  if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // ignore font loading timeout/error in restricted environments
+async function waitForFonts(fontIds?: Array<FontFamilyId | undefined>): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts) return;
+  try {
+    const names = new Set<string>();
+    for (const id of fontIds ?? []) {
+      if (id) names.add(getFontLoadName(id));
     }
+    if (names.size > 0 && typeof document.fonts.load === 'function') {
+      const loaders: Array<Promise<unknown>> = [];
+      for (const name of names) {
+        loaders.push(document.fonts.load(`400 16px "${name}"`).catch(() => undefined));
+        loaders.push(document.fonts.load(`700 16px "${name}"`).catch(() => undefined));
+        loaders.push(document.fonts.load(`italic 400 16px "${name}"`).catch(() => undefined));
+      }
+      await Promise.race([
+        Promise.all(loaders),
+        new Promise((resolve) => setTimeout(resolve, 2500)),
+      ]);
+    }
+    if (document.fonts.ready) {
+      await document.fonts.ready;
+    }
+  } catch {
+    // ignore font loading timeout/error in restricted environments
   }
 }
 
@@ -986,8 +1005,16 @@ export async function exportKdpPdf(
     throw new Error('Add at least one page before exporting a PDF.');
   }
 
-  // Ensure web fonts (Bricolage Grotesque, Plus Jakarta Sans, JetBrains Mono) are ready before baking text to 300 DPI images
-  await waitForFonts();
+  // Ensure all used Google Fonts are loaded before baking text to 300 DPI images
+  const usedInteriorFonts: Array<FontFamilyId | undefined> = [
+    config.defaultFontFamily,
+    config.coverFontFamily,
+    'serif',
+    'sans',
+    'mono',
+    ...sequence.map((p) => p.item.typography?.fontFamily),
+  ];
+  await waitForFonts(usedInteriorFonts);
 
   const pdf = new jsPDF({
     orientation: metrics.pdfWidth > metrics.pdfHeight ? 'landscape' : 'portrait',
@@ -2655,7 +2682,13 @@ export async function exportKdpCoverWrapPdf(
     pageCountOverride?: number;
   } = {}
 ): Promise<void> {
-  await waitForFonts();
+  await waitForFonts([
+    config.coverFontFamily,
+    config.coverDesigner?.spine?.fontFamily,
+    config.defaultFontFamily,
+    'serif',
+    'sans',
+  ]);
   const geom = computeCoverGeometry(config, metrics);
   const {
     wrapW,
