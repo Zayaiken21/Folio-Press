@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -64,11 +64,18 @@ export function PromptStudioView({
   const [ageBand, setAgeBand] = useState<AgeBandId>('4-7');
   const [interiorCount, setInteriorCount] = useState<number>(104);
   const [mixWeights, setMixWeights] = useState({
-    cutout: 30,
-    coloring: 30,
-    cutAndColor: 25,
+    cutout: 0,
+    coloring: 35,
+    cutAndColor: 50,
     activity: 15,
   });
+
+  useEffect(() => {
+    setBookTitle(config.title || 'My Cutout & Coloring Adventure');
+  }, [config.title]);
+
+  const totalMixWeight =
+    mixWeights.cutout + mixWeights.coloring + mixWeights.cutAndColor + mixWeights.activity;
 
   const [history, setHistory] = useState<PromptPackRecord[]>(() => loadPromptHistory());
   const [pack, setPack] = useState<PromptPackResult | null>(null);
@@ -165,10 +172,11 @@ export function PromptStudioView({
   }, [pack, filter, search]);
 
   const badgeStyle = (type: string) => {
-    if (type === 'cover') return 'bg-slate-900 text-white';
-    if (type === 'cutout') return 'bg-blue-700 text-white';
+    if (type === 'cover') return 'bg-gradient-to-r from-slate-900 to-indigo-950 text-white';
+    if (type === 'cutout') return 'bg-gradient-to-r from-blue-700 to-indigo-700 text-white';
     if (type === 'coloring') return 'bg-amber-100 text-amber-900 border border-amber-200';
-    if (type === 'cutout_and_color') return 'bg-emerald-100 text-emerald-900 border border-emerald-200';
+    if (type === 'cutout_and_color')
+      return 'bg-gradient-to-r from-pink-100 to-blue-100 text-indigo-950 border border-pink-300/80';
     return 'bg-slate-200 text-slate-800';
   };
 
@@ -192,7 +200,7 @@ export function PromptStudioView({
         <button
           type="button"
           onClick={handleGenerate}
-          className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md whitespace-nowrap shrink-0"
+          className="fp-glow-btn inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white rounded-md whitespace-nowrap shrink-0"
         >
           <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
           {pack ? 'Generate Different Book Pack' : 'Generate Unique Prompt Pack'}
@@ -200,7 +208,7 @@ export function PromptStudioView({
       </div>
 
       {/* Controls */}
-      <section className="bg-white border border-slate-200 rounded-md p-5 space-y-5">
+      <section className="fp-3d-card bg-white/90 backdrop-blur-sm border border-indigo-200/70 rounded-xl p-5 space-y-5 shadow-sm">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="md:col-span-2">
             <label className="block text-xs font-semibold text-slate-700 mb-1">Book Title</label>
@@ -293,13 +301,55 @@ export function PromptStudioView({
         </div>
 
         {/* Activity Mix Sliders */}
-        <div className="pt-3 border-t border-slate-100">
-          <p className="text-xs font-semibold text-slate-900 mb-3">
-            Activity Mix (Cutouts + Coloring + Cut &amp; Color + Puzzles)
-          </p>
+        <div className="pt-3 border-t border-indigo-100/80 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-slate-900">
+                Activity Mix (0% strictly means zero pages of that type)
+              </p>
+              <p className="text-[10.5px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                Mix Total: {totalMixWeight}%
+                {totalMixWeight === 0
+                  ? ' · Will default to 100% Cut & Color'
+                  : totalMixWeight !== 100
+                  ? ' · Auto-normalized proportionally'
+                  : ' · Exact'}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                {
+                  label: '100% Cut & Color',
+                  weights: { cutout: 0, coloring: 0, cutAndColor: 100, activity: 0 },
+                },
+                {
+                  label: 'Color + Cut & Color',
+                  weights: { cutout: 0, coloring: 50, cutAndColor: 50, activity: 0 },
+                },
+                {
+                  label: 'No Cutout Mix',
+                  weights: { cutout: 0, coloring: 35, cutAndColor: 45, activity: 20 },
+                },
+                {
+                  label: 'All 4 Balanced',
+                  weights: { cutout: 25, coloring: 25, cutAndColor: 25, activity: 25 },
+                },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => setMixWeights(preset.weights)}
+                  className="px-2.5 py-1 text-[10.5px] font-semibold rounded-md border border-indigo-200/80 bg-indigo-50/50 text-indigo-900 hover:bg-pink-50 hover:border-pink-300 transition-colors whitespace-nowrap"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { key: 'cutout' as const, label: 'Cutout Sheets', icon: Scissors },
+              { key: 'cutout' as const, label: 'Cutout Only', icon: Scissors },
               { key: 'coloring' as const, label: 'Coloring Pages', icon: Palette },
               { key: 'cutAndColor' as const, label: 'Cut & Color', icon: Sparkles },
               { key: 'activity' as const, label: 'Puzzle & Color', icon: Layers },
@@ -307,23 +357,30 @@ export function PromptStudioView({
               <div key={key} className="space-y-1">
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                    <Icon className="w-3 h-3 text-slate-500" aria-hidden="true" />
+                    <Icon
+                      className={`w-3 h-3 ${mixWeights[key] === 0 ? 'text-slate-300' : 'text-pink-600'}`}
+                      aria-hidden="true"
+                    />
                     {label}
                   </span>
-                  <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                  <span
+                    className={`font-mono font-semibold tabular-nums ${
+                      mixWeights[key] === 0 ? 'text-slate-400' : 'text-blue-700'
+                    }`}
+                  >
                     {mixWeights[key]}%
                   </span>
                 </div>
                 <input
                   type="range"
                   min={0}
-                  max={60}
+                  max={100}
                   step={5}
                   value={mixWeights[key]}
                   onChange={(e) =>
                     setMixWeights((prev) => ({ ...prev, [key]: Number(e.target.value) }))
                   }
-                  className="w-full accent-blue-700"
+                  className="w-full accent-pink-500"
                 />
               </div>
             ))}
@@ -335,25 +392,31 @@ export function PromptStudioView({
       {pack && (
         <section className="space-y-5">
           {/* Action & Uniqueness Bar */}
-          <div className="bg-slate-900 text-white rounded-md p-5 space-y-4">
+          <div className="fp-glow-panel text-white rounded-xl p-5 space-y-4 border border-white/10">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 font-mono text-[10.5px] font-semibold">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-blue-100/90">
+                  <span>
                     {pack.repeatedFromLastBook === 0
                       ? '0 repeats vs. last book'
                       : `${pack.repeatedFromLastBook} reused from last book`}
                   </span>
-                  <span className="text-[11px] text-slate-300 font-mono">
-                    Seed #{pack.seed.toString(36).toUpperCase().slice(0, 6)}
-                  </span>
+                  <span aria-hidden="true" className="text-pink-300/70">·</span>
+                  <span>Seed #{pack.seed.toString(36).toUpperCase().slice(0, 6)}</span>
                 </div>
                 <h2 className="font-display text-lg font-bold mt-1.5">
                   {pack.bookTitle} — {pack.interiorCount} Interior Prompts + 2 Covers
                 </h2>
                 {counts && (
-                  <p className="text-[11px] text-slate-300 mt-0.5 font-mono">
-                    {counts.cutout} Cutout · {counts.coloring} Coloring · {counts.cutAndColor} Cut &amp; Color · {counts.activity} Activity
+                  <p className="text-[11px] text-pink-100/90 mt-0.5 font-mono tabular-nums">
+                    {[
+                      counts.cutout > 0 ? `${counts.cutout} Cutout` : null,
+                      counts.coloring > 0 ? `${counts.coloring} Coloring` : null,
+                      counts.cutAndColor > 0 ? `${counts.cutAndColor} Cut & Color` : null,
+                      counts.activity > 0 ? `${counts.activity} Activity` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 )}
               </div>
@@ -468,7 +531,7 @@ export function PromptStudioView({
             {filteredPages.map((item) => {
               const rowKey = `${item.role}-${item.index}-${item.title}`;
               return (
-                <div key={rowKey} className="p-4 flex flex-col md:flex-row md:items-start gap-3">
+                <div key={rowKey} className="p-4 flex flex-col md:flex-row md:items-start gap-3 hover:bg-gradient-to-r hover:from-blue-50/40 hover:to-pink-50/40 transition-colors">
                   <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span

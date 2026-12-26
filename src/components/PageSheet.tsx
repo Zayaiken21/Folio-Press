@@ -337,7 +337,7 @@ export function PageSheet({
         );
       })()}
 
-      {/* Index / Table of Contents / Glossary Page (auto-calculates live PDF page ranges) */}
+      {/* Index / Table of Contents / Glossary Page (auto-calculates live PDF page numbers) */}
       {page.item.kind === 'index' && (() => {
         const entries = computeAllIndexRows(page.item, sequence);
         const heading = (page.item.title || getDefaultIndexHeading(page.item.indexStyle)).trim();
@@ -935,9 +935,7 @@ export function PageSheet({
           {(renderCutoutCaption || renderStoryCaption) && (
             <div
               style={{
-                bottom: renderStoryCaption
-                  ? bottomPx + (config.showPageNumbers ? 0.28 : 0.08) * scale
-                  : bottomPx + 0.08 * scale,
+                bottom: bottomPx + (pageNumberReserveIn > 0 ? pageNumberReserveIn : 0.08) * scale,
                 left: renderStoryCaption ? safeLeftPx + 4 : boxLeftPx + 2,
                 width: renderStoryCaption
                   ? Math.max(0, widthPx - safeLeftPx - safeRightPx - 8)

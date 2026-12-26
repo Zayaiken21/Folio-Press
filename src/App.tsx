@@ -12,12 +12,10 @@ import { StoryEditorModal } from './components/StoryEditorModal';
 import { TearOutGallery } from './components/TearOutGallery';
 import { TopBar, type StudioView } from './components/TopBar';
 import {
-  BOOK_FORMAT_PRESETS,
   DEFAULT_BOOK_CONFIG,
   computeKdpMetrics,
   getMaxPages,
   getMinPages,
-  getTrimPreset,
   resolveCompatibleBookConfig,
   runComplianceChecks,
   type BindingType,
@@ -34,11 +32,9 @@ import {
   clearLegacyLocalStorageLibrary,
   countMaxConsecutiveBlankPages,
   createNewDraft,
-  createStarterPagesForFormat,
   downloadDraftAsJson,
   getDefaultIndexHeading,
   insertOrUpdateIndexPage,
-  isStarterPlaceholderPage,
   loadDeviceLibrary,
   makeDefaultPage,
   migrateLegacyCoversToConfig,
@@ -411,12 +407,15 @@ export default function App() {
     : pages[0] ?? null;
 
   const handleUpdateConfig = (patch: Partial<BookConfig>) => {
+    // Format is locked when a book is created so each draft stays focused on one format.
+    const { formatType: _lockedFormat, ...safePatch } = patch;
+    void _lockedFormat;
     updateActiveDraft(
       (d) => {
-        const nextConfig = resolveCompatibleBookConfig(d.config, patch);
+        const nextConfig = resolveCompatibleBookConfig(d.config, safePatch);
         // When Bleed is turned OFF, cleanly reset any full-bleed pages back to safe 'contain' fit so images never clip unexpectedly
         const nextPages =
-          patch.hasBleed === false
+          safePatch.hasBleed === false
             ? d.pages.map((p) =>
                 p.scaleMode === 'cover_bleed' ? { ...p, scaleMode: 'contain' as const } : p
               )
@@ -444,130 +443,6 @@ export default function App() {
     setNotice({
       kind: 'success',
       text: 'Bleed enabled and all artwork pages set to full bleed edge-to-edge.',
-    });
-  };
-
-  const handleSwitchFormat = (formatType: BookFormatType) => {
-    if (!activeDraft || activeDraft.config.formatType === formatType) return;
-
-    const preset = BOOK_FORMAT_PRESETS[formatType].defaults;
-    const previewResolved = resolveCompatibleBookConfig(activeDraft.config, {
-      ...preset,
-      binding: activeDraft.config.binding,
-    });
-    const nextHasBleed = Boolean(previewResolved.hasBleed);
-
-    // Check if the draft only has unmodified starter/placeholder pages so we can swap immediately
-    const hasRealUserPages = activeDraft.pages.some(
-      (page) => page.kind !== 'title' && !isStarterPlaceholderPage(page)
-    );
-
-    const nextPagesForDraft = (() => {
-      if (!hasRealUserPages) {
-        return createStarterPagesForFormat(formatType);
-      }
-      if (formatType === 'kids_cutout') {
-        return activeDraft.pages.map((page) => {
-          const canCut = page.kind === 'artwork' || page.kind === 'svg_activity';
-          return {
-            ...page,
-            isTearOut: canCut,
-            activityType:
-              page.kind === 'title'
-                ? ('title' as const)
-                : page.kind === 'story_text'
-                ? ('story' as const)
-                : page.activityType === 'coloring'
-                ? ('coloring' as const)
-                : ('cutout' as const),
-            scaleMode: 'contain' as const,
-            showHeaderText: page.kind === 'story_text',
-          };
-        });
-      }
-      return activeDraft.pages
-        .filter((page) => !isStarterPlaceholderPage(page) || page.kind === 'title')
-        .map((page) => {
-          const wasCutoutCaption =
-            page.caption === 'Color & cut along the dashed line.' ||
-            page.caption === 'Draw your own creation below, color it in, and cut along the side line.';
-          const wasCutoutCategory =
-            page.category === 'Cutout Sheet' ||
-            page.category === 'Coloring Sheet' ||
-            page.category === 'Cut & Color' ||
-            page.category === 'Empty Cutout Slot';
-          return {
-            ...page,
-            isTearOut: false,
-            backDesign: 'blank' as const,
-            backHeading: undefined,
-            backText: undefined,
-            backImageUrl: undefined,
-            activityType:
-              page.kind === 'title'
-                ? ('title' as const)
-                : page.kind === 'story_text'
-                ? ('story' as const)
-                : ('activity' as const),
-            category: wasCutoutCategory
-              ? formatType === 'kids_story'
-                ? 'Illustration'
-                : 'Page'
-              : page.category,
-            scaleMode:
-              formatType === 'kids_story' && page.kind === 'artwork' && nextHasBleed
-                ? ('cover_bleed' as const)
-                : ('contain' as const),
-            showHeaderText: page.kind === 'story_text',
-            caption: wasCutoutCaption ? '' : page.caption,
-          };
-        });
-    })();
-
-    const finalPages =
-      nextPagesForDraft.length > 0
-        ? nextPagesForDraft
-        : createStarterPagesForFormat(formatType);
-
-    // Jump straight to the signature page so the user sees the new format IMMEDIATELY on the canvas
-    const nextSequence = buildRenderedSequence(
-      finalPages,
-      previewResolved.singleSidedTearOut,
-      previewResolved.readingDirection,
-      previewResolved.defaultBackDesign
-    );
-    const heroIndex =
-      formatType === 'kids_cutout'
-        ? nextSequence.findIndex(
-            (s) =>
-              !s.isAutoInsertedBacking &&
-              (s.item.kind === 'artwork' || s.item.kind === 'svg_activity')
-          )
-        : nextSequence.findIndex(
-            (s) =>
-              !s.isAutoInsertedBacking &&
-              (s.item.kind === 'story_text' || s.item.kind === 'artwork')
-          );
-
-    updateActiveDraft((d) => {
-      const nextConfig = resolveCompatibleBookConfig(d.config, {
-        ...preset,
-        binding: d.config.binding,
-      });
-      return {
-        ...d,
-        config: nextConfig,
-        pages: finalPages,
-      };
-    });
-
-    setSelectedPageIndex(heroIndex >= 0 ? heroIndex : 0);
-    const trimLabel = getTrimPreset(previewResolved.trimId).label;
-    setNotice({
-      kind: 'success',
-      text: !hasRealUserPages
-        ? `Switched to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${previewResolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`
-        : `Reformatted your pages to ${BOOK_FORMAT_PRESETS[formatType].label} (${trimLabel}, ${previewResolved.binding}, ${nextHasBleed ? 'Bleed ON' : 'No Bleed'}).`,
     });
   };
 
@@ -1510,7 +1385,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh w-full max-w-full overflow-x-hidden flex flex-col bg-[#f4f5f7] text-slate-900">
+    <div className="fp-app-backdrop min-h-dvh w-full max-w-full overflow-x-hidden flex flex-col text-slate-900">
       <input
         ref={bulkInputRef}
         type="file"
@@ -1571,14 +1446,16 @@ export default function App() {
         expectedManuscriptPages={completeManuscriptSeq.length}
       />
 
-      <div className="md:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-1 overflow-x-auto">
+      <div className="md:hidden bg-white/90 backdrop-blur-md border-b border-indigo-100 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
         {MOBILE_TABS.map((tab) => (
           <button
             key={tab.id}
             type="button"
             onClick={() => setActiveView(tab.id)}
-            className={`px-3 py-1.5 text-xs font-semibold rounded whitespace-nowrap shrink-0 ${
-              activeView === tab.id ? 'bg-slate-900 text-white' : 'text-slate-600'
+            className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap shrink-0 transition-all ${
+              activeView === tab.id
+                ? 'fp-glow-btn text-white'
+                : 'text-slate-600 hover:bg-indigo-50/70'
             }`}
           >
             {tab.label}
@@ -1626,7 +1503,6 @@ export default function App() {
                 metrics={metrics}
                 activePage={activeMasterPage}
                 onUpdateConfig={handleUpdateConfig}
-                onSwitchFormat={handleSwitchFormat}
                 onUpdatePage={handleUpdatePage}
                 onUploadForPage={triggerPageUpload}
                 onUploadBackPageImage={triggerBackPageImageUpload}
@@ -1672,7 +1548,7 @@ export default function App() {
           )}
 
           {activeView === 'pages' && activeDraft && (
-            <div className="flex-1">
+            <div className="flex-1 fp-3d-view-enter">
               <TearOutGallery
                 pages={pages}
                 sequence={sequence}
@@ -1721,8 +1597,9 @@ export default function App() {
           )}
 
           {activeView === 'prompts' && activeDraft && (
-            <div className="flex-1">
+            <div className="flex-1 fp-3d-view-enter">
               <PromptStudioView
+                key={activeDraft.id}
                 config={config}
                 metrics={metrics}
                 onLoadPromptPack={handleLoadPromptPack}
@@ -1732,7 +1609,7 @@ export default function App() {
           )}
 
           {activeView === 'specs' && activeDraft && (
-            <div className="flex-1">
+            <div className="flex-1 fp-3d-view-enter">
               {(() => {
                 const about = resolveAboutThisBook(config);
                 return (
@@ -1767,7 +1644,7 @@ export default function App() {
           )}
 
           {activeView === 'checklist' && activeDraft && (
-            <div className="flex-1">
+            <div className="flex-1 fp-3d-view-enter">
               <ChecklistView
                 config={config}
                 metrics={metrics}
@@ -1789,7 +1666,7 @@ export default function App() {
       )}
 
       {activeView === 'drafts' && (
-        <div className="flex-1">
+        <div className="flex-1 fp-3d-view-enter">
           <DraftsView
             drafts={drafts}
             activeDraftId={activeDraft?.id ?? ''}

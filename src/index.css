@@ -41,12 +41,25 @@
 }
 
 .drafting-canvas {
-  background-color: #edf1f8;
+  position: relative;
+  background-color: #0b1026;
   background-image:
-    radial-gradient(circle at 18% 14%, rgba(30, 64, 175, 0.08), transparent 44%),
-    radial-gradient(circle at 86% 88%, rgba(67, 56, 202, 0.07), transparent 46%),
-    radial-gradient(rgba(30, 58, 138, 0.11) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 20px 20px;
+    radial-gradient(ellipse 62% 52% at 14% 12%, rgba(56, 130, 255, 0.34), transparent 62%),
+    radial-gradient(ellipse 56% 48% at 88% 18%, rgba(244, 114, 182, 0.30), transparent 62%),
+    radial-gradient(ellipse 58% 54% at 78% 88%, rgba(37, 99, 235, 0.32), transparent 64%),
+    radial-gradient(ellipse 52% 46% at 16% 86%, rgba(251, 146, 196, 0.24), transparent 62%),
+    radial-gradient(rgba(191, 219, 254, 0.16) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 100% 100%, 24px 24px;
+  animation: fp-aurora-drift 18s ease-in-out infinite alternate;
+}
+
+.fp-app-backdrop {
+  background-color: #f6f7ff;
+  background-image:
+    radial-gradient(ellipse 58% 36% at 6% 0%, rgba(37, 99, 235, 0.11), transparent 62%),
+    radial-gradient(ellipse 48% 34% at 96% 4%, rgba(244, 114, 182, 0.14), transparent 60%),
+    radial-gradient(ellipse 44% 38% at 90% 96%, rgba(59, 130, 246, 0.08), transparent 62%),
+    radial-gradient(ellipse 42% 34% at 12% 94%, rgba(249, 168, 212, 0.11), transparent 60%);
 }
 
 .gutter-hatch {
@@ -67,6 +80,164 @@
     rgba(220, 38, 38, 0.02) 4px,
     rgba(220, 38, 38, 0.02) 8px
   );
+}
+
+/* ---------- 3D Perspective & Luminous Royal Blue × Sakura Pink Motion ---------- */
+
+@keyframes fp-aurora-drift {
+  0% {
+    background-position: 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0 0;
+  }
+  100% {
+    background-position: 6% 4%, 92% 6%, 94% 92%, 8% 90%, 12px 12px;
+  }
+}
+
+@keyframes fp-shimmer-x {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes fp-3d-view-in {
+  0% {
+    opacity: 0;
+    transform: perspective(1400px) translate3d(0, 14px, -28px) rotateX(2.4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) translate3d(0, 0, 0) rotateX(0deg);
+  }
+}
+
+@keyframes fp-3d-page-flip {
+  0% {
+    opacity: 0.72;
+    transform: perspective(1600px) rotateY(-8deg) translate3d(0, 6px, -18px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1600px) rotateY(0deg) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes fp-glow-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 18px 46px rgba(10, 18, 52, 0.55),
+      0 0 28px rgba(59, 130, 246, 0.24),
+      0 0 42px rgba(244, 114, 182, 0.16);
+  }
+  50% {
+    box-shadow:
+      0 22px 54px rgba(10, 18, 52, 0.62),
+      0 0 38px rgba(59, 130, 246, 0.36),
+      0 0 56px rgba(244, 114, 182, 0.28);
+  }
+}
+
+.fp-aurora-border {
+  background-image: linear-gradient(90deg, #1e40af, #3b82f6, #f472b6, #ec4899, #6366f1, #1e40af);
+  background-size: 260% 100%;
+  animation: fp-shimmer-x 9s ease infinite;
+}
+
+.fp-glow-btn {
+  background-image: linear-gradient(120deg, #1d4ed8 0%, #4338ca 48%, #db2777 100%);
+  background-size: 180% 180%;
+  background-position: 0% 50%;
+  box-shadow:
+    0 6px 20px rgba(37, 99, 235, 0.32),
+    0 2px 12px rgba(244, 114, 182, 0.28);
+  transform: perspective(900px) translateZ(0);
+  transition:
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms ease,
+    background-position 320ms ease;
+}
+
+.fp-glow-btn:hover:not(:disabled) {
+  background-position: 100% 50%;
+  transform: perspective(900px) translate3d(0, -1.5px, 10px) rotateX(2deg);
+  box-shadow:
+    0 12px 28px rgba(37, 99, 235, 0.42),
+    0 4px 20px rgba(244, 114, 182, 0.42);
+}
+
+.fp-glow-btn:active:not(:disabled) {
+  transform: perspective(900px) translate3d(0, 0.5px, -4px) scale(0.985);
+}
+
+.fp-glow-btn:disabled {
+  background-image: none;
+  background-color: #94a3b8;
+  box-shadow: none;
+}
+
+.fp-glow-panel {
+  background: linear-gradient(135deg, #0b1330 0%, #172554 46%, #4a1942 100%);
+  box-shadow:
+    0 18px 44px rgba(15, 23, 66, 0.28),
+    0 0 34px rgba(59, 130, 246, 0.2),
+    0 0 42px rgba(244, 114, 182, 0.16);
+}
+
+.fp-3d-stage {
+  perspective: 1600px;
+  transform-style: preserve-3d;
+}
+
+.fp-3d-book-frame {
+  border-radius: 3px;
+  transform-style: preserve-3d;
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 280ms ease;
+  animation: fp-3d-page-flip 280ms cubic-bezier(0.16, 1, 0.3, 1) both, fp-glow-pulse 6s ease-in-out infinite;
+}
+
+.fp-3d-book-frame:hover {
+  transform: perspective(1600px) translate3d(0, -3px, 14px) rotateX(1.2deg);
+}
+
+.fp-3d-card {
+  transform-style: preserve-3d;
+  transform: perspective(1100px) translateZ(0);
+  transition:
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms ease,
+    border-color 220ms ease;
+}
+
+.fp-3d-card:hover {
+  transform: perspective(1100px) translate3d(0, -3px, 10px) rotateX(1.5deg);
+  border-color: rgba(244, 114, 182, 0.55);
+  box-shadow:
+    0 14px 32px rgba(30, 58, 138, 0.14),
+    0 4px 18px rgba(244, 114, 182, 0.18);
+}
+
+.fp-3d-card:active {
+  transform: perspective(1100px) translate3d(0, 0, -4px) scale(0.99);
+}
+
+.fp-3d-view-enter {
+  animation: fp-3d-view-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fp-3d-thumb {
+  transform: perspective(700px) translateZ(0);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
+}
+
+.fp-3d-thumb:hover {
+  transform: perspective(700px) translate3d(0, -3px, 8px) rotateY(-4deg);
+  box-shadow: 0 8px 18px rgba(59, 130, 246, 0.25), 0 0 12px rgba(244, 114, 182, 0.28);
 }
 
 @keyframes fp-banner-in {

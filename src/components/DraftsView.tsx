@@ -180,14 +180,14 @@ export function DraftsView({
           <button
             type="button"
             onClick={onNewStory}
-            className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 rounded-md"
+            className="fp-glow-btn mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white rounded-md"
           >
             <Plus className="w-3.5 h-3.5" />
             Start New Story
           </button>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-md divide-y divide-slate-200">
+        <div className="space-y-3">
           {drafts.map((draft) => {
             const isActive = draft.id === activeDraftId;
             const isEditing = editingId === draft.id;
@@ -208,8 +208,10 @@ export function DraftsView({
             return (
               <div
                 key={draft.id}
-                className={`p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
-                  isActive ? 'bg-blue-50/40' : ''
+                className={`fp-3d-card p-5 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white/95 backdrop-blur-sm ${
+                  isActive
+                    ? 'border-pink-300/90 shadow-[0_8px_24px_rgba(59,130,246,0.12),0_0_18px_rgba(244,114,182,0.18)]'
+                    : 'border-indigo-100 shadow-xs'
                 }`}
               >
                 <div className="min-w-0 flex-1">

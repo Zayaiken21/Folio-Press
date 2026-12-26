@@ -248,8 +248,8 @@ export function getEligibleChapterPages(sequence: RenderedSpreadPage[]): Array<{
 const CHAPTER_TITLE_REGEX = /^(chapter|ch\.?|part|section|story|act|prologue|epilogue|unit|lesson|introduction|intro|conclusion)\b/i;
 
 /**
- * Computes live chapter/section page ranges straight from the rendered PDF page sequence.
- * Example: Chapter 1 on p.3, Chapter 2 on p.10, last content page p.14 -> "pg 3–9", "pg 10–14".
+ * Computes live chapter/section start pages straight from the rendered PDF page sequence.
+ * Example: Chapter 1 on p.3, Chapter 2 on p.10 -> "pg 3", "pg 10".
  */
 export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedIndexEntry[] {
   const contentPages = sequence.filter(
@@ -302,8 +302,8 @@ export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedInd
 
 /**
  * Unified row list for Contents / Index / Glossary pages (preview + PDF 1:1).
- * Combines live auto-calculated chapter ranges (unless turned off on that page)
- * with any custom Index / Glossary entries assigned to exact page ranges.
+ * Combines live auto-calculated chapter start pages (unless turned off on that page)
+ * with any custom Index / Glossary entries assigned to exact pages.
  */
 export function computeAllIndexRows(
   indexPage: BookPageItem | null | undefined,
@@ -680,6 +680,13 @@ export function shouldShowCutoutLine(
 }
 
 /**
+ * Unified vertical reserve (in inches) kept clear above printed page numbers
+ * across ALL book types (kids_cutout, kids_story, regular) in preview, PDF export, and PDF import.
+ * Ensures a clean ~0.14"+ visual gap above the 9pt running page number.
+ */
+export const PAGE_NUMBER_RESERVE_IN = 0.34;
+
+/**
  * Single source of truth for BOTH PageSheet.tsx (browser preview) and pdfExport.ts (jsPDF export).
  * Guarantees 1:1 margin & bounding-box parity so images NEVER grow bigger than preview margins.
  */
@@ -737,13 +744,14 @@ export function computePageBoxIn(
   const scissorY = Math.min(cutLineBottom - scissorSize * 0.6, cutLineTop + scissorSize * 0.52);
   const perfStartY = cutLineTop;
 
-  // Reserve space strictly inside the safe area for running page numbers so numbers never overlap artwork or sit outside margins
+  // Unified safe reserve strictly above printed page numbers across ALL book types
+  // (kids_cutout, kids_story, regular) so words, captions, images, and practice lines never collide with numbers.
   const showsPageNumber =
     config.showPageNumbers &&
     page.item.kind !== 'title' &&
     page.item.kind !== 'index' &&
     page.item.kind !== 'backing';
-  const pageNumberReserve = showsPageNumber ? 0.24 : 0;
+  const pageNumberReserve = showsPageNumber ? PAGE_NUMBER_RESERVE_IN : 0;
   const pageNumberY = Math.min(
     metrics.pdfHeight - minBottom - 0.06,
     frameY + frameH - 0.06
@@ -770,10 +778,14 @@ export function computePageBoxIn(
     page.item.kind !== 'practice';
 
   const headerReserve = showCutoutFrame ? (renderHeader ? 0.42 : 0.06) : 0;
-  const footerReserve = Math.max(
-    showCutoutFrame ? (renderCutoutCaption ? 0.38 : 0.06) : 0,
-    pageNumberReserve
-  );
+  const cutoutCaptionReserve = showCutoutFrame && renderCutoutCaption ? 0.34 : 0;
+  const storyCaptionReserve = !showCutoutFrame && hasStoryCaption ? 0.34 : 0;
+  const footerReserve = showsPageNumber
+    ? pageNumberReserve + cutoutCaptionReserve + storyCaptionReserve
+    : Math.max(
+        showCutoutFrame ? (renderCutoutCaption ? 0.38 : 0.06) : 0,
+        storyCaptionReserve
+      );
 
   const hangClearance = Math.min(0.45, Math.max(0.14, config.hangFrameMargin ?? 0.22));
   const hangGapLeft = isSingleEdge && !cutOnRightEdge ? hangClearance + 0.12 : hangClearance;
@@ -812,7 +824,7 @@ export function computePageBoxIn(
     ? hasHangFrame
       ? frameY + frameH - (hangFrameY + hangFrameH) + 0.12
       : footerReserve
-    : pageNumberReserve;
+    : footerReserve;
 
   const boxX = isFullBleed ? 0 : frameX + edgePaddingLeft;
   const boxY = isFullBleed ? 0 : frameY + artTopOffset;

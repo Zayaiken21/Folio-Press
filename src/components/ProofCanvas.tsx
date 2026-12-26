@@ -543,13 +543,13 @@ export function ProofCanvas({
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchCancel}
         >
-          {/* Quiet KDP Metrics Strip (same position, softened so the book page stays focal) */}
-          <div className="mb-2.5 sm:mb-3.5 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/65 border border-slate-200/55 rounded px-2.5 py-1 text-[9.5px] sm:text-[10.5px] max-w-full">
-            <span className="inline-flex items-center text-slate-500">
+          {/* Quiet KDP Metrics Strip floating softly on the glowing Royal Blue × Sakura studio backdrop */}
+          <div className="mb-2.5 sm:mb-3.5 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/12 backdrop-blur-md border border-white/20 rounded-md px-2.5 py-1 text-[9.5px] sm:text-[10.5px] max-w-full text-blue-50/90 shadow-lg">
+            <span className="inline-flex items-center text-blue-100/90">
               <span className="mr-1">
                 {isCutoutMode ? 'Cutout:' : 'Safe Area:'}
               </span>
-              <span className="font-mono font-medium text-blue-700/80 tabular-nums">
+              <span className="font-mono font-semibold text-pink-200 tabular-nums">
                 {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
                 {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
               </span>
@@ -562,18 +562,18 @@ export function ProofCanvas({
                 }
               />
             </span>
-            <span className="text-slate-300/80" aria-hidden="true">·</span>
-            <span className="font-mono text-slate-500 tabular-nums">
+            <span className="text-white/30" aria-hidden="true">·</span>
+            <span className="font-mono text-blue-100/90 tabular-nums">
               PDF {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
             </span>
-            <span className="text-slate-300/80" aria-hidden="true">·</span>
-            <span className="font-mono text-slate-500 tabular-nums">
+            <span className="text-white/30" aria-hidden="true">·</span>
+            <span className="font-mono text-blue-100/90 tabular-nums">
               {isCutoutMode
                 ? `Spine ${metrics.tearOutGutterEdge.toFixed(3)}"`
                 : `Gutter ${metrics.effectiveInsideMargin.toFixed(3)}"`}
             </span>
-            <span className="text-slate-300/80" aria-hidden="true">·</span>
-            <span className="font-mono text-slate-500 tabular-nums">
+            <span className="text-white/30" aria-hidden="true">·</span>
+            <span className="font-mono text-blue-100/90 tabular-nums">
               Outer {metrics.outsideMargin.toFixed(3)}&quot;
             </span>
           </div>
@@ -611,40 +611,43 @@ export function ProofCanvas({
               </div>
             </div>
           ) : viewMode === 'spread' ? (
-            <div className="inline-flex items-start">
+            <div className="fp-3d-stage inline-flex items-start">
               {spreadPair.left ? (
                 <div className="flex flex-col items-center">
                   <span
-                    className={`mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
-                      isFrontSide(spreadPair.left)
-                        ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
-                        : 'bg-slate-200 text-slate-700'
+                    className={`mb-1.5 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                      isFrontSide(spreadPair.left) ? 'text-pink-200' : 'text-blue-200/80'
                     }`}
                   >
                     {getActivityBadge(spreadPair.left)}
                   </span>
-                  <PageSheet
-                    page={spreadPair.left}
-                    config={config}
-                    metrics={metrics}
-                    guides={guides}
-                    widthPx={sheetWidthPx}
-                    sequence={sequence}
-                    isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
-                    onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
-                    onClick={() =>
-                      onSelectPageIndex(
-                        Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber))
-                      )
-                    }
-                  />
-                  <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                  <div
+                    key={`spread-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
+                    className="fp-3d-book-frame"
+                  >
+                    <PageSheet
+                      page={spreadPair.left}
+                      config={config}
+                      metrics={metrics}
+                      guides={guides}
+                      widthPx={sheetWidthPx}
+                      sequence={sequence}
+                      isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
+                      onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
+                      onClick={() =>
+                        onSelectPageIndex(
+                          Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber))
+                        )
+                      }
+                    />
+                  </div>
+                  <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
                     {describeSide(spreadPair.left)}
                   </span>
                 </div>
               ) : (
                 <div className="flex flex-col items-center">
-                  <span className="mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-semibold tracking-wider uppercase text-slate-400">
+                  <span className="mb-1.5 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
                     Inside Cover
                   </span>
                   <div
@@ -652,48 +655,51 @@ export function ProofCanvas({
                       width: sheetWidthPx,
                       height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
                     }}
-                    className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+                    className="border border-dashed border-white/25 bg-white/8 backdrop-blur-xs flex items-center justify-center text-xs text-blue-100/70"
                   >
                     Inside front cover
                   </div>
                 </div>
               )}
 
-              <div aria-hidden="true" className="w-[2px] self-stretch bg-slate-400/60 mt-6" />
+              <div aria-hidden="true" className="w-[2px] self-stretch bg-gradient-to-b from-blue-300/60 via-pink-300/60 to-blue-300/60 mt-6" />
 
               {spreadPair.right ? (
                 <div className="flex flex-col items-center">
                   <span
-                    className={`mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
-                      isFrontSide(spreadPair.right)
-                        ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
-                        : 'bg-slate-200 text-slate-700'
+                    className={`mb-1.5 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                      isFrontSide(spreadPair.right) ? 'text-pink-200' : 'text-blue-200/80'
                     }`}
                   >
                     {getActivityBadge(spreadPair.right)}
                   </span>
-                  <PageSheet
-                    page={spreadPair.right}
-                    config={config}
-                    metrics={metrics}
-                    guides={guides}
-                    widthPx={sheetWidthPx}
-                    sequence={sequence}
-                    isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
-                    onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
-                    onClick={() =>
-                      onSelectPageIndex(
-                        Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber))
-                      )
-                    }
-                  />
-                  <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                  <div
+                    key={`spread-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
+                    className="fp-3d-book-frame"
+                  >
+                    <PageSheet
+                      page={spreadPair.right}
+                      config={config}
+                      metrics={metrics}
+                      guides={guides}
+                      widthPx={sheetWidthPx}
+                      sequence={sequence}
+                      isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
+                      onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
+                      onClick={() =>
+                        onSelectPageIndex(
+                          Math.max(0, sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber))
+                        )
+                      }
+                    />
+                  </div>
+                  <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
                     {describeSide(spreadPair.right)}
                   </span>
                 </div>
               ) : (
                 <div className="flex flex-col items-center">
-                  <span className="mb-1.5 px-2 py-0.5 rounded text-[10px] font-mono font-semibold tracking-wider uppercase text-slate-400">
+                  <span className="mb-1.5 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
                     Inside Cover
                   </span>
                   <div
@@ -701,7 +707,7 @@ export function ProofCanvas({
                       width: sheetWidthPx,
                       height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
                     }}
-                    className="border border-dashed border-slate-300/80 bg-slate-200/35 flex items-center justify-center text-xs text-slate-500"
+                    className="border border-dashed border-white/25 bg-white/8 backdrop-blur-xs flex items-center justify-center text-xs text-blue-100/70"
                   >
                     Inside back cover
                   </div>
@@ -710,35 +716,38 @@ export function ProofCanvas({
             </div>
           ) : (
             currentPage && (
-              <div className="flex flex-col items-center">
+              <div className="fp-3d-stage flex flex-col items-center">
                 <span
-                  className={`mb-1.5 px-2.5 py-0.5 rounded text-[10px] font-mono font-bold tracking-wider uppercase ${
-                    isFrontSide(currentPage)
-                      ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
-                      : 'bg-slate-200 text-slate-700'
+                  className={`mb-2 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                    isFrontSide(currentPage) ? 'text-pink-200' : 'text-blue-200/85'
                   }`}
                 >
                   {getActivityBadge(currentPage)}
                 </span>
-                <PageSheet
-                  page={currentPage}
-                  config={config}
-                  metrics={metrics}
-                  guides={guides}
-                  widthPx={sheetWidthPx}
-                  sequence={sequence}
-                  isLastPage={isReservedBarcodeLeaf(currentPage)}
-                  onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
-                />
-                <span className="mt-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                <div
+                  key={`single-${currentPage.item.id}-${currentPage.pageNumber}`}
+                  className="fp-3d-book-frame"
+                >
+                  <PageSheet
+                    page={currentPage}
+                    config={config}
+                    metrics={metrics}
+                    guides={guides}
+                    widthPx={sheetWidthPx}
+                    sequence={sequence}
+                    isLastPage={isReservedBarcodeLeaf(currentPage)}
+                    onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
+                  />
+                </div>
+                <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
                   {describeSide(currentPage)}
                 </span>
-                <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
                   {currentPage.item.kind === 'story_text' && onOpenStoryEditor && (
                     <button
                       type="button"
                       onClick={() => onOpenStoryEditor(currentPage.item.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-blue-700 bg-white hover:bg-blue-50 border border-blue-200 rounded-md shadow-xs"
+                      className="fp-glow-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-semibold text-white rounded-md"
                     >
                       <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
                       Open Full Story Editor
@@ -748,7 +757,7 @@ export function ProofCanvas({
                     <button
                       type="button"
                       onClick={onEditActivePage}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-md shadow-xs"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-white/14 hover:bg-white/24 backdrop-blur-sm border border-white/25 rounded-md shadow-sm transition-all"
                     >
                       <Pencil className="w-3 h-3" aria-hidden="true" />
                       Edit This Page
@@ -756,7 +765,7 @@ export function ProofCanvas({
                   )}
                 </div>
                 {sequence.length > 1 && (
-                  <span className="sm:hidden mt-1 text-[10px] text-slate-400">
+                  <span className="sm:hidden mt-1.5 text-[10px] text-blue-100/70">
                     Swipe left or right to flip pages
                   </span>
                 )}
@@ -776,7 +785,7 @@ export function ProofCanvas({
               key={`${page.item.id}-${page.pageNumber}`}
               type="button"
               onClick={() => onSelectPageIndex(idx)}
-              className="flex flex-col items-center gap-1 shrink-0 group focus-visible:outline-none"
+              className="fp-3d-thumb flex flex-col items-center gap-1 shrink-0 group focus-visible:outline-none rounded-sm"
             >
               <PageSheet
                 page={page}

@@ -731,7 +731,7 @@ export async function exportKdpPdf(
         'FAST'
       );
     } else if (page.item.kind === 'index') {
-      // Baked 300 DPI Index / Table of Contents / Glossary page with exact live PDF page ranges
+      // Baked 300 DPI Index / Table of Contents / Glossary page with exact live PDF page numbers
       const safeW = metrics.pdfWidth - leftMargin - rightMargin;
       const safeH = metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin;
       const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(safeW, safeH, 300);
@@ -808,7 +808,7 @@ export async function exportKdpPdf(
         ctx.textAlign = 'right';
         ctx.fillText(entry.rangeLabel, padX + contentW, cursorY + (rowFontPx - numFontPx) * 0.35);
 
-        // Crisp dotted leader between title and page range
+        // Crisp dotted leader between title and page number
         const leaderStart = padX + titleW + 0.08 * scale;
         const leaderEnd = padX + contentW - rangeW - 0.08 * scale;
         if (leaderEnd > leaderStart + 0.08 * scale) {
@@ -929,7 +929,11 @@ export async function exportKdpPdf(
         const widthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
         const imgMaxW = contentW * (widthPct / 100);
         const capPxH = page.item.storyImageCaption?.trim() ? 0.24 * scale : 0;
-        const imgMaxH = Math.min(availPxH - capPxH - 0.12 * scale, heightPx * maxImgRatio);
+        const imgMaxH = Math.min(
+          availPxH - capPxH - 0.12 * scale,
+          maxBottomPx - cursorY - capPxH - 0.12 * scale,
+          heightPx * maxImgRatio
+        );
         if (imgMaxH < 0.35 * scale) return;
         try {
           const img = await loadImageElement(page.item.storyImageUrl);
@@ -951,6 +955,7 @@ export async function exportKdpPdf(
             ctx.textAlign = 'center';
             const cLines = wrapCanvasText(ctx, page.item.storyImageCaption.trim(), contentW);
             for (const cl of cLines.slice(0, 2)) {
+              if (cursorY + cPx * 1.25 > maxBottomPx) break;
               ctx.fillText(cl, contentX + contentW / 2, cursorY);
               cursorY += cPx * 1.25;
             }
@@ -1114,7 +1119,7 @@ export async function exportKdpPdf(
             continue;
           }
           const lineH = line.maxFontPx * typo.lineHeight;
-          if (cursorY + line.maxFontPx > maxBottomPx) return;
+          if (cursorY + line.maxFontPx * 1.12 > maxBottomPx) return;
           const startX =
             typo.textAlign === 'center'
               ? contentX + (contentW - line.width) / 2
@@ -1174,7 +1179,7 @@ export async function exportKdpPdf(
           await drawStoryImage(availForImg + capPxH + 0.12 * scale);
         }
       } else if (hasStoryImg && imgPos === 'top') {
-        await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.8 * scale));
+        await drawStoryImage(Math.max(0, maxBottomPx - cursorY - 0.8 * scale));
         drawStyledTextBlock(rawBody, 0);
       } else if (hasStoryImg && imgPos === 'middle') {
         const paras = rawBody.split(/\n{2,}/);
@@ -1185,12 +1190,12 @@ export async function exportKdpPdf(
         const bottomOffset = foundBottom >= 0 ? foundBottom : rawBody.length - bottomPart.length;
         drawStyledTextBlock(topPart, 0);
         cursorY += 0.1 * scale;
-        await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.6 * scale));
+        await drawStoryImage(Math.max(0, maxBottomPx - cursorY - 0.6 * scale));
         drawStyledTextBlock(bottomPart, bottomOffset);
       } else if (hasStoryImg && imgPos === 'bottom') {
         drawStyledTextBlock(rawBody, 0);
         cursorY += 0.1 * scale;
-        await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY));
+        await drawStoryImage(Math.max(0, maxBottomPx - cursorY));
       } else {
         drawStyledTextBlock(rawBody, 0);
       }
@@ -1599,8 +1604,11 @@ export async function exportKdpPdf(
           });
           if (hangPng) {
             const labelX = safeHangX + (safeHangW - hangPng.wIn) / 2;
+            const maxAllowedBottom =
+              frameY + frameH - (pageNumberReserve > 0 ? pageNumberReserve + 0.04 : 0.04);
             const labelY = Math.min(
               metrics.pdfHeight - kdpMinBottom - hangPng.hIn - 0.01,
+              maxAllowedBottom - hangPng.hIn,
               safeHangY + safeHangH - hangPng.hIn / 2
             );
             pdf.addImage(hangPng.dataUrl, 'PNG', labelX, labelY, hangPng.wIn, hangPng.hIn, undefined, 'FAST');
@@ -1636,10 +1644,12 @@ export async function exportKdpPdf(
       }
 
       if (renderCutoutCaption) {
+        const capBaseY = frameY + frameH - (pageNumberReserve > 0 ? pageNumberReserve : 0.04);
+        const dividerY = capBaseY - 0.3;
         pdf.setDrawColor(226, 232, 240);
         pdf.setLineWidth(0.008);
         pdf.setLineDashPattern([], 0);
-        pdf.line(boxX + 0.04, frameY + frameH - 0.3, boxX + boxW - 0.04, frameY + frameH - 0.3);
+        pdf.line(boxX + 0.04, dividerY, boxX + boxW - 0.04, dividerY);
         const capPng = renderCoverTextBoxPng({
           text: page.item.caption.trim(),
           fontCss: cssFont,
@@ -1652,11 +1662,12 @@ export async function exportKdpPdf(
         });
         if (capPng) {
           const cw = Math.min(boxW - 0.16, capPng.wIn);
+          const cy = Math.max(dividerY + 0.03, capBaseY - Math.max(0.24, capPng.hIn + 0.02));
           pdf.addImage(
             capPng.dataUrl,
             'PNG',
             boxX + (boxW - cw) / 2,
-            frameY + frameH - Math.max(0.24, capPng.hIn + 0.02),
+            cy,
             cw,
             capPng.hIn,
             undefined,
@@ -1678,7 +1689,10 @@ export async function exportKdpPdf(
           const sw = Math.min(frameW - 0.16, scPng.wIn);
           const sh = Math.min(frameH - 0.16, scPng.hIn);
           const sx = Math.max(frameX + 0.04, frameX + (frameW - sw) / 2);
-          const sy = Math.max(frameY + 0.04, frameY + frameH - pageNumberReserve - sh - 0.08);
+          const sy = Math.max(
+            frameY + 0.04,
+            frameY + frameH - (pageNumberReserve > 0 ? pageNumberReserve : 0.08) - sh - 0.04
+          );
           pdf.addImage(scPng.dataUrl, 'PNG', sx, sy, sw, sh, undefined, 'FAST');
         }
       }

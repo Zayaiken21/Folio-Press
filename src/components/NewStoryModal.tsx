@@ -158,9 +158,12 @@ export function NewStoryModal({ open, onClose, onCreate }: NewStoryModalProps) {
         <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-3.5 sm:px-4 py-2.5 sm:py-3 space-y-2.5 sm:space-y-3">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-900 mb-1">
+              <label className="block text-[11px] font-semibold text-slate-900">
                 1. Pick your book style
               </label>
+              <p className="text-[10px] text-slate-500 mb-1.5">
+                Locked after creation so each book stays focused on its own format.
+              </p>
               <div className="space-y-1.5">
                 {FORMAT_ORDER.map((key) => {
                   const preset = BOOK_FORMAT_PRESETS[key];

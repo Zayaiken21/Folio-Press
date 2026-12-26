@@ -66,7 +66,8 @@ export function TopBar({
   };
 
   return (
-    <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-xs border-t-2 border-t-blue-800 border-b border-slate-200 px-3 md:px-6 flex items-center justify-between gap-3 md:gap-8 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+    <header className="relative sticky top-0 z-30 h-14 bg-white/90 backdrop-blur-md border-b border-indigo-100 px-3 md:px-6 flex items-center justify-between gap-3 md:gap-8 shadow-[0_4px_24px_rgba(30,58,138,0.08)]">
+      <div aria-hidden="true" className="fp-aurora-border absolute top-0 left-0 right-0 h-[3px]" />
       <button
         type="button"
         onClick={() => onChangeView('studio')}
@@ -99,7 +100,7 @@ export function TopBar({
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-800 via-blue-600 to-indigo-600"
+                  className="fp-aurora-border absolute bottom-0 left-0 right-0 h-[3px] rounded-t-full"
                 />
               )}
             </button>
@@ -114,7 +115,7 @@ export function TopBar({
           disabled={isExporting || !canExport}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-gradient-to-r from-blue-800 via-blue-700 to-indigo-700 hover:from-blue-900 hover:to-indigo-800 disabled:from-slate-400 disabled:to-slate-400 shadow-sm rounded-md transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-700"
+          className="fp-glow-btn inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white rounded-md whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-pink-400"
         >
           <Download className="w-3.5 h-3.5" aria-hidden="true" />
           <span>{isExporting ? exportProgress ?? 'Exporting...' : 'Export PDF'}</span>

@@ -1,5 +1,10 @@
 import type { BookConfig, KdpMetrics } from './kdpSpecs';
-import { getCssFontFamily, makeDefaultPage, type BookPageItem } from './bookModel';
+import {
+  getCssFontFamily,
+  makeDefaultPage,
+  PAGE_NUMBER_RESERVE_IN,
+  type BookPageItem,
+} from './bookModel';
 
 export interface ImportedTextBlock {
   kind: 'heading' | 'paragraph';
@@ -243,7 +248,7 @@ export function paginateTextBlocks(
   const fontSizePt = options.fontSizePt ?? 11;
   const lineHeight = options.lineHeight ?? 1.48;
   const fillRatio = Math.min(0.9, Math.max(0.5, options.fillRatio ?? 0.78));
-  const bottomReserveIn = options.bottomReserveIn ?? 0.28;
+  const bottomReserveIn = options.bottomReserveIn ?? PAGE_NUMBER_RESERVE_IN;
   const innerPadXIn = 0.14;
   const contentWidthIn = Math.max(1.5, options.safeWidthIn - innerPadXIn * 2);
   const rawUsableHeightIn = Math.max(1.2, options.safeHeightIn - bottomReserveIn - 0.16);
@@ -578,7 +583,7 @@ export function buildBookPagesFromPdf(
     lineHeight,
     fontCss: getCssFontFamily(defaultFont),
     fillRatio: layoutMode === 'words_and_illustration' ? 0.62 : 0.78,
-    bottomReserveIn: config.showPageNumbers ? 0.28 : 0.08,
+    bottomReserveIn: config.showPageNumbers ? PAGE_NUMBER_RESERVE_IN : 0.08,
   });
 
   const out: BookPageItem[] = [];

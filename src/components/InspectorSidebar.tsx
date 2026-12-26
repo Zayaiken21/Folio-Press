@@ -13,11 +13,13 @@ import {
   ImagePlus,
   Italic,
   ListOrdered,
+  Lock,
   Pencil,
   Plus,
   RotateCcw,
   RotateCw,
   Scissors,
+  Sparkles,
   Trash2,
   Type,
   Upload,
@@ -34,7 +36,6 @@ import {
   type BackDesignId,
   type BindingType,
   type BookConfig,
-  type BookFormatType,
   type CoverFinish,
   type CutLineMode,
   type CutLineStyle,
@@ -70,7 +71,6 @@ interface InspectorSidebarProps {
   config: BookConfig;
   metrics: KdpMetrics;
   activePage: BookPageItem | null;
-  onSwitchFormat: (formatType: BookFormatType) => void;
   onUpdateConfig: (patch: Partial<BookConfig>) => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
   onUploadForPage: (pageId: string) => void;
@@ -97,7 +97,6 @@ export function InspectorSidebar({
   config,
   metrics,
   activePage,
-  onSwitchFormat,
   onUpdateConfig,
   onUpdatePage,
   onUploadForPage,
@@ -344,32 +343,43 @@ export function InspectorSidebar({
 
             <hr className="border-slate-100" />
 
-            {/* Book Style Switcher — ACTUALLY reformats all pages immediately */}
+            {/* Locked Book Format — chosen once at creation so each book stays focused */}
             <section>
-              <div className="flex items-center mb-2">
-                <span className="text-xs font-semibold text-slate-900">Book Format</span>
-                <InfoTip
-                  title="Book Format Style"
-                  description="Switching format immediately updates your page size, margins, bleed, cut lines, and image fitting across every page in this draft to match real KDP setups."
-                  example="Cutout = 8.5×11 with scissor lines · Story = 8.5×8.5 full bleed · Regular = 6×9 trade book."
-                />
+              <div className="flex items-center justify-between mb-1.5">
+                <div className="flex items-center">
+                  <span className="text-xs font-semibold text-slate-900">Book Format</span>
+                  <InfoTip
+                    title="Locked Book Format"
+                    description="Each book's format is locked when you create it so margins, bleed, cut lines, and page layout never get mixed up. To work in a different format, start a new book."
+                    example="Manage a Cutout Book and a Story Book as separate drafts for individual care."
+                  />
+                </div>
+                <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-500">
+                  <Lock className="w-3 h-3" aria-hidden="true" />
+                  Locked
+                </span>
               </div>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-md">
-                {(['kids_cutout', 'kids_story', 'regular'] as BookFormatType[]).map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => onSwitchFormat(key)}
-                    className={`py-1.5 px-1.5 text-[11px] font-semibold rounded transition-all whitespace-nowrap ${
-                      config.formatType === key
-                        ? 'bg-gradient-to-r from-blue-800 to-indigo-700 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
-                    }`}
-                  >
-                    {BOOK_FORMAT_PRESETS[key].shortLabel}
-                  </button>
-                ))}
+              <div className="flex items-center gap-2 px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-md">
+                <span className="shrink-0 text-blue-700">
+                  {config.formatType === 'kids_cutout' && <Scissors className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {config.formatType === 'kids_story' && <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />}
+                  {config.formatType === 'regular' && <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />}
+                </span>
+                <span className="text-xs font-semibold text-slate-800 truncate flex-1">
+                  {BOOK_FORMAT_PRESETS[config.formatType].label}
+                </span>
               </div>
+              <p className="mt-1.5 text-[10.5px] leading-snug text-slate-500">
+                Set when created to keep this book focused.{' '}
+                <button
+                  type="button"
+                  onClick={onNewStory}
+                  className="font-semibold text-blue-700 hover:text-blue-800 underline underline-offset-2"
+                >
+                  Start a new book
+                </button>{' '}
+                for another format.
+              </p>
             </section>
 
             {/* Real KDP Binding Type */}

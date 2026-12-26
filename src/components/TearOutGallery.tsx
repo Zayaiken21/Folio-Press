@@ -416,7 +416,7 @@ export function TearOutGallery({
             </div>
           </div>
         ) : (
-          <div className="bg-white border border-slate-200 rounded-md divide-y divide-slate-200">
+          <div className="bg-white/95 backdrop-blur-sm border border-indigo-100 rounded-xl divide-y divide-indigo-50 shadow-sm overflow-hidden">
             {interior.map((page, index) => {
               const dpi = estimateImageDpi(
                 page,

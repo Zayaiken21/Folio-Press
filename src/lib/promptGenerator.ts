@@ -387,17 +387,53 @@ export function generateUniquePromptPack(opts: {
       ? PROMPT_THEMES
       : PROMPT_THEMES.filter((t) => t.id === opts.themeId);
 
-  // Build weighted activity rotation queue
+  // Build EXACT weighted activity allocation using largest-remainder math so 0% ALWAYS produces 0 pages!
   const w = opts.mixWeights ?? { cutout: 30, coloring: 30, cutAndColor: 25, activity: 15 };
-  const rotationPool: ActivityBlueprint[] = [];
-  const pushCopies = (bp: ActivityBlueprint, n: number) => {
-    for (let i = 0; i < n; i++) rotationPool.push(bp);
-  };
-  pushCopies(ACTIVITY_BLUEPRINTS[0], Math.max(1, Math.round(w.cutout / 10)));
-  pushCopies(ACTIVITY_BLUEPRINTS[1], Math.max(1, Math.round(w.coloring / 10)));
-  pushCopies(ACTIVITY_BLUEPRINTS[2], Math.max(1, Math.round(w.cutAndColor / 10)));
-  pushCopies(ACTIVITY_BLUEPRINTS[3], Math.max(0, Math.round(w.activity / 10)));
-  if (rotationPool.length === 0) rotationPool.push(...ACTIVITY_BLUEPRINTS);
+  const weightEntries: Array<{ bp: ActivityBlueprint; weight: number }> = [
+    { bp: ACTIVITY_BLUEPRINTS[0], weight: Math.max(0, Number(w.cutout) || 0) },
+    { bp: ACTIVITY_BLUEPRINTS[1], weight: Math.max(0, Number(w.coloring) || 0) },
+    { bp: ACTIVITY_BLUEPRINTS[2], weight: Math.max(0, Number(w.cutAndColor) || 0) },
+    { bp: ACTIVITY_BLUEPRINTS[3], weight: Math.max(0, Number(w.activity) || 0) },
+  ];
+  const totalWeight = weightEntries.reduce((sum, item) => sum + item.weight, 0);
+  // If every slider is somehow set to 0, default cleanly to Cut & Color (never force regular cutouts).
+  const activeEntries =
+    totalWeight > 0
+      ? weightEntries.filter((item) => item.weight > 0)
+      : [{ bp: ACTIVITY_BLUEPRINTS[2], weight: 100 }];
+  const activeTotalWeight = activeEntries.reduce((sum, item) => sum + item.weight, 0);
+
+  // Exact largest-remainder counts summing strictly to safeCount
+  const quotas = activeEntries.map((item, idx) => {
+    const exact = (item.weight / activeTotalWeight) * safeCount;
+    const base = Math.floor(exact);
+    return { idx, bp: item.bp, count: base, remainder: exact - base };
+  });
+  let leftover = safeCount - quotas.reduce((sum, q) => sum + q.count, 0);
+  const byRemainder = [...quotas].sort((a, b) => b.remainder - a.remainder);
+  for (let r = 0; r < leftover; r++) {
+    byRemainder[r % byRemainder.length].count += 1;
+  }
+
+  // Smoothly interleave categories across the whole book so mixed types stay evenly paced
+  const remainingByBp = quotas.map((q) => ({ bp: q.bp, target: q.count, used: 0 }));
+  const pageBlueprints: ActivityBlueprint[] = [];
+  for (let i = 0; i < safeCount; i++) {
+    let bestIdx = 0;
+    let bestLag = -Infinity;
+    for (let j = 0; j < remainingByBp.length; j++) {
+      const entry = remainingByBp[j];
+      if (entry.used >= entry.target) continue;
+      const expectedSoFar = ((i + 1) / safeCount) * entry.target;
+      const lag = expectedSoFar - entry.used;
+      if (lag > bestLag) {
+        bestLag = lag;
+        bestIdx = j;
+      }
+    }
+    remainingByBp[bestIdx].used += 1;
+    pageBlueprints.push(remainingByBp[bestIdx].bp);
+  }
 
   // Gather candidate (theme, subject) pairs, prioritizing ones NOT used in the previous 1–2 books
   const freshPairs: Array<{ theme: PromptThemeMeta; subject: string }> = [];
@@ -433,7 +469,7 @@ export function generateUniquePromptPack(opts: {
   const sufs = shuffle(SUFFIX_VARIATIONS, rng);
 
   for (let i = 0; i < safeCount; i++) {
-    const bp = rotationPool[i % rotationPool.length];
+    const bp = pageBlueprints[i];
     const basePair = baseCandidates[i % baseCandidates.length];
     const passRound = Math.floor(i / baseCandidates.length);
     const setting = basePair.theme.settings[Math.floor(rng() * basePair.theme.settings.length)];
@@ -490,6 +526,42 @@ export function generateUniquePromptPack(opts: {
   const coverWrapW = opts.metrics.coverWrapWidth.toFixed(3);
   const coverWrapH = opts.metrics.coverWrapHeight.toFixed(3);
 
+  const activeCountsSummary = remainingByBp
+    .filter((entry) => entry.target > 0)
+    .map((entry) => {
+      const label =
+        entry.bp.activityType === 'cutout'
+          ? 'Cutout'
+          : entry.bp.activityType === 'coloring'
+          ? 'Coloring'
+          : entry.bp.activityType === 'cutout_and_color'
+          ? 'Cut & Color'
+          : 'Activity';
+      return `${entry.target} ${label}`;
+    })
+    .join(' · ');
+
+  const hasRegularCutouts = remainingByBp.some(
+    (entry) => entry.bp.activityType === 'cutout' && entry.target > 0
+  );
+  const hasCutAndColor = remainingByBp.some(
+    (entry) => entry.bp.activityType === 'cutout_and_color' && entry.target > 0
+  );
+  const hasColoring = remainingByBp.some(
+    (entry) => entry.bp.activityType === 'coloring' && entry.target > 0
+  );
+  const hasActivities = remainingByBp.some(
+    (entry) => entry.bp.activityType === 'activity' && entry.target > 0
+  );
+
+  const coverElements: string[] = [];
+  if (hasRegularCutouts) coverElements.push('cheerful paper cutout crafts');
+  if (hasCutAndColor) coverElements.push('playful color-and-cut badges, masks, and craft standees');
+  if (hasColoring) coverElements.push('vibrant crayons and fun coloring icons');
+  if (hasActivities) coverElements.push('playful puzzle stars, mazes, and tracing icons');
+  if (hasRegularCutouts || hasCutAndColor) coverElements.push('kid-safe craft scissors sparkles');
+  const coverElementsText = coverElements.join(', ') || 'joyful kids book art elements';
+
   const coverFront: GeneratedPromptPage = {
     index: 0,
     role: 'front_cover',
@@ -500,7 +572,7 @@ export function generateUniquePromptPack(opts: {
     themeLabel: coverThemeLabel,
     subject: 'Vibrant Front Cover Artwork',
     isTearOut: false,
-    prompt: `CREATE A FULL-COLOR AMAZON KDP FRONT COVER ILLUSTRATION for "${coverTitle}" (${coverThemeLabel}). Audience: ${ageLabel}. Show cheerful cutout paper crafts, colorful crayons, safety scissors sparkles, and 4–5 smiling hero characters framed in a joyful composition with generous clean upper breathing space for the book title. Full-bleed panel size: ${(opts.metrics.trimWidth + opts.metrics.coverBleedOrWrap).toFixed(3)}" × ${coverWrapH}" at 300 DPI. NO text baked in, NO barcode, NO cut lines, NO watermark.`,
+    prompt: `CREATE A FULL-COLOR AMAZON KDP FRONT COVER ILLUSTRATION for "${coverTitle}" (${coverThemeLabel}). Audience: ${ageLabel}. Show ${coverElementsText}, and 4–5 smiling hero characters framed in a joyful composition with generous clean upper breathing space for the book title. Full-bleed panel size: ${(opts.metrics.trimWidth + opts.metrics.coverBleedOrWrap).toFixed(3)}" × ${coverWrapH}" at 300 DPI. NO text baked in, NO barcode, NO cut lines, NO watermark.`,
   };
 
   const coverBack: GeneratedPromptPage = {
@@ -521,7 +593,7 @@ export function generateUniquePromptPack(opts: {
     `Book Format: Amazon KDP ${opts.config.binding.toUpperCase()} · ${opts.metrics.trimWidth}×${opts.metrics.trimHeight}" (${opts.config.hasBleed ? 'Bleed ON' : 'No Bleed'})`,
     `Interior Safe/Cutout Target: ${sizeLabel} · 300 DPI`,
     `Cover Wrap Target: ${coverWrapW}" × ${coverWrapH}" (Spine: ${opts.metrics.spineWidth.toFixed(3)}")`,
-    `Total Plan: Front Cover + Back Cover + ${safeCount} Unique Interior Pages (Mixed Cutouts, Coloring, Cut & Color & Activities)`,
+    `Total Plan: Front Cover + Back Cover + ${safeCount} Unique Interior Pages (${activeCountsSummary})`,
     `Age Range: ${ageLabel}`,
     `Art Style: ${ART_STYLES[opts.artStyle].label}`,
     `Uniqueness Seed: ${seed} · Repeats vs. Previous Book: ${repeatedFromLastBook}`,
@@ -531,6 +603,9 @@ export function generateUniquePromptPack(opts: {
     `- Generate ALL ${safeCount} interior pages in crisp BLACK & WHITE line art on pure #FFFFFF white background.`,
     `- Keep important art centered with generous breathing room inside ${sizeLabel}.`,
     `- DO NOT draw vertical page-edge scissor/perforation lines (FolioPress adds vector cut lines ONLY on FRONT cutout pages automatically).`,
+    hasRegularCutouts
+      ? `- Follow each page's exact activity label (${activeCountsSummary}).`
+      : `- ZERO regular cutout-only pages requested — strictly follow each page's exact activity label (${activeCountsSummary}).`,
     `- Every title and subject must be distinct — zero duplicate scenes.`,
     ``,
     `## COVER PAGES (FIRST 2 PAGES)`,
@@ -540,7 +615,7 @@ export function generateUniquePromptPack(opts: {
     `[BACK COVER] ${coverBack.title}`,
     coverBack.prompt,
     ``,
-    `## INTERIOR PAGES (${safeCount} UNIQUE PAGES — ALTERNATING MIX)`,
+    `## INTERIOR PAGES (${safeCount} UNIQUE PAGES — ${activeCountsSummary.toUpperCase()})`,
   ];
 
   for (const p of pages) {
