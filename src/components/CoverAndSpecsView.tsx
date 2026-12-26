@@ -36,14 +36,26 @@ import {
   type CoverDesignerState,
   type CoverElementLayout,
   type CoverImageLayer,
+  type CoverSpineState,
+  type CoverTextBackdropStyle,
   type FontFamilyId,
   type KdpMetrics,
 } from '../lib/kdpSpecs';
 import { FONT_FAMILY_OPTIONS, formatAuthorByline, getCssFontFamily } from '../lib/bookModel';
+import {
+  COVER_BACKDROP_OPTIONS,
+  SPINE_BG_SWATCHES,
+  SPINE_TEXT_SWATCHES,
+  getCoverBackdropMeta,
+  getCoverTextPlateCss,
+  getSpineDisplayLabel,
+  resolveCoverBackdrop,
+  resolveSpineConfig,
+} from '../lib/coverStyle';
 import { InfoTip } from './InfoTip';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
 
-type LayerKey = keyof CoverDesignerState;
+type LayerKey = Exclude<keyof CoverDesignerState, 'textBackdrop' | 'spine'> | 'spine';
 type PanelSide = 'front' | 'back';
 
 interface CoverAndSpecsViewProps {
@@ -82,11 +94,12 @@ const DEFAULT_LAYOUTS: {
   backText: { x: 50, y: 48, scale: 1 },
 };
 
-const LAYER_META: Array<{ key: LayerKey; label: string; side: PanelSide; isImage?: boolean }> = [
+const LAYER_META: Array<{ key: LayerKey; label: string; side: PanelSide; isImage?: boolean; isSpine?: boolean }> = [
   { key: 'frontImage', label: 'Front Image', side: 'front', isImage: true },
   { key: 'frontTitle', label: 'Title', side: 'front' },
   { key: 'frontSubtitle', label: 'Subtitle', side: 'front' },
   { key: 'frontAuthor', label: 'Author', side: 'front' },
+  { key: 'spine', label: 'Spine', side: 'front', isSpine: true },
   { key: 'backImage', label: 'Back Image', side: 'back', isImage: true },
   { key: 'backHeading', label: 'Back Heading', side: 'back' },
   { key: 'backText', label: 'Back Text', side: 'back' },
@@ -265,9 +278,29 @@ export function CoverAndSpecsView({
   const resolvedBackHeading = showAboutOnCanvas ? effectiveBackHeading || 'About This Book' : '';
   const resolvedBackText = showAboutOnCanvas ? effectiveBackText : '';
   const coverFontCss = getCssFontFamily(config.coverFontFamily ?? 'serif');
+  const backdropStyleId = resolveCoverBackdrop(design.textBackdrop);
+  const backdropMeta = getCoverBackdropMeta(backdropStyleId);
+  const spineCfg = resolveSpineConfig(config);
+  const spineFontCss = getCssFontFamily(spineCfg.fontFamily);
+  const spineLabelText = getSpineDisplayLabel(config);
+  const spineTextAllowed = metrics.evenSpinePageCount >= 80 && spineW >= 0.28;
+  const plateScale = clamp(pxPerIn / 72, 0.35, 1.35);
+  const backHeadPlateCss = getCoverTextPlateCss(backdropStyleId, hasBackImg, plateScale, false);
+  const backBodyPlateCss = getCoverTextPlateCss(backdropStyleId, hasBackImg, plateScale, true);
+  const frontTitlePlateCss = getCoverTextPlateCss(backdropStyleId, hasFrontImg, plateScale * 1.1, false);
+  const frontSubPlateCss = getCoverTextPlateCss(backdropStyleId, hasFrontImg, plateScale * 0.9, false);
+  const frontAuthorPlateCss = getCoverTextPlateCss(backdropStyleId, hasFrontImg, plateScale * 0.95, false);
+
+  const patchSpine = (patch: Partial<CoverSpineState>) => {
+    if (!onUpdateCoverDesigner) return;
+    onUpdateCoverDesigner({
+      ...design,
+      spine: { ...design.spine, ...patch },
+    });
+  };
 
   const patchLayer = (key: LayerKey, patch: Partial<CoverImageLayer>) => {
-    if (!onUpdateCoverDesigner) return;
+    if (!onUpdateCoverDesigner || key === 'spine') return;
     if (key === 'frontImage') {
       onUpdateCoverDesigner({
         ...design,
@@ -312,6 +345,8 @@ export function CoverAndSpecsView({
         return backHeadingLayout;
       case 'backText':
         return backTextLayout;
+      case 'spine':
+        return { x: 50, y: 50, scale: spineCfg.textScale };
     }
   };
 
@@ -500,6 +535,8 @@ export function CoverAndSpecsView({
       },
       backHeading: { ...DEFAULT_LAYOUTS.backHeading },
       backText: { ...DEFAULT_LAYOUTS.backText },
+      ...(design.textBackdrop ? { textBackdrop: design.textBackdrop } : {}),
+      ...(design.spine ? { spine: design.spine } : {}),
     });
   };
 
@@ -883,12 +920,16 @@ export function CoverAndSpecsView({
                         style={{
                           fontSize: `${backHeadFontPx}px`,
                           lineHeight: 1.32,
-                          letterSpacing: '0.14em',
+                          letterSpacing: '0.16em',
                           fontFamily: coverFontCss,
-                          padding: hasBackImg || isAboutPlaceholder ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                          ...(isAboutPlaceholder
+                            ? { padding: `${ptToPx(7)}px ${ptToPx(14)}px` }
+                            : backHeadPlateCss),
                         }}
-                        className={`font-bold uppercase text-slate-900 break-words ${
-                          hasBackImg ? 'bg-white/90 backdrop-blur-[1px] rounded' : isAboutPlaceholder ? 'bg-blue-50/60 rounded' : ''
+                        className={`font-bold uppercase break-words ${
+                          isAboutPlaceholder
+                            ? 'bg-blue-50/75 text-slate-800 rounded border border-blue-200'
+                            : ''
                         }`}
                       >
                         {resolvedBackHeading}
@@ -936,13 +977,14 @@ export function CoverAndSpecsView({
                         <p
                           style={{
                             fontSize: `${backTextFontPx}px`,
-                            lineHeight: 1.44,
+                            lineHeight: 1.5,
                             fontFamily: coverFontCss,
-                            padding: hasBackImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                            ...backBodyPlateCss,
+                            ...(backdropStyleId === 'obsidian' && hasBackImg
+                              ? { color: '#f1f5f9' }
+                              : {}),
                           }}
-                          className={`text-slate-800 whitespace-pre-wrap break-words ${
-                            hasBackImg ? 'bg-white/90 backdrop-blur-[1px] rounded' : ''
-                          }`}
+                          className="whitespace-pre-wrap break-words"
                         >
                           {resolvedBackText}
                         </p>
@@ -986,25 +1028,73 @@ export function CoverAndSpecsView({
                       width: `${toXPct(hinge)}%`,
                       height: `${toYPct(contentH)}%`,
                     }}
-                    className="absolute z-[8] bg-amber-100/45 border-x border-dashed border-amber-500/80 pointer-events-none"
+                    className="absolute z-[8] bg-amber-100/25 border-x border-dashed border-amber-500/80 pointer-events-none"
                   />
                 </>
               )}
 
-              {/* SPINE (exact absolute position, never inflates panel widths) */}
-              <div
+              {/* Seamless full-bleed Spine + Hinge cloth color backing (matches exported PDF 1:1) */}
+              {spineCfg.bgColor.toLowerCase() !== '#ffffff' && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    left: `${toXPct(backX + panelW)}%`,
+                    top: 0,
+                    width: `${toXPct(frontX - (backX + panelW))}%`,
+                    height: '100%',
+                    backgroundColor: spineCfg.bgColor,
+                  }}
+                  className="absolute z-[7] pointer-events-none"
+                />
+              )}
+
+              {/* SPINE (clickable, live-designed for both Hardcover & Paperback!) */}
+              <button
+                type="button"
+                title="Click to design the spine color, title & font"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedLayer('spine');
+                }}
                 style={{
                   left: `${toXPct(spineX)}%`,
                   top: `${toYPct(contentY)}%`,
                   width: `${toXPct(spineW)}%`,
                   height: `${toYPct(contentH)}%`,
+                  backgroundColor: spineCfg.bgColor === '#ffffff' ? '#eff6ff' : 'transparent',
                 }}
-                className="absolute z-[9] bg-blue-50/75 shadow-[inset_1px_0_0_rgba(29,78,216,0.55),inset_-1px_0_0_rgba(29,78,216,0.55)] flex items-center justify-center overflow-hidden pointer-events-none"
+                className={`absolute z-[9] flex items-center justify-center overflow-hidden transition-shadow ${
+                  selectedLayer === 'spine'
+                    ? 'ring-2 ring-inset ring-blue-600'
+                    : 'shadow-[inset_1px_0_0_rgba(29,78,216,0.45),inset_-1px_0_0_rgba(29,78,216,0.45)] hover:ring-1 hover:ring-inset hover:ring-blue-400'
+                }`}
               >
-                <span className="-rotate-90 font-mono text-[7.5px] font-medium text-blue-700/65 whitespace-nowrap tabular-nums">
-                  {spineW >= 0.45 ? `${spineW.toFixed(3)}"` : ''}
-                </span>
-              </div>
+                {spineTextAllowed ? (
+                  <span
+                    style={{
+                      color: spineCfg.textColor,
+                      fontFamily: spineFontCss,
+                      fontSize: `${clamp(spineW * pxPerIn * 0.42 * spineCfg.textScale, 5.5, 16)}px`,
+                      letterSpacing: '0.08em',
+                      writingMode: 'vertical-rl',
+                      maxHeight: `${Math.max(24, (contentH - 0.8) * pxPerIn)}px`,
+                    }}
+                    className="font-semibold uppercase whitespace-nowrap overflow-hidden text-ellipsis pointer-events-none select-none leading-none"
+                  >
+                    {spineLabelText}
+                  </span>
+                ) : (
+                  <span
+                    style={{
+                      color: spineCfg.textColor,
+                      writingMode: 'vertical-rl',
+                    }}
+                    className="font-mono text-[6.5px] font-medium opacity-60 whitespace-nowrap tabular-nums pointer-events-none"
+                  >
+                    {spineW >= 0.16 ? `${spineW.toFixed(3)}"` : ''}
+                  </span>
+                )}
+              </button>
 
               {/* FRONT COVER PANEL (exact absolute coords, zero layout-shifting border) */}
               <div
@@ -1076,13 +1166,12 @@ export function CoverAndSpecsView({
                   <p
                     style={{
                       fontSize: `${frontTitleFontPx}px`,
-                      lineHeight: 1.24,
+                      lineHeight: 1.2,
                       fontFamily: coverFontCss,
-                      padding: hasFrontImg ? `${ptToPx(7)}px ${ptToPx(14)}px` : '2px 4px',
+                      letterSpacing: hasFrontImg ? '0.01em' : undefined,
+                      ...frontTitlePlateCss,
                     }}
-                    className={`font-bold text-slate-900 break-words ${
-                      hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                    }`}
+                    className="font-bold break-words"
                   >
                     {config.title || 'My Book'}
                   </p>
@@ -1111,11 +1200,12 @@ export function CoverAndSpecsView({
                         fontSize: `${frontSubFontPx}px`,
                         lineHeight: 1.32,
                         fontFamily: coverFontCss,
-                        padding: hasFrontImg ? `${ptToPx(6)}px ${ptToPx(14)}px` : '2px 4px',
+                        ...frontSubPlateCss,
+                        ...(hasFrontImg
+                          ? { color: backdropMeta.subtitleColor }
+                          : { color: '#334155' }),
                       }}
-                      className={`italic text-slate-700 break-words ${
-                        hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                      }`}
+                      className="italic break-words"
                     >
                       {config.subtitle.trim()}
                     </p>
@@ -1145,11 +1235,10 @@ export function CoverAndSpecsView({
                         fontSize: `${frontAuthorFontPx}px`,
                         lineHeight: 1.32,
                         fontFamily: coverFontCss,
-                        padding: hasFrontImg ? `${ptToPx(6)}px ${ptToPx(14)}px` : '2px 4px',
+                        letterSpacing: hasFrontImg ? '0.09em' : '0.04em',
+                        ...frontAuthorPlateCss,
                       }}
-                      className={`text-slate-900 break-words ${
-                        hasFrontImg ? 'bg-white/88 backdrop-blur-[1px] rounded' : ''
-                      }`}
+                      className={`font-medium break-words ${hasFrontImg ? 'uppercase text-[0.9em]' : ''}`}
                     >
                       {formatAuthorByline(config.author)}
                     </p>
@@ -1308,6 +1397,144 @@ export function CoverAndSpecsView({
                 </span>
               </div>
 
+              {activeLayerMeta.isSpine ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900">
+                        Spine Designer ({config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'})
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Exact spine width: <span className="font-mono font-semibold text-slate-800 tabular-nums">{spineW.toFixed(3)}&quot;</span> ·{' '}
+                        {spineTextAllowed
+                          ? '80+ pages — spine title prints automatically in your Cover Wrap PDF!'
+                          : `Under 80 pages (${metrics.evenSpinePageCount} pp) — KDP requires a blank spine text area (background color still prints!).`}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchSpine({
+                          bgColor: '#0f172a',
+                          textColor: '#f5e6c8',
+                          customTitle: '',
+                          showAuthor: true,
+                          textScale: 1,
+                        })
+                      }
+                      className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded whitespace-nowrap"
+                    >
+                      Luxury Navy &amp; Gold
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <label className="space-y-1">
+                      <span className="text-[10.5px] font-semibold text-slate-600">Spine Title Override</span>
+                      <input
+                        type="text"
+                        placeholder={config.title || 'Uses book title'}
+                        value={spineCfg.customTitle}
+                        onChange={(e) => patchSpine({ customTitle: e.target.value })}
+                        className="w-full h-8 px-2.5 bg-white border border-slate-300 rounded text-xs"
+                      />
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[10.5px] font-semibold text-slate-600">Spine Font</span>
+                      <select
+                        value={spineCfg.fontFamily}
+                        onChange={(e) => patchSpine({ fontFamily: e.target.value as FontFamilyId })}
+                        className="w-full h-8 px-2 bg-white border border-slate-300 rounded text-xs"
+                      >
+                        {FONT_FAMILY_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1">
+                      <span className="text-[10.5px] font-semibold text-slate-600 flex justify-between">
+                        <span>Text Size</span>
+                        <span className="font-mono tabular-nums">{Math.round(spineCfg.textScale * 100)}%</span>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.6}
+                        max={1.35}
+                        step={0.05}
+                        value={spineCfg.textScale}
+                        onChange={(e) => patchSpine({ textScale: Number(e.target.value) })}
+                        className="w-full accent-blue-700 mt-1.5"
+                      />
+                    </label>
+
+                    <label className="inline-flex items-center gap-2 pt-5 text-xs font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={spineCfg.showAuthor}
+                        onChange={(e) => patchSpine({ showAuthor: e.target.checked })}
+                        className="w-3.5 h-3.5 accent-blue-700 rounded"
+                      />
+                      Include author on spine
+                    </label>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-1 border-t border-slate-200/70">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10.5px] font-semibold text-slate-600 mr-1">Spine Color</span>
+                      {SPINE_BG_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.label}
+                          onClick={() => patchSpine({ bgColor: sw.hex })}
+                          style={{ backgroundColor: sw.hex }}
+                          className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
+                            spineCfg.bgColor.toLowerCase() === sw.hex.toLowerCase()
+                              ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
+                              : 'border-slate-300'
+                          }`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="Custom spine background color"
+                        value={spineCfg.bgColor}
+                        onChange={(e) => patchSpine({ bgColor: e.target.value })}
+                        className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10.5px] font-semibold text-slate-600 mr-1">Letter Color</span>
+                      {SPINE_TEXT_SWATCHES.map((sw) => (
+                        <button
+                          key={sw.hex}
+                          type="button"
+                          title={sw.label}
+                          onClick={() => patchSpine({ textColor: sw.hex })}
+                          style={{ backgroundColor: sw.hex }}
+                          className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
+                            spineCfg.textColor.toLowerCase() === sw.hex.toLowerCase()
+                              ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
+                              : 'border-slate-300'
+                          }`}
+                        />
+                      ))}
+                      <input
+                        type="color"
+                        aria-label="Custom spine text color"
+                        value={spineCfg.textColor}
+                        onChange={(e) => patchSpine({ textColor: e.target.value })}
+                        className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
               <div className="flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 rounded-md px-3 py-2.5">
                 <label className="flex items-center gap-2 text-xs text-slate-700 shrink-0">
                   <span className="font-medium whitespace-nowrap">Scale</span>
@@ -1350,22 +1577,11 @@ export function CoverAndSpecsView({
                                 : 'text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            {fitMode === 'cover' ? 'Fill Bleed (Backdrop)' : 'Safe Box (Logo Only)'}
+                            {fitMode === 'cover' ? 'Fill Bleed' : 'Safe Box (Logo Only)'}
                           </button>
                         );
                       })}
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        patchLayer(selectedLayer, { fit: 'cover', x: 50, y: 50, scale: 1 })
-                      }
-                      title="Stretch-crop edge to edge across the full top, bottom, and bleed wrap"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap"
-                    >
-                      Fill Top to Bottom
-                    </button>
 
                     <button
                       type="button"
@@ -1406,6 +1622,27 @@ export function CoverAndSpecsView({
                     {FONT_FAMILY_OPTIONS.map((f) => (
                       <option key={f.id} value={f.id}>
                         {f.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 shrink-0">
+                  <span className="font-medium whitespace-nowrap">Text Plate</span>
+                  <select
+                    aria-label="Cover text plate style"
+                    value={backdropStyleId}
+                    onChange={(e) =>
+                      onUpdateCoverDesigner({
+                        ...design,
+                        textBackdrop: e.target.value as CoverTextBackdropStyle,
+                      })
+                    }
+                    className="h-7 px-2 text-[11px] font-medium bg-white border border-slate-300 rounded text-slate-800"
+                  >
+                    {COVER_BACKDROP_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
@@ -1462,6 +1699,7 @@ export function CoverAndSpecsView({
                   </button>
                 </div>
               </div>
+              )}
 
               {activeImgBox && (() => {
                 const side: PanelSide = selectedLayer === 'backImage' ? 'back' : 'front';
@@ -1498,17 +1736,17 @@ export function CoverAndSpecsView({
                       <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-300/80 text-amber-950 rounded-md px-3 py-2 text-[11px]">
                         <span className="leading-snug">
                           {isContain
-                            ? 'Safe Box mode leaves empty gaps on the top & bottom (use it only for logos/small art). For a full Canva backdrop, use Fill Bleed.'
+                            ? 'Safe Box mode leaves empty gaps on the top & bottom (use it only for logos/small art). Switch to Fill Bleed above for a full backdrop.'
                             : isShortScale || isShiftedY
-                            ? 'This backdrop is scaled or shifted off the top/bottom bleed edge.'
-                            : `Your uploaded image is wider than the full ${bleedBox.w.toFixed(3)} × ${bleedBox.h.toFixed(3)}" panel. Fill Bleed crops cleanly so top & bottom stay covered.`}
+                            ? 'This backdrop is scaled or shifted off the top/bottom bleed edge — tap Fill Bleed to snap it edge-to-edge.'
+                            : `Your uploaded image is wider than the full ${bleedBox.w.toFixed(3)} × ${bleedBox.h.toFixed(3)}" panel — Fill Bleed crops cleanly so top & bottom stay covered.`}
                         </span>
                         <button
                           type="button"
                           onClick={() => patchLayer(selectedLayer, { fit: 'cover', x: 50, y: 50, scale: 1 })}
                           className="px-2.5 py-1 text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded whitespace-nowrap shrink-0"
                         >
-                          Fill Top to Bottom
+                          Fill Bleed
                         </button>
                       </div>
                     )}

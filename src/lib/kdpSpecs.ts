@@ -79,6 +79,17 @@ export interface CoverImageLayer extends CoverElementLayout {
   fit: 'cover' | 'contain';
 }
 
+export type CoverTextBackdropStyle = 'editorial' | 'glass' | 'scrim' | 'obsidian' | 'none';
+
+export interface CoverSpineState {
+  bgColor?: string;
+  textColor?: string;
+  customTitle?: string;
+  showAuthor?: boolean;
+  fontFamily?: FontFamilyId;
+  textScale?: number; // 0.6..1.35
+}
+
 export interface CoverDesignerState {
   frontImage?: CoverImageLayer;
   frontTitle?: CoverElementLayout;
@@ -87,6 +98,8 @@ export interface CoverDesignerState {
   backImage?: CoverImageLayer;
   backHeading?: CoverElementLayout;
   backText?: CoverElementLayout;
+  textBackdrop?: CoverTextBackdropStyle;
+  spine?: CoverSpineState;
 }
 
 export interface BookConfig {
@@ -1253,6 +1266,99 @@ export function computeCoverImageBox(
     y: geom.contentY + geom.safePadY,
     w: Math.max(0.5, geom.panelW - geom.safePadX * 2),
     h: Math.max(0.5, geom.contentH - geom.safePadY * 2),
+  };
+}
+
+/**
+ * Automatically remaps & clamps every cover designer element when switching
+ * Paperback ↔ Hardcover, changing trim sizes, or altering bleed/margins so
+ * nothing ever overflows the safe zone, hinge crease, or KDP barcode box.
+ */
+export function reflowCoverDesignerForConfigChange(
+  prevConfig: BookConfig,
+  nextConfig: BookConfig,
+  renderedPageCount: number
+): CoverDesignerState | undefined {
+  const prevDesign = prevConfig.coverDesigner;
+  if (!prevDesign) return undefined;
+
+  const prevMetrics = computeKdpMetrics(prevConfig, renderedPageCount);
+  const nextMetrics = computeKdpMetrics(nextConfig, renderedPageCount);
+  const prevG = computeCoverGeometry(prevConfig, prevMetrics);
+  const nextG = computeCoverGeometry(nextConfig, nextMetrics);
+
+  const clampPct = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+
+  const scaleRatio = clampPct(nextG.panelW / Math.max(1, prevG.panelW), 0.72, 1.38);
+  const panelChanged =
+    Math.abs(nextG.panelW - prevG.panelW) > 0.01 ||
+    Math.abs(nextG.contentH - prevG.contentH) > 0.01 ||
+    prevConfig.binding !== nextConfig.binding;
+
+  const remapText = (
+    layer: CoverElementLayout | undefined,
+    fallback: CoverElementLayout,
+    side: 'front' | 'back',
+    extraBottomReserveIn = 0
+  ): CoverElementLayout => {
+    const src = { ...fallback, ...layer };
+    const prevMinX = (prevG.safePadX / prevG.panelW) * 100;
+    const prevMaxX = 100 - prevMinX;
+    const prevMinY = (prevG.safePadY / prevG.contentH) * 100;
+    const prevMaxY = ((prevG.contentH - Math.max(prevG.safePadY, extraBottomReserveIn)) / prevG.contentH) * 100;
+
+    const nextMinX = clampPct(((nextG.safePadX + 0.25) / nextG.panelW) * 100, 6, 26);
+    const nextMaxX = 100 - nextMinX;
+    const nextMinY = clampPct(((nextG.safePadY + 0.15) / nextG.contentH) * 100, 5, 22);
+    const nextMaxY = clampPct(
+      ((nextG.contentH - Math.max(nextG.safePadY + 0.15, extraBottomReserveIn)) / nextG.contentH) * 100,
+      36,
+      94
+    );
+
+    // Normalize relative position within old safe rect, then project onto new safe rect
+    const normX = (src.x - prevMinX) / Math.max(1, prevMaxX - prevMinX);
+    const normY = (src.y - prevMinY) / Math.max(1, prevMaxY - prevMinY);
+    const mappedX = nextMinX + clampPct(normX, 0, 1) * (nextMaxX - nextMinX);
+    const mappedY = nextMinY + clampPct(normY, 0, 1) * (nextMaxY - nextMinY);
+
+    return {
+      x: round2(panelChanged ? mappedX : clampPct(src.x, nextMinX, nextMaxX)),
+      y: round2(panelChanged ? mappedY : clampPct(src.y, nextMinY, nextMaxY)),
+      scale: round2(clampPct((src.scale || 1) * (panelChanged ? scaleRatio : 1), 0.45, 2.2)),
+    };
+  };
+
+  const backBarcodeReserve = nextG.barcodeH + 0.55;
+  const keepImage = (img: CoverImageLayer | undefined): CoverImageLayer | undefined => {
+    if (!img) return undefined;
+    if (img.fit === 'cover') {
+      // Keep full-bleed backdrops smoothly locked edge-to-edge on the new panel dimensions
+      return {
+        ...img,
+        x: round2(clampPct(img.x ?? 50, 35, 65)),
+        y: round2(clampPct(img.y ?? 50, 35, 65)),
+        scale: round2(Math.max(1, img.scale || 1)),
+      };
+    }
+    return {
+      ...img,
+      x: round2(clampPct(img.x ?? 50, 10, 90)),
+      y: round2(clampPct(img.y ?? 50, 10, 90)),
+    };
+  };
+
+  return {
+    ...prevDesign,
+    ...(prevDesign.frontImage ? { frontImage: keepImage(prevDesign.frontImage) } : {}),
+    ...(prevDesign.backImage ? { backImage: keepImage(prevDesign.backImage) } : {}),
+    frontTitle: remapText(prevDesign.frontTitle, { x: 50, y: 15, scale: 1 }, 'front'),
+    frontSubtitle: remapText(prevDesign.frontSubtitle, { x: 50, y: 24, scale: 1 }, 'front'),
+    frontAuthor: remapText(prevDesign.frontAuthor, { x: 50, y: 90, scale: 1 }, 'front'),
+    backHeading: remapText(prevDesign.backHeading, { x: 50, y: 26, scale: 1 }, 'back', backBarcodeReserve),
+    backText: remapText(prevDesign.backText, { x: 50, y: 46, scale: 1 }, 'back', backBarcodeReserve + 0.15),
+    ...(prevDesign.spine ? { spine: { ...prevDesign.spine } } : {}),
   };
 }
 

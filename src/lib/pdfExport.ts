@@ -3,6 +3,7 @@ import {
   computeCoverGeometry,
   computeCoverImageBox,
   type BookConfig,
+  type CoverTextBackdropStyle,
   type CutLineStyle,
   type CutLineWeight,
   type KdpMetrics,
@@ -23,7 +24,23 @@ import {
   resolveTitlePageArtUrl,
   type RenderedSpreadPage,
 } from './bookModel';
-import { buildStyledSegments, sliceStyleRanges, type InlineTextStyle } from './inlineText';
+import {
+  formatTocPageLabel,
+  getCoverBackdropMeta,
+  getSpineDisplayLabel,
+  parseChapterEyebrow,
+  resolveCoverBackdrop,
+  resolveSpineConfig,
+  wrapBalancedLines,
+} from './coverStyle';
+import {
+  buildStyledSegments,
+  isUntouchedStoryPlaceholder,
+  normalizeProseLineBreaks,
+  parseEditorialBlocks,
+  sliceStyleRanges,
+  type InlineTextStyle,
+} from './inlineText';
 
 async function waitForFonts(): Promise<void> {
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
@@ -353,8 +370,8 @@ function wrapCanvasText(
 }
 
 /**
- * Renders crisp 300 DPI PNG text for Cover Wrap & micro-labels so Amazon KDP
- * receives ZERO "Fonts are not properly embedded" warnings and exact WYSIWYG typography.
+ * Renders crisp 300 DPI PNG text for Cover Wrap, Title Page 1, & micro-labels so Amazon KDP
+ * receives ZERO "Fonts are not properly embedded" warnings and exact $10k WYSIWYG typography.
  */
 function renderCoverTextBoxPng(opts: {
   text: string;
@@ -367,16 +384,49 @@ function renderCoverTextBoxPng(opts: {
   color: string;
   maxWidthIn: number;
   withPill: boolean;
+  backdropStyle?: CoverTextBackdropStyle;
+  isBodyText?: boolean;
+  balanced?: boolean;
   dpi?: number;
 }): { dataUrl: string; wIn: number; hIn: number } | null {
   const text = opts.text.trim();
   if (!text) return null;
   const dpi = opts.dpi ?? 300;
   const fontSizePx = (opts.fontSizePt / 72) * dpi;
-  const lineHeightPx = fontSizePx * (opts.lineHeightMult ?? 1.32);
-  const padXPx = opts.withPill ? (14 / 72) * dpi : (4 / 72) * dpi;
-  const padYPx = opts.withPill ? (7 / 72) * dpi : (2 / 72) * dpi;
-  const maxTextWPx = Math.max(40, opts.maxWidthIn * dpi - padXPx * 2);
+  const lineHeightPx = fontSizePx * (opts.lineHeightMult ?? 1.3);
+  const hasExplicitBackdrop = opts.backdropStyle !== undefined;
+  const styleId: CoverTextBackdropStyle = hasExplicitBackdrop
+    ? resolveCoverBackdrop(opts.backdropStyle)
+    : 'glass';
+  const usePlate = opts.withPill;
+
+  const padXPx = !usePlate
+    ? (4 / 72) * dpi
+    : !hasExplicitBackdrop
+    ? (10 / 72) * dpi
+    : styleId === 'scrim'
+    ? ((opts.isBodyText ? 28 : 26) / 72) * dpi
+    : styleId === 'none'
+    ? (8 / 72) * dpi
+    : ((opts.isBodyText ? 22 : 18) / 72) * dpi;
+  const padYPx = !usePlate
+    ? (2 / 72) * dpi
+    : !hasExplicitBackdrop
+    ? (4.5 / 72) * dpi
+    : styleId === 'scrim'
+    ? ((opts.isBodyText ? 18 : 14) / 72) * dpi
+    : styleId === 'none'
+    ? (5 / 72) * dpi
+    : ((opts.isBodyText ? 15 : 10) / 72) * dpi;
+
+  const shadowPadPx =
+    usePlate && hasExplicitBackdrop && (styleId === 'editorial' || styleId === 'glass' || styleId === 'obsidian')
+      ? Math.round(0.065 * dpi)
+      : usePlate && hasExplicitBackdrop && styleId === 'none'
+      ? Math.round(0.03 * dpi)
+      : 0;
+
+  const maxTextWPx = Math.max(40, opts.maxWidthIn * dpi - padXPx * 2 - shadowPadPx * 2);
 
   const fontSpec = `${opts.fontStyle ?? 'normal'} ${opts.fontWeight ?? '400'} ${fontSizePx}px ${opts.fontCss}`;
   const measureCanvas = document.createElement('canvas');
@@ -388,15 +438,21 @@ function renderCoverTextBoxPng(opts: {
     (mctx as unknown as { letterSpacing: string }).letterSpacing = `${opts.letterSpacingEm}em`;
   }
 
-  const lines = wrapCanvasText(mctx, text, maxTextWPx);
+  const lines = opts.balanced
+    ? wrapBalancedLines((s) => mctx.measureText(s).width, text, maxTextWPx)
+    : wrapCanvasText(mctx, text, maxTextWPx);
   if (lines.length === 0) return null;
   const actualMaxW = Math.min(
     maxTextWPx,
     Math.max(20, ...lines.map((l) => mctx.measureText(l).width))
   );
 
-  const canvasW = Math.max(40, Math.ceil(actualMaxW + padXPx * 2));
-  const canvasH = Math.max(24, Math.ceil(lines.length * lineHeightPx + padYPx * 2));
+  const plateW = Math.max(40, Math.ceil(actualMaxW + padXPx * 2));
+  const plateH = Math.max(24, Math.ceil(lines.length * lineHeightPx + padYPx * 2));
+  const canvasW = plateW + shadowPadPx * 2;
+  const canvasH = plateH + shadowPadPx * 2;
+  const px = shadowPadPx;
+  const py = shadowPadPx;
 
   const canvas = document.createElement('canvas');
   canvas.width = canvasW;
@@ -404,23 +460,116 @@ function renderCoverTextBoxPng(opts: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  if (opts.withPill) {
-    const r = Math.min(canvasH / 2, 0.08 * dpi);
-    ctx.fillStyle = '#FFFFFF';
+  const traceRoundedRect = (x: number, y: number, w: number, h: number, radius: number) => {
+    const r = Math.min(w / 2, h / 2, radius);
     ctx.beginPath();
-    ctx.moveTo(r, 0);
-    ctx.lineTo(canvasW - r, 0);
-    ctx.quadraticCurveTo(canvasW, 0, canvasW, r);
-    ctx.lineTo(canvasW, canvasH - r);
-    ctx.quadraticCurveTo(canvasW, canvasH, canvasW - r, canvasH);
-    ctx.lineTo(r, canvasH);
-    ctx.quadraticCurveTo(0, canvasH, 0, canvasH - r);
-    ctx.lineTo(0, r);
-    ctx.quadraticCurveTo(0, 0, r, 0);
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
     ctx.closePath();
-    ctx.fill();
+  };
+
+  if (usePlate) {
+    if (!hasExplicitBackdrop) {
+      traceRoundedRect(px, py, plateW, plateH, Math.min(plateH / 2, 0.05 * dpi));
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+    } else if (styleId === 'editorial') {
+      // Soft studio lift
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.20)';
+      ctx.shadowBlur = Math.max(8, 0.045 * dpi);
+      ctx.shadowOffsetY = Math.max(2, 0.015 * dpi);
+      const grad = ctx.createLinearGradient(px, py, px, py + plateH);
+      grad.addColorStop(0, 'rgba(255, 253, 249, 0.96)');
+      grad.addColorStop(1, 'rgba(250, 247, 240, 0.93)');
+      traceRoundedRect(px, py, plateW, plateH, 0.03 * dpi);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+
+      // Inner champagne-gold hairline border
+      ctx.save();
+      traceRoundedRect(px, py, plateW, plateH, 0.03 * dpi);
+      ctx.strokeStyle = 'rgba(180, 155, 108, 0.65)';
+      ctx.lineWidth = Math.max(1.5, 0.008 * dpi);
+      ctx.stroke();
+
+      // Outer subtle double-rule frame
+      const outerOff = Math.max(4, 0.018 * dpi);
+      traceRoundedRect(
+        px - outerOff,
+        py - outerOff,
+        plateW + outerOff * 2,
+        plateH + outerOff * 2,
+        0.04 * dpi
+      );
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
+      ctx.lineWidth = Math.max(1, 0.005 * dpi);
+      ctx.stroke();
+      ctx.restore();
+    } else if (styleId === 'glass') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+      ctx.shadowBlur = Math.max(8, 0.042 * dpi);
+      ctx.shadowOffsetY = Math.max(2, 0.012 * dpi);
+      const grad = ctx.createLinearGradient(px, py, px, py + plateH);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.88)');
+      grad.addColorStop(1, 'rgba(246, 249, 255, 0.78)');
+      traceRoundedRect(px, py, plateW, plateH, 0.08 * dpi);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      traceRoundedRect(px, py, plateW, plateH, 0.08 * dpi);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = Math.max(1.5, 0.008 * dpi);
+      ctx.stroke();
+      ctx.restore();
+    } else if (styleId === 'scrim') {
+      // Feathered elliptical soft halo — zero hard edges!
+      ctx.save();
+      ctx.translate(canvasW / 2, canvasH / 2);
+      ctx.scale(plateW * 0.54, plateH * 0.54);
+      const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      rg.addColorStop(0, 'rgba(255, 255, 255, 0.90)');
+      rg.addColorStop(0.55, 'rgba(255, 255, 255, 0.58)');
+      rg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (styleId === 'obsidian') {
+      ctx.save();
+      ctx.shadowColor = 'rgba(2, 6, 23, 0.36)';
+      ctx.shadowBlur = Math.max(8, 0.048 * dpi);
+      ctx.shadowOffsetY = Math.max(2, 0.015 * dpi);
+      const grad = ctx.createLinearGradient(px, py, px, py + plateH);
+      grad.addColorStop(0, 'rgba(15, 23, 42, 0.92)');
+      grad.addColorStop(1, 'rgba(24, 29, 52, 0.89)');
+      traceRoundedRect(px, py, plateW, plateH, 0.04 * dpi);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      traceRoundedRect(px, py, plateW, plateH, 0.04 * dpi);
+      ctx.strokeStyle = 'rgba(226, 200, 145, 0.55)';
+      ctx.lineWidth = Math.max(1.5, 0.008 * dpi);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
+  ctx.save();
   ctx.font = fontSpec;
   if (hasLetterSpacing) {
     (ctx as unknown as { letterSpacing: string }).letterSpacing = `${opts.letterSpacingEm}em`;
@@ -428,16 +577,68 @@ function renderCoverTextBoxPng(opts: {
   ctx.fillStyle = opts.color;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  let y = padYPx + lineHeightPx / 2;
+  if (usePlate && styleId === 'none') {
+    ctx.shadowColor = 'rgba(255, 255, 255, 0.92)';
+    ctx.shadowBlur = Math.max(6, 0.025 * dpi);
+  }
+  let y = py + padYPx + lineHeightPx / 2;
   for (const line of lines) {
     ctx.fillText(line, canvasW / 2, y);
     y += lineHeightPx;
   }
+  ctx.restore();
 
   return {
     dataUrl: canvas.toDataURL('image/png'),
     wIn: canvasW / dpi,
     hIn: canvasH / dpi,
+  };
+}
+
+/**
+ * Renders transparent rotated 300 DPI spine typography so it overlays cleanly
+ * on ANY custom spine background color with zero white box seams.
+ */
+function renderVerticalSpineTextPng(
+  label: string,
+  fontCss: string,
+  textColor: string,
+  textScale = 1,
+  dpi = 300
+): { dataUrl: string; wIn: number; hIn: number } | null {
+  const clean = label.trim();
+  if (!clean) return null;
+  const fontSizePx = ((11 * Math.min(1.4, Math.max(0.6, textScale))) / 72) * dpi;
+  const measure = document.createElement('canvas');
+  const mctx = measure.getContext('2d');
+  if (!mctx) return null;
+  const fontSpec = `600 ${fontSizePx}px ${fontCss}`;
+  mctx.font = fontSpec;
+  const textW = Math.ceil(mctx.measureText(clean).width);
+  const padAlong = Math.round(0.16 * dpi);
+  const thickness = Math.max(40, Math.round(fontSizePx * 1.9));
+  const length = textW + padAlong * 2;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = thickness;
+  canvas.height = length;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.save();
+  ctx.translate(thickness / 2, length / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.font = fontSpec;
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(clean, 0, 0);
+  ctx.restore();
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    wIn: thickness / dpi,
+    hIn: length / dpi,
   };
 }
 
@@ -577,24 +778,9 @@ export async function exportKdpPdf(
       const safeH = metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin;
       const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(safeW, safeH, 300);
 
-      // Subtle editorial border for non-regular books
-      if (config.formatType !== 'regular') {
-        const inset = 0.14 * scale;
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = Math.max(1.5, 0.014 * scale);
-        ctx.strokeRect(inset, inset, widthPx - inset * 2, heightPx - inset * 2);
-      }
-
       const cx = widthPx / 2;
-      const padX = Math.max(0.32 * scale, widthPx * 0.08);
-      const padY = Math.max(0.24 * scale, heightPx * 0.04);
-      const maxTextW = Math.max(scale * 0.8, widthPx - padX * 2);
       const authorLine = formatAuthorByline(config.author);
-      const authorReservePx = authorLine ? 0.5 * scale : 0.22 * scale;
       const isCutoutTitle = config.formatType === 'kids_cutout';
-      const belongsBoxH = isCutoutTitle ? Math.min(0.95 * scale, heightPx * 0.16) : 0;
-      const belongsGapPx = isCutoutTitle ? 0.18 * scale : 0;
-
       const titleArtUrl = resolveTitlePageArtUrl(page.item, config);
       let loadedTitleImg: HTMLImageElement | null = null;
       if (titleArtUrl) {
@@ -605,85 +791,273 @@ export async function exportKdpPdf(
         }
       }
 
-      // Title (baked 300 DPI)
-      const baseTitlePt = loadedTitleImg ? Math.min(typo.titleSizePt, 24) : typo.titleSizePt;
-      const titlePt = Math.min(baseTitlePt, safeH < 6.5 ? 22 : baseTitlePt);
-      const titlePx = ptToPx(titlePt, scale);
-      const titleLineH = titlePx * 1.2;
-      ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${titlePx}px ${cssFont}`;
-      ctx.fillStyle = typo.textColor;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      const titleLines = wrapCanvasText(ctx, (config.title || 'My Book').trim(), maxTextW);
-      const titleBlockH = titleLines.length * titleLineH;
-      let cursorY = loadedTitleImg
-        ? padY + 0.12 * scale
-        : Math.max(
-            0.38 * scale,
-            Math.min(heightPx - authorReservePx - belongsBoxH - titleBlockH - 0.35 * scale, heightPx * 0.22)
-          );
-      for (const tl of titleLines) {
-        ctx.fillText(tl, cx, cursorY);
-        cursorY += titleLineH;
-      }
-
-      // Subtitle (baked 300 DPI)
-      if (config.subtitle?.trim()) {
-        const maxSubPt = loadedTitleImg ? 12.5 : 16;
-        const subPt = Math.max(9.5, Math.min(typo.bodySizePt + 1.5, safeH < 6.5 ? 11.5 : maxSubPt));
-        const subPx = ptToPx(subPt, scale);
-        const subLineH = subPx * 1.3;
-        ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 400 ${subPx}px ${cssFont}`;
-        ctx.fillStyle = '#475569';
-        const subLines = wrapCanvasText(ctx, config.subtitle.trim(), maxTextW * 0.94);
-        cursorY = loadedTitleImg
-          ? cursorY + 0.08 * scale
-          : Math.max(
-              cursorY + 0.14 * scale,
-              Math.min(
-                heightPx - authorReservePx - belongsBoxH - subLines.length * subLineH - 0.2 * scale,
-                heightPx * 0.42
-              )
-            );
-        for (const sl of subLines) {
-          ctx.fillText(sl, cx, cursorY);
-          cursorY += subLineH;
-        }
-        cursorY += 0.12 * scale;
-      } else {
-        cursorY += 0.1 * scale;
-      }
-
-      // Front Cover / Dedicated Title Artwork (strictly inside safe margins, zero overlap)
       if (loadedTitleImg) {
-        const bottomReserved = authorReservePx + belongsBoxH + belongsGapPx + padY * 0.5;
-        const artAvailH = Math.max(0, heightPx - bottomReserved - cursorY - 0.14 * scale);
-        const artAvailW = Math.max(0, widthPx * 0.84 - 0.08 * scale);
-        if (artAvailH > 0.5 * scale && artAvailW > 0.5 * scale) {
-          const imgRatio = (loadedTitleImg.naturalWidth || 4) / (loadedTitleImg.naturalHeight || 5);
-          let drawW = artAvailW;
-          let drawH = drawW / imgRatio;
-          if (drawH > artAvailH) {
-            drawH = artAvailH;
-            drawW = drawH * imgRatio;
-          }
-          const ix = cx - drawW / 2;
-          const iy = cursorY + (artAvailH - drawH) / 2;
-          ctx.drawImage(loadedTitleImg, ix, iy, drawW, drawH);
-          ctx.strokeStyle = '#cbd5e1';
-          ctx.lineWidth = Math.max(1, 0.01 * scale);
-          ctx.strokeRect(ix, iy, drawW, drawH);
-          cursorY += artAvailH + 0.12 * scale;
-        }
-      }
+        // Non-bleed framed cover artwork with Title, Subtitle & Author overlaid in Cover Wrap style!
+        const design = config.coverDesigner ?? {};
+        const backdropId = resolveCoverBackdrop(design.textBackdrop);
+        const backdropMeta = getCoverBackdropMeta(backdropId);
+        const coverCssFont = getCssFontFamily(config.coverFontFamily ?? typo.fontFamily);
+        const trimAspect = metrics.trimWidth / metrics.trimHeight;
 
-      // "THIS BOOK BELONGS TO" box for Kids Cutout books
-      if (isCutoutTitle) {
-        const bW = Math.min(4.4 * scale, Math.max(1.6 * scale, widthPx * 0.82));
-        const bX = cx - bW / 2;
-        const desiredBY = heightPx - authorReservePx - belongsBoxH - 0.14 * scale;
-        const bY = loadedTitleImg ? desiredBY : Math.max(cursorY + 0.12 * scale, Math.min(desiredBY, heightPx * 0.56));
-        if (bY + belongsBoxH <= heightPx - authorReservePx + 0.05 * scale) {
+        const belongsReserveIn = isCutoutTitle ? Math.min(0.95, safeH * 0.16) + 0.22 : 0;
+        const maxFrameWIn = safeW * 0.94;
+        const maxFrameHIn = Math.max(1.2, (safeH - belongsReserveIn) * 0.93);
+        let frameDrawWIn = maxFrameWIn;
+        let frameDrawHIn = frameDrawWIn / trimAspect;
+        if (frameDrawHIn > maxFrameHIn) {
+          frameDrawHIn = maxFrameHIn;
+          frameDrawWIn = frameDrawHIn * trimAspect;
+        }
+        const fxPx = (widthPx - frameDrawWIn * scale) / 2;
+        const fyPx = (heightPx - belongsReserveIn * scale - frameDrawHIn * scale) / 2;
+        const fwPx = frameDrawWIn * scale;
+        const fhPx = frameDrawHIn * scale;
+
+        // Soft studio mat shadow
+        ctx.save();
+        ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+        ctx.shadowBlur = Math.max(14, 0.09 * scale);
+        ctx.shadowOffsetY = Math.max(4, 0.03 * scale);
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(fxPx, fyPx, fwPx, fhPx);
+        ctx.restore();
+
+        // Draw artwork object-cover inside the exact non-bleed trim frame
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(fxPx, fyPx, fwPx, fhPx);
+        ctx.clip();
+        const imgRatio = (loadedTitleImg.naturalWidth || 4) / (loadedTitleImg.naturalHeight || 5);
+        const boxRatio = fwPx / fhPx;
+        let drawW = fwPx;
+        let drawH = fhPx;
+        if (imgRatio > boxRatio) {
+          drawH = fhPx;
+          drawW = fhPx * imgRatio;
+        } else {
+          drawW = fwPx;
+          drawH = fwPx / imgRatio;
+        }
+        ctx.drawImage(loadedTitleImg, fxPx + (fwPx - drawW) / 2, fyPx + (fhPx - drawH) / 2, drawW, drawH);
+        ctx.restore();
+
+        // Delicate mat border around artwork frame
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = Math.max(1.5, 0.01 * scale);
+        ctx.strokeRect(fxPx, fyPx, fwPx, fhPx);
+
+        // Flush canvas frame onto PDF first, then place crisp 300 DPI overlaid text plates at exact coords
+        pdf.addImage(
+          canvas.toDataURL('image/jpeg', 0.94),
+          'JPEG',
+          leftMargin,
+          metrics.topMargin,
+          safeW,
+          safeH,
+          undefined,
+          'FAST'
+        );
+
+        const artXIn = leftMargin + fxPx / scale;
+        const artYIn = metrics.topMargin + fyPx / scale;
+        const clampPct = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+        const overlayBounds = {
+          minX: artXIn + 0.16,
+          maxX: artXIn + frameDrawWIn - 0.16,
+          minY: artYIn + 0.18,
+          maxY: artYIn + frameDrawHIn - 0.18,
+        };
+        const placeOverlay = (
+          rendered: { dataUrl: string; wIn: number; hIn: number } | null,
+          rawCx: number,
+          rawCy: number
+        ) => {
+          if (!rendered) return;
+          const availW = Math.max(0.2, overlayBounds.maxX - overlayBounds.minX);
+          const availH = Math.max(0.2, overlayBounds.maxY - overlayBounds.minY);
+          const k = Math.min(1, availW / rendered.wIn, availH / rendered.hIn);
+          const dw = rendered.wIn * k;
+          const dh = rendered.hIn * k;
+          const minCx = overlayBounds.minX + dw / 2;
+          const maxCx = overlayBounds.maxX - dw / 2;
+          const minCy = overlayBounds.minY + dh / 2;
+          const maxCy = overlayBounds.maxY - dh / 2;
+          const pxCx = minCx <= maxCx ? Math.min(maxCx, Math.max(minCx, rawCx)) : (overlayBounds.minX + overlayBounds.maxX) / 2;
+          const pxCy = minCy <= maxCy ? Math.min(maxCy, Math.max(minCy, rawCy)) : (overlayBounds.minY + overlayBounds.maxY) / 2;
+          pdf.addImage(rendered.dataUrl, 'PNG', pxCx - dw / 2, pxCy - dh / 2, dw, dh, undefined, 'FAST');
+        };
+
+        const titlePos = design.frontTitle ?? { x: 50, y: 17, scale: 1 };
+        const titlePt = Math.min(28, Math.max(13, frameDrawWIn * 3.15)) * (titlePos.scale || 1);
+        placeOverlay(
+          renderCoverTextBoxPng({
+            text: (config.title || 'My Book').trim(),
+            fontCss: coverCssFont,
+            fontSizePt: titlePt,
+            fontWeight: '700',
+            fontStyle: typo.isItalic ? 'italic' : 'normal',
+            lineHeightMult: 1.2,
+            color: backdropMeta.textColor,
+            maxWidthIn: Math.max(1.2, frameDrawWIn * 0.86),
+            withPill: true,
+            backdropStyle: backdropId,
+            balanced: true,
+          }),
+          artXIn + (clampPct(titlePos.x, 14, 86) / 100) * frameDrawWIn,
+          artYIn + (clampPct(titlePos.y, 12, 86) / 100) * frameDrawHIn
+        );
+
+        if (config.subtitle?.trim()) {
+          const subPos = design.frontSubtitle ?? { x: 50, y: 29, scale: 1 };
+          const subPt = Math.max(8, Math.min(12.5, 11.2 * (subPos.scale || 1)));
+          placeOverlay(
+            renderCoverTextBoxPng({
+              text: config.subtitle.trim(),
+              fontCss: coverCssFont,
+              fontSizePt: subPt,
+              fontWeight: '400',
+              fontStyle: 'italic',
+              lineHeightMult: 1.32,
+              color: backdropMeta.subtitleColor,
+              maxWidthIn: Math.max(1.1, frameDrawWIn * 0.82),
+              withPill: true,
+              backdropStyle: backdropId,
+              balanced: true,
+            }),
+            artXIn + (clampPct(subPos.x, 14, 86) / 100) * frameDrawWIn,
+            artYIn + (clampPct(subPos.y, 14, 86) / 100) * frameDrawHIn
+          );
+        }
+
+        if (authorLine) {
+          const authPos = design.frontAuthor ?? { x: 50, y: 88, scale: 1 };
+          const authPt = Math.max(8.5, Math.min(13.5, 12.2 * (authPos.scale || 1)));
+          placeOverlay(
+            renderCoverTextBoxPng({
+              text: authorLine,
+              fontCss: coverCssFont,
+              fontSizePt: authPt,
+              fontWeight: '500',
+              letterSpacingEm: 0.04,
+              lineHeightMult: 1.25,
+              color: backdropMeta.textColor,
+              maxWidthIn: Math.max(1.1, frameDrawWIn * 0.8),
+              withPill: true,
+              backdropStyle: backdropId,
+            }),
+            artXIn + (clampPct(authPos.x, 16, 84) / 100) * frameDrawWIn,
+            artYIn + (clampPct(authPos.y, 12, 91) / 100) * frameDrawHIn
+          );
+        }
+
+        if (isCutoutTitle) {
+          const boxWIn = Math.min(4.4, safeW * 0.86);
+          const boxHIn = Math.min(0.86, safeH * 0.14);
+          const bx = leftMargin + (safeW - boxWIn) / 2;
+          const by = metrics.topMargin + safeH - boxHIn - 0.12;
+          pdf.setDrawColor(148, 163, 184);
+          pdf.setLineWidth(0.012);
+          pdf.setLineDashPattern([0.07, 0.05], 0);
+          pdf.rect(bx, by, boxWIn, boxHIn, 'S');
+          pdf.setLineDashPattern([], 0);
+          const belongPng = renderCoverTextBoxPng({
+            text: 'THIS BOOK BELONGS TO',
+            fontCss: getCssFontFamily('sans'),
+            fontSizePt: 8.5,
+            fontWeight: '600',
+            letterSpacingEm: 0.12,
+            color: '#475569',
+            maxWidthIn: boxWIn - 0.2,
+            withPill: false,
+          });
+          if (belongPng) {
+            pdf.addImage(belongPng.dataUrl, 'PNG', bx + (boxWIn - belongPng.wIn) / 2, by + 0.14, belongPng.wIn, belongPng.hIn, undefined, 'FAST');
+          }
+          pdf.setDrawColor(30, 41, 59);
+          pdf.setLineWidth(0.01);
+          pdf.line(bx + 0.24, by + boxHIn * 0.72, bx + boxWIn - 0.24, by + boxHIn * 0.72);
+        }
+      } else {
+        // Classic Big-5 Editorial Title Page (no cover image attached)
+        if (config.formatType !== 'regular') {
+          const inset = 0.14 * scale;
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = Math.max(1.5, 0.014 * scale);
+          ctx.strokeRect(inset, inset, widthPx - inset * 2, heightPx - inset * 2);
+        }
+
+        const padX = Math.max(0.36 * scale, widthPx * 0.09);
+        const maxTextW = Math.max(scale * 0.8, widthPx - padX * 2);
+        const belongsBoxH = isCutoutTitle ? Math.min(0.95 * scale, heightPx * 0.16) : 0;
+
+        // Top short dark accent bar
+        const accentW = 0.56 * scale;
+        let cursorY = heightPx * 0.21;
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(cx - accentW / 2, cursorY, accentW, Math.max(2, 0.018 * scale));
+        cursorY += 0.28 * scale;
+
+        // Balanced Title
+        const titlePt = Math.min(typo.titleSizePt, safeH < 6.5 ? 24 : 30);
+        const titlePx = ptToPx(titlePt, scale);
+        const titleLineH = titlePx * 1.18;
+        ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${titlePx}px ${cssFont}`;
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        const titleLines = wrapBalancedLines(
+          (s) => ctx.measureText(s).width,
+          (config.title || 'My Book').trim(),
+          maxTextW
+        );
+        for (const tl of titleLines) {
+          ctx.fillText(tl, cx, cursorY);
+          cursorY += titleLineH;
+        }
+
+        // Delicate diamond ornament divider
+        cursorY += 0.24 * scale;
+        const ruleHalf = Math.min(1.1 * scale, maxTextW * 0.28);
+        const dSize = Math.max(5, 0.045 * scale);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = Math.max(1, 0.008 * scale);
+        ctx.beginPath();
+        ctx.moveTo(cx - ruleHalf, cursorY);
+        ctx.lineTo(cx - dSize * 1.8, cursorY);
+        ctx.moveTo(cx + dSize * 1.8, cursorY);
+        ctx.lineTo(cx + ruleHalf, cursorY);
+        ctx.stroke();
+
+        ctx.save();
+        ctx.translate(cx, cursorY);
+        ctx.rotate(Math.PI / 4);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.strokeRect(-dSize / 2, -dSize / 2, dSize, dSize);
+        ctx.restore();
+        cursorY += 0.26 * scale;
+
+        // Balanced italic Subtitle
+        if (config.subtitle?.trim()) {
+          const subPt = Math.max(10, Math.min(typo.bodySizePt + 1.5, safeH < 6.5 ? 12 : 14.5));
+          const subPx = ptToPx(subPt, scale);
+          const subLineH = subPx * 1.38;
+          ctx.font = `italic 400 ${subPx}px ${cssFont}`;
+          ctx.fillStyle = '#475569';
+          const subLines = wrapBalancedLines(
+            (s) => ctx.measureText(s).width,
+            config.subtitle.trim(),
+            maxTextW * 0.88
+          );
+          for (const sl of subLines) {
+            ctx.fillText(sl, cx, cursorY);
+            cursorY += subLineH;
+          }
+        }
+
+        if (isCutoutTitle) {
+          const bW = Math.min(4.4 * scale, Math.max(1.6 * scale, widthPx * 0.82));
+          const bX = cx - bW / 2;
+          const bY = heightPx - 0.56 * scale - belongsBoxH - 0.14 * scale;
           ctx.save();
           ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = Math.max(1.2, 0.012 * scale);
@@ -691,7 +1065,7 @@ export async function exportKdpPdf(
           ctx.strokeRect(bX, bY, bW, belongsBoxH);
           ctx.restore();
 
-          ctx.font = `600 ${ptToPx(9, scale)}px ${cssFont}`;
+          ctx.font = `600 ${ptToPx(9, scale)}px ${getCssFontFamily('sans')}`;
           ctx.fillStyle = '#475569';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -704,32 +1078,31 @@ export async function exportKdpPdf(
           ctx.lineTo(bX + bW - 0.24 * scale, bY + belongsBoxH * 0.74);
           ctx.stroke();
         }
-      }
 
-      // Auto-filled "By <Author>" byline (baked 300 DPI)
-      if (authorLine) {
-        ctx.font = `500 ${ptToPx(11, scale)}px ${cssFont}`;
-        ctx.fillStyle = '#475569';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        const authorLines = wrapCanvasText(ctx, authorLine, maxTextW);
-        let ay = heightPx - 0.2 * scale - (authorLines.length - 1) * ptToPx(14, scale);
-        for (const al of authorLines) {
-          ctx.fillText(al, cx, ay);
-          ay += ptToPx(14, scale);
+        if (authorLine) {
+          ctx.save();
+          ctx.font = `500 ${ptToPx(11, scale)}px ${cssFont}`;
+          if ('letterSpacing' in ctx) {
+            (ctx as unknown as { letterSpacing: string }).letterSpacing = '0.12em';
+          }
+          ctx.fillStyle = '#334155';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText(authorLine.toUpperCase(), cx, heightPx - 0.42 * scale);
+          ctx.restore();
         }
-      }
 
-      pdf.addImage(
-        canvas.toDataURL('image/jpeg', 0.94),
-        'JPEG',
-        leftMargin,
-        metrics.topMargin,
-        safeW,
-        safeH,
-        undefined,
-        'FAST'
-      );
+        pdf.addImage(
+          canvas.toDataURL('image/jpeg', 0.94),
+          'JPEG',
+          leftMargin,
+          metrics.topMargin,
+          safeW,
+          safeH,
+          undefined,
+          'FAST'
+        );
+      }
     } else if (page.item.kind === 'index') {
       // Baked 300 DPI Index / Table of Contents / Glossary page with exact live PDF page numbers
       const safeW = metrics.pdfWidth - leftMargin - rightMargin;
@@ -739,10 +1112,10 @@ export async function exportKdpPdf(
       const heading = (page.item.title || getDefaultIndexHeading(page.item.indexStyle)).trim();
       const isGlossary = page.item.indexStyle === 'glossary';
 
-      const padX = 0.24 * scale;
+      const padX = 0.26 * scale;
       const contentW = Math.max(0.8 * scale, widthPx - padX * 2);
-      const maxBottomPx = heightPx - 0.16 * scale;
-      let cursorY = 0.2 * scale;
+      const maxBottomPx = heightPx - 0.2 * scale;
+      let cursorY = 0.34 * scale;
 
       const headAlign: 'left' | 'center' | 'right' =
         typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left';
@@ -751,46 +1124,73 @@ export async function exportKdpPdf(
 
       ctx.textBaseline = 'top';
       ctx.textAlign = headAlign;
+
+      // Refined tracked eyebrow
+      ctx.save();
+      const ebPx = ptToPx(7.4, scale);
+      ctx.font = `600 ${ebPx}px ${getCssFontFamily('sans')}`;
+      if ('letterSpacing' in ctx) {
+        (ctx as unknown as { letterSpacing: string }).letterSpacing = '0.22em';
+      }
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(isGlossary ? 'REFERENCE' : 'TABLE OF CONTENTS', headX, cursorY);
+      ctx.restore();
+      cursorY += ebPx * 1.65;
+
       const titlePx = ptToPx(Math.min(typo.titleSizePt, 24), scale);
       ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${titlePx}px ${cssFont}`;
-      ctx.fillStyle = typo.textColor;
+      ctx.fillStyle = '#0f172a';
       const headLines = wrapCanvasText(ctx, heading, contentW);
       for (const hl of headLines) {
         ctx.fillText(hl, headX, cursorY);
-        cursorY += titlePx * 1.2;
+        cursorY += titlePx * 1.18;
       }
+
+      // Short dark accent bar + subtle hairline rule
+      cursorY += 0.08 * scale;
+      const barW = 0.44 * scale;
+      const barX =
+        headAlign === 'center'
+          ? widthPx / 2 - barW / 2
+          : headAlign === 'right'
+          ? padX + contentW - barW
+          : padX;
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(barX, cursorY, barW, Math.max(2, 0.018 * scale));
 
       const subtitle = (page.item.caption?.trim() || (isGlossary ? 'Key chapters, stories, and terms' : '')).trim();
       if (subtitle) {
-        const sPx = ptToPx(Math.max(8, typo.bodySizePt - 1.5), scale);
-        ctx.font = `400 ${sPx}px ${cssFont}`;
+        cursorY += 0.1 * scale;
+        const sPx = ptToPx(Math.max(8.5, typo.bodySizePt - 1.5), scale);
+        ctx.font = `italic 400 ${sPx}px ${cssFont}`;
         ctx.fillStyle = '#64748b';
         for (const sl of wrapCanvasText(ctx, subtitle, contentW)) {
           ctx.fillText(sl, headX, cursorY);
-          cursorY += sPx * 1.28;
+          cursorY += sPx * 1.3;
         }
       }
 
-      cursorY += 0.08 * scale;
+      cursorY += 0.12 * scale;
       ctx.strokeStyle = '#cbd5e1';
-      ctx.lineWidth = Math.max(1.2, 0.012 * scale);
+      ctx.lineWidth = Math.max(1, 0.009 * scale);
       ctx.beginPath();
       ctx.moveTo(padX, cursorY);
       ctx.lineTo(padX + contentW, cursorY);
       ctx.stroke();
-      cursorY += 0.2 * scale;
+      cursorY += 0.26 * scale;
 
-      const rowFontPx = ptToPx(Math.max(8.5, Math.min(13, typo.bodySizePt)), scale);
+      const rowFontPx = ptToPx(Math.max(9, Math.min(12.5, typo.bodySizePt)), scale);
       const numFontPx = rowFontPx * 0.9;
       const noteFontPx = ptToPx(Math.max(7.5, typo.bodySizePt - 2), scale);
-      const rowGap = 0.1 * scale;
+      const rowGap = 0.14 * scale;
 
       for (const entry of entries) {
         if (cursorY + rowFontPx > maxBottomPx) break;
+        const cleanPageLabel = formatTocPageLabel(entry.rangeLabel);
 
-        ctx.font = `500 ${numFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        const rangeW = ctx.measureText(entry.rangeLabel).width;
-        const maxTitleW = Math.max(0.5 * scale, contentW - rangeW - 0.25 * scale);
+        ctx.font = `600 ${numFontPx}px ${getCssFontFamily('sans')}`;
+        const rangeW = ctx.measureText(cleanPageLabel).width;
+        const maxTitleW = Math.max(0.5 * scale, contentW - rangeW - 0.3 * scale);
 
         ctx.font = `${bodyItalic} ${typo.isBold ? '700' : '500'} ${rowFontPx}px ${cssFont}`;
         let displayTitle = entry.title;
@@ -799,23 +1199,23 @@ export async function exportKdpPdf(
         }
         const titleW = ctx.measureText(displayTitle).width;
 
-        ctx.fillStyle = typo.textColor;
+        ctx.fillStyle = '#1c2331';
         ctx.textAlign = 'left';
         ctx.fillText(displayTitle, padX, cursorY);
 
-        ctx.font = `500 ${numFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        ctx.fillStyle = '#334155';
+        ctx.font = `600 ${numFontPx}px ${getCssFontFamily('sans')}`;
+        ctx.fillStyle = '#475569';
         ctx.textAlign = 'right';
-        ctx.fillText(entry.rangeLabel, padX + contentW, cursorY + (rowFontPx - numFontPx) * 0.35);
+        ctx.fillText(cleanPageLabel, padX + contentW, cursorY + (rowFontPx - numFontPx) * 0.35);
 
-        // Crisp dotted leader between title and page number
-        const leaderStart = padX + titleW + 0.08 * scale;
-        const leaderEnd = padX + contentW - rangeW - 0.08 * scale;
-        if (leaderEnd > leaderStart + 0.08 * scale) {
+        // Delicate dotted leader between title and page number
+        const leaderStart = padX + titleW + 0.12 * scale;
+        const leaderEnd = padX + contentW - rangeW - 0.12 * scale;
+        if (leaderEnd > leaderStart + 0.1 * scale) {
           ctx.save();
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = Math.max(1, 0.01 * scale);
-          ctx.setLineDash([0.025 * scale, 0.045 * scale]);
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = Math.max(1, 0.009 * scale);
+          ctx.setLineDash([0.02 * scale, 0.048 * scale]);
           ctx.beginPath();
           const ly = cursorY + rowFontPx * 0.85;
           ctx.moveTo(leaderStart, ly);
@@ -824,13 +1224,13 @@ export async function exportKdpPdf(
           ctx.restore();
         }
 
-        cursorY += rowFontPx * 1.25;
+        cursorY += rowFontPx * 1.28;
 
         if (isGlossary && entry.note && cursorY + noteFontPx <= maxBottomPx) {
           ctx.font = `400 ${noteFontPx}px ${cssFont}`;
           ctx.fillStyle = '#64748b';
           ctx.textAlign = 'left';
-          const nLines = wrapCanvasText(ctx, entry.note, contentW - 0.14 * scale).slice(0, 2);
+          const nLines = wrapCanvasText(ctx, entry.note, contentW - 0.16 * scale).slice(0, 2);
           for (const nl of nLines) {
             if (cursorY + noteFontPx > maxBottomPx) break;
             ctx.fillText(nl, padX + 0.1 * scale, cursorY);
@@ -851,15 +1251,15 @@ export async function exportKdpPdf(
         'FAST'
       );
     } else if (page.item.kind === 'story_text') {
-      // Entire story page (heading + rules + inline image + body text) baked cleanly at 300 DPI pure white JPEG
+      // Entire story page baked cleanly at 300 DPI with unwrapped book-grade prose, subheadings & hanging bullets
       const storyAreaH = Math.max(0.5, frameH - Math.max(0.06, pageNumberReserve));
       const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(frameW, storyAreaH, 300);
 
-      const padX = (typo.isItalic ? 0.14 : 0.1) * scale;
+      const padX = (typo.isItalic ? 0.16 : 0.14) * scale;
       const contentX = padX;
       const contentW = Math.max(0.6 * scale, widthPx - padX * 2);
-      const maxBottomPx = heightPx - 0.08 * scale;
-      let cursorY = 0.08 * scale;
+      const maxBottomPx = heightPx - 0.1 * scale;
+      let cursorY = 0.12 * scale;
 
       const alignX =
         typo.textAlign === 'center'
@@ -876,10 +1276,13 @@ export async function exportKdpPdf(
       const hideDuplicateHeading = isDuplicateChapterHeading(page, activeChapter);
 
       if (runningChapterHeader) {
-        const rhPx = ptToPx(7.5, scale);
+        const rhPx = ptToPx(7, scale);
         ctx.save();
         ctx.font = `500 ${rhPx}px ${getCssFontFamily('sans')}`;
-        ctx.fillStyle = '#64748b';
+        if ('letterSpacing' in ctx) {
+          (ctx as unknown as { letterSpacing: string }).letterSpacing = '0.16em';
+        }
+        ctx.fillStyle = '#94a3b8';
         ctx.textAlign = 'center';
         const rhUpper = runningChapterHeader.toUpperCase();
         const rhFitted =
@@ -887,41 +1290,79 @@ export async function exportKdpPdf(
             ? `${rhUpper.slice(0, Math.max(8, Math.floor((rhUpper.length * contentW) / ctx.measureText(rhUpper).width) - 1))}…`
             : rhUpper;
         ctx.fillText(rhFitted, contentX + contentW / 2, cursorY);
-        cursorY += rhPx * 1.45;
+        cursorY += rhPx * 1.55;
         ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = Math.max(1, 0.01 * scale);
+        ctx.lineWidth = Math.max(1, 0.008 * scale);
         ctx.beginPath();
         ctx.moveTo(contentX, cursorY);
         ctx.lineTo(contentX + contentW, cursorY);
         ctx.stroke();
-        cursorY += 0.14 * scale;
+        cursorY += 0.16 * scale;
         ctx.restore();
       }
 
-      if (page.item.title?.trim() && !hideDuplicateHeading) {
-        const tPx = ptToPx(typo.titleSizePt, scale);
-        const tLineH = tPx * 1.22;
+      const headingRaw = (page.item.title || '').trim();
+      if (headingRaw && !hideDuplicateHeading) {
+        const parsedHeading = parseChapterEyebrow(headingRaw);
+        const isChapterOpener = Boolean(parsedHeading.eyebrow) && !runningChapterHeader;
+
+        if (isChapterOpener && parsedHeading.eyebrow) {
+          cursorY += 0.16 * scale;
+          ctx.save();
+          const ebPx = ptToPx(8, scale);
+          ctx.font = `600 ${ebPx}px ${getCssFontFamily('sans')}`;
+          if ('letterSpacing' in ctx) {
+            (ctx as unknown as { letterSpacing: string }).letterSpacing = '0.22em';
+          }
+          ctx.fillStyle = '#94a3b8';
+          ctx.textAlign = typo.textAlign;
+          ctx.fillText(parsedHeading.eyebrow, alignX, cursorY);
+          ctx.restore();
+          cursorY += ebPx * 1.55;
+        }
+
+        const tPx = ptToPx(isChapterOpener ? Math.max(typo.titleSizePt, 19) : typo.titleSizePt, scale);
+        const tLineH = tPx * 1.18;
         ctx.font = `${typo.isItalic ? 'italic' : 'normal'} 700 ${tPx}px ${cssFont}`;
-        ctx.fillStyle = typo.textColor;
-        const tLines = wrapCanvasText(ctx, page.item.title.trim(), contentW);
+        ctx.fillStyle = '#0f172a';
+        ctx.textAlign = typo.textAlign;
+        const tLines = wrapBalancedLines(
+          (s) => ctx.measureText(s).width,
+          isChapterOpener ? parsedHeading.mainTitle : headingRaw,
+          contentW
+        );
         for (const tl of tLines) {
           if (cursorY + tLineH > maxBottomPx) break;
           ctx.fillText(tl, alignX, cursorY);
           cursorY += tLineH;
         }
-        cursorY += 0.06 * scale;
+        cursorY += 0.08 * scale;
+
+        // Short dark accent bar + delicate hairline rule
+        const accentW = (isChapterOpener ? 0.5 : 0.36) * scale;
+        const accentX =
+          typo.textAlign === 'center'
+            ? contentX + (contentW - accentW) / 2
+            : typo.textAlign === 'right'
+            ? contentX + contentW - accentW
+            : contentX;
         ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = Math.max(1.2, 0.013 * scale);
+        ctx.lineWidth = Math.max(1, 0.009 * scale);
         ctx.beginPath();
         ctx.moveTo(contentX, cursorY);
         ctx.lineTo(contentX + contentW, cursorY);
         ctx.stroke();
-        cursorY += 0.18 * scale;
+
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(accentX, cursorY - 0.007 * scale, accentW, Math.max(2, 0.016 * scale));
+        cursorY += (isChapterOpener ? 0.24 : 0.18) * scale;
       }
 
       const rawBody = page.item.bodyText || '';
+      const isStarterPlaceholder = isUntouchedStoryPlaceholder(rawBody);
+      const normBody = isStarterPlaceholder ? '' : normalizeProseLineBreaks(rawBody);
       const hasStoryImg = Boolean(page.item.storyImageUrl);
-      const isShortWithImage = hasStoryImg && rawBody.trim().length > 0 && rawBody.trim().length < 180;
+      const isShortWithImage = hasStoryImg && normBody.trim().length > 0 && normBody.trim().length < 180;
       const maxImgRatio = isShortWithImage ? 0.66 : 0.48;
 
       const drawStoryImage = async (availPxH: number) => {
@@ -946,7 +1387,7 @@ export async function exportKdpPdf(
           }
           const ix = contentX + (contentW - drawW) / 2;
           ctx.drawImage(img, ix, cursorY, drawW, drawH);
-          cursorY += drawH + 0.06 * scale;
+          cursorY += drawH + 0.08 * scale;
           if (page.item.storyImageCaption?.trim() && cursorY + 0.18 * scale <= maxBottomPx) {
             const cPx = ptToPx(Math.max(8, typo.bodySizePt - 2), scale);
             ctx.save();
@@ -961,12 +1402,18 @@ export async function exportKdpPdf(
             }
             ctx.restore();
           }
-          cursorY += 0.12 * scale;
+          cursorY += 0.14 * scale;
         } catch {
           // ignore broken image
         }
       };
 
+      // Comfortable deep editorial ink & airy book/eBook line height
+      const readingInk =
+        typo.textColor.toLowerCase() === '#0f172a' || typo.textColor.toLowerCase() === '#000000'
+          ? '#1c2331'
+          : typo.textColor;
+      const effectiveLineHeight = Math.max(typo.lineHeight, 1.48);
       const bodyPx = ptToPx(typo.bodySizePt, scale);
       const bodyRanges = page.item.bodyStyleRanges;
       const baseSpacingEm = typo.letterSpacingEm ?? 0;
@@ -1011,11 +1458,14 @@ export async function exportKdpPdf(
         }
       };
 
-      const resolveRunStyle = (st: InlineTextStyle) => {
-        const weight = (st.isBold ?? typo.isBold) ? '700' : '400';
+      const resolveRunStyle = (
+        st: InlineTextStyle,
+        overrides?: { bold?: boolean; color?: string; fontPx?: number }
+      ) => {
+        const weight = (overrides?.bold ?? st.isBold ?? typo.isBold) ? '700' : '400';
         const italic = (st.isItalic ?? typo.isItalic) ? 'italic' : 'normal';
-        const fontPx = st.sizePt !== undefined ? ptToPx(st.sizePt, scale) : bodyPx;
-        const color = st.color ?? typo.textColor;
+        const fontPx = st.sizePt !== undefined ? ptToPx(st.sizePt, scale) : overrides?.fontPx ?? bodyPx;
+        const color = st.color ?? overrides?.color ?? readingInk;
         const spacingEm = st.letterSpacingEm ?? baseSpacingEm;
         const fontStr = `${italic} ${weight} ${fontPx}px ${cssFont}`;
         return { fontPx, fontStr, color, spacingPx: spacingEm * fontPx };
@@ -1025,29 +1475,55 @@ export async function exportKdpPdf(
         runs: StyledRun[];
         width: number;
         maxFontPx: number;
+        indentPx: number;
+        lineHeightMult: number;
+        bulletMarker?: string;
+        gapAfterPx: number;
         isBlank: boolean;
+        isSubheading: boolean;
       }
 
-      const layoutStyledLines = (text: string, startOffset: number): StyledLine[] => {
-        if (!text.trim()) return [];
-        const localRanges = bodyRanges
-          ? sliceStyleRanges(bodyRanges, startOffset, startOffset + text.length)
-          : [];
-        const segs = buildStyledSegments(text, localRanges);
+      const layoutEditorialLines = (sliceText: string, startOffset: number): StyledLine[] => {
+        if (!sliceText.trim()) return [];
+        const blocks = parseEditorialBlocks(sliceText);
+        const outLines: StyledLine[] = [];
+        const bulletIndentPx = Math.max(bodyPx * 1.15, 0.16 * scale);
 
-        // Flatten segments into line-broken token streams preserving style
-        const paragraphs: Array<StyledRun[]> = [[]];
-        for (const seg of segs) {
-          const resolved = resolveRunStyle(seg.style);
-          const parts = seg.text.split('\n');
-          for (let pIdx = 0; pIdx < parts.length; pIdx++) {
-            if (pIdx > 0) paragraphs.push([]);
-            const chunk = parts[pIdx];
-            if (!chunk) continue;
-            // Split into alternating whitespace and non-whitespace tokens for clean word wrapping
-            const tokens = chunk.match(/(\s+|\S+)/g) ?? [];
-            for (const tok of tokens) {
-              paragraphs[paragraphs.length - 1].push({
+        for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+          const blk = blocks[bIdx];
+          if (blk.kind === 'blank') {
+            outLines.push({
+              runs: [],
+              width: 0,
+              maxFontPx: bodyPx,
+              indentPx: 0,
+              lineHeightMult: effectiveLineHeight,
+              gapAfterPx: bodyPx * 0.45,
+              isBlank: true,
+              isSubheading: false,
+            });
+            continue;
+          }
+
+          const isSub = blk.kind === 'subheading';
+          const isBullet = blk.kind === 'bullet';
+          const absStart = startOffset + blk.textStart;
+          const absEnd = startOffset + blk.end;
+          const segText = normBody.slice(absStart, absEnd);
+          const localRanges = bodyRanges ? sliceStyleRanges(bodyRanges, absStart, absEnd) : [];
+          const segs = buildStyledSegments(segText, localRanges);
+          const availW = Math.max(0.5 * scale, isBullet ? contentW - bulletIndentPx : contentW);
+
+          const styleOverrides = isSub
+            ? { bold: true, color: '#0f172a', fontPx: bodyPx * 1.05 }
+            : undefined;
+
+          const tokens: StyledRun[] = [];
+          for (const seg of segs) {
+            const resolved = resolveRunStyle(seg.style, styleOverrides);
+            const parts = seg.text.match(/(\s+|\S+)/g) ?? [];
+            for (const tok of parts) {
+              tokens.push({
                 text: tok,
                 fontPx: resolved.fontPx,
                 fontStr: resolved.fontStr,
@@ -1057,100 +1533,115 @@ export async function exportKdpPdf(
               });
             }
           }
-        }
-
-        const outLines: StyledLine[] = [];
-        for (const paraTokens of paragraphs) {
-          if (paraTokens.length === 0) {
-            outLines.push({ runs: [], width: 0, maxFontPx: bodyPx, isBlank: true });
-            continue;
-          }
 
           let curRuns: StyledRun[] = [];
           let curWidth = 0;
-          let curMaxPx = bodyPx;
+          let curMaxPx = isSub ? bodyPx * 1.05 : bodyPx;
+          let firstLineOfBlock = true;
 
-          const pushLine = () => {
-            // Trim trailing whitespace on wrapped line
+          const pushLine = (isLast: boolean) => {
             while (curRuns.length > 0 && /^\s+$/.test(curRuns[curRuns.length - 1].text)) {
               curWidth -= curRuns.pop()!.width;
             }
-            outLines.push({
-              runs: curRuns,
-              width: Math.max(0, curWidth),
-              maxFontPx: curMaxPx,
-              isBlank: curRuns.length === 0,
-            });
+            if (curRuns.length > 0) {
+              outLines.push({
+                runs: curRuns,
+                width: Math.max(0, curWidth),
+                maxFontPx: curMaxPx,
+                indentPx: isBullet ? bulletIndentPx : 0,
+                lineHeightMult: isSub ? 1.3 : isBullet ? Math.min(effectiveLineHeight, 1.5) : effectiveLineHeight,
+                bulletMarker: isBullet && firstLineOfBlock ? blk.bulletMarker : undefined,
+                gapAfterPx: isLast
+                  ? isSub
+                    ? bodyPx * 0.25
+                    : isBullet
+                    ? bodyPx * 0.34
+                    : bodyPx * 0.42
+                  : 0,
+                isBlank: false,
+                isSubheading: isSub,
+              });
+              firstLineOfBlock = false;
+            }
             curRuns = [];
             curWidth = 0;
-            curMaxPx = bodyPx;
+            curMaxPx = isSub ? bodyPx * 1.05 : bodyPx;
           };
 
-          for (const tok of paraTokens) {
+          for (const tok of tokens) {
             const isWs = /^\s+$/.test(tok.text);
-            if (isWs && curRuns.length === 0) continue; // skip leading space after wrap
-
-            if (curRuns.length > 0 && !isWs && curWidth + tok.width > contentW) {
-              pushLine();
+            if (isWs && curRuns.length === 0) continue;
+            if (curRuns.length > 0 && !isWs && curWidth + tok.width > availW) {
+              pushLine(false);
             }
-
-            if (isWs && curWidth + tok.width > contentW) {
-              pushLine();
+            if (isWs && curWidth + tok.width > availW) {
+              pushLine(false);
               continue;
             }
-
             curRuns.push(tok);
             curWidth += tok.width;
             if (!isWs && tok.fontPx > curMaxPx) curMaxPx = tok.fontPx;
           }
-
-          if (curRuns.length > 0) pushLine();
+          if (curRuns.length > 0) pushLine(true);
         }
 
         return outLines;
       };
 
       const drawStyledTextBlock = (text: string, startOffset = 0) => {
-        const lines = layoutStyledLines(text, startOffset);
+        const lines = layoutEditorialLines(text, startOffset);
         if (lines.length === 0) return;
-        for (const line of lines) {
+        for (let idx = 0; idx < lines.length; idx++) {
+          const line = lines[idx];
           if (line.isBlank) {
-            cursorY += bodyPx * typo.lineHeight * 0.65;
+            // Add airy spacing before a subheading or between paragraphs
+            cursorY += line.gapAfterPx;
             continue;
           }
-          const lineH = line.maxFontPx * typo.lineHeight;
+          if (line.isSubheading && idx > 0 && !lines[idx - 1].isBlank && !lines[idx - 1].isSubheading) {
+            cursorY += bodyPx * 0.35;
+          }
+          const lineH = line.maxFontPx * line.lineHeightMult;
           if (cursorY + line.maxFontPx * 1.12 > maxBottomPx) return;
+          const availW = contentW - line.indentPx;
           const startX =
-            typo.textAlign === 'center'
-              ? contentX + (contentW - line.width) / 2
-              : typo.textAlign === 'right'
+            typo.textAlign === 'center' && !line.indentPx
+              ? contentX + (availW - line.width) / 2
+              : typo.textAlign === 'right' && !line.indentPx
               ? contentX + contentW - line.width
-              : contentX;
-          const baselineY = cursorY + line.maxFontPx * 0.88;
+              : contentX + line.indentPx;
+          const baselineY = cursorY + line.maxFontPx * 0.86;
+
+          if (line.bulletMarker) {
+            ctx.font = `700 ${bodyPx}px ${cssFont}`;
+            ctx.fillStyle = '#475569';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'alphabetic';
+            ctx.fillText(line.bulletMarker, contentX + 0.04 * scale, baselineY);
+          }
+
           let cx = startX;
           for (const run of line.runs) {
             drawRunAt(run, cx, baselineY);
             cx += run.width;
           }
-          cursorY += lineH;
+          cursorY += lineH + line.gapAfterPx;
         }
-        // Restore top/align defaults for any subsequent canvas drawings
         ctx.textBaseline = 'top';
         ctx.textAlign = typo.textAlign;
       };
 
       const imgPos = page.item.storyImagePosition ?? 'top';
       const measureTextHeight = (text: string, startOffset = 0) => {
-        const lines = layoutStyledLines(text, startOffset);
+        const lines = layoutEditorialLines(text, startOffset);
         return lines.reduce(
-          (sum, l) => sum + (l.isBlank ? bodyPx * typo.lineHeight * 0.65 : l.maxFontPx * typo.lineHeight),
+          (sum, l) => sum + (l.isBlank ? l.gapAfterPx : l.maxFontPx * l.lineHeightMult + l.gapAfterPx),
           0
         );
       };
 
       if (hasStoryImg && isShortWithImage) {
-        // Vertically balance short (e.g. 1-sentence) story text + image cleanly inside the safe area
-        const textH = measureTextHeight(rawBody, 0);
+        const textH = measureTextHeight(normBody, 0);
         const capPxH = page.item.storyImageCaption?.trim() ? 0.24 * scale : 0;
         const gapH = 0.16 * scale;
         const availForImg = Math.max(0.6 * scale, maxBottomPx - cursorY - textH - capPxH - gapH);
@@ -1172,32 +1663,32 @@ export async function exportKdpPdf(
         if (imgPos === 'top' || imgPos === 'middle') {
           await drawStoryImage(availForImg + capPxH + 0.12 * scale);
           cursorY += 0.04 * scale;
-          drawStyledTextBlock(rawBody, 0);
+          drawStyledTextBlock(normBody, 0);
         } else {
-          drawStyledTextBlock(rawBody, 0);
+          drawStyledTextBlock(normBody, 0);
           cursorY += gapH;
           await drawStoryImage(availForImg + capPxH + 0.12 * scale);
         }
       } else if (hasStoryImg && imgPos === 'top') {
         await drawStoryImage(Math.max(0, maxBottomPx - cursorY - 0.8 * scale));
-        drawStyledTextBlock(rawBody, 0);
+        drawStyledTextBlock(normBody, 0);
       } else if (hasStoryImg && imgPos === 'middle') {
-        const paras = rawBody.split(/\n{2,}/);
+        const paras = normBody.split(/\n{2,}/);
         const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
         const topPart = paras.slice(0, splitIdx).join('\n\n');
         const bottomPart = paras.slice(splitIdx).join('\n\n');
-        const foundBottom = bottomPart ? rawBody.indexOf(bottomPart, topPart.length) : rawBody.length;
-        const bottomOffset = foundBottom >= 0 ? foundBottom : rawBody.length - bottomPart.length;
+        const foundBottom = bottomPart ? normBody.indexOf(bottomPart, topPart.length) : normBody.length;
+        const bottomOffset = foundBottom >= 0 ? foundBottom : normBody.length - bottomPart.length;
         drawStyledTextBlock(topPart, 0);
         cursorY += 0.1 * scale;
         await drawStoryImage(Math.max(0, maxBottomPx - cursorY - 0.6 * scale));
         drawStyledTextBlock(bottomPart, bottomOffset);
       } else if (hasStoryImg && imgPos === 'bottom') {
-        drawStyledTextBlock(rawBody, 0);
+        drawStyledTextBlock(normBody, 0);
         cursorY += 0.1 * scale;
         await drawStoryImage(Math.max(0, maxBottomPx - cursorY));
       } else {
-        drawStyledTextBlock(rawBody, 0);
+        drawStyledTextBlock(normBody, 0);
       }
 
       pdf.addImage(
@@ -1382,23 +1873,74 @@ export async function exportKdpPdf(
       if (page.item.kind === 'practice') {
         const { canvas, ctx, scale, widthPx, heightPx } = makeScaledCanvas(boxW, boxH, 300);
         if (config.formatType !== 'kids_cutout') {
-          // Clean subtle lined Notes sheet for regular & kids story books (baked 300 DPI)
+          // Elevated Smythson/Moleskine stationery Notes page (baked 300 DPI)
           const padX = Math.max(0.18, boxW * 0.06) * scale;
-          const titlePx = ptToPx(11, scale);
+          const headerY = 0.16 * scale;
+          const titleLabel = (page.item.title || 'Notes').toUpperCase();
+          const titlePx = ptToPx(8.5, scale);
+
+          ctx.save();
           ctx.font = `600 ${titlePx}px ${cssFont}`;
+          if ('letterSpacing' in ctx) {
+            (ctx as unknown as { letterSpacing: string }).letterSpacing = '0.26em';
+          }
+          const tw = ctx.measureText(titleLabel).width;
           ctx.fillStyle = '#64748b';
           ctx.textAlign = 'center';
-          ctx.textBaseline = 'top';
-          ctx.fillText((page.item.title || 'Notes').toUpperCase(), widthPx / 2, 0.16 * scale);
+          ctx.textBaseline = 'middle';
+          ctx.fillText(titleLabel, widthPx / 2, headerY + titlePx / 2);
+          ctx.restore();
 
-          const firstLineY = 0.56 * scale;
+          // Flanking hairlines around NOTES heading
+          const gap = 0.14 * scale;
+          const ruleY = headerY + titlePx / 2;
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = Math.max(1, 0.007 * scale);
+          ctx.beginPath();
+          ctx.moveTo(padX, ruleY);
+          ctx.lineTo(Math.max(padX, widthPx / 2 - tw / 2 - gap), ruleY);
+          ctx.moveTo(Math.min(widthPx - padX, widthPx / 2 + tw / 2 + gap), ruleY);
+          ctx.lineTo(widthPx - padX, ruleY);
+          ctx.stroke();
+
+          // Subtle Date / Topic hairline strip
+          const metaY = 0.44 * scale;
+          const metaPx = ptToPx(6.5, scale);
+          const colGap = 0.24 * scale;
+          const usableW = widthPx - padX * 2 - colGap;
+          const dateW = usableW * 0.38;
+          ctx.save();
+          ctx.font = `500 ${metaPx}px ${getCssFontFamily('sans')}`;
+          if ('letterSpacing' in ctx) {
+            (ctx as unknown as { letterSpacing: string }).letterSpacing = '0.16em';
+          }
+          ctx.fillStyle = '#94a3b8';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'bottom';
+          ctx.fillText('DATE', padX, metaY);
+          const dateLabelW = ctx.measureText('DATE').width + 0.06 * scale;
+          ctx.fillText('TOPIC', padX + dateW + colGap, metaY);
+          const topicLabelW = ctx.measureText('TOPIC').width + 0.06 * scale;
+          ctx.restore();
+
+          ctx.strokeStyle = '#cbd5e1';
+          ctx.lineWidth = Math.max(1, 0.006 * scale);
+          ctx.beginPath();
+          ctx.moveTo(padX + dateLabelW, metaY - 1);
+          ctx.lineTo(padX + dateW, metaY - 1);
+          ctx.moveTo(padX + dateW + colGap + topicLabelW, metaY - 1);
+          ctx.lineTo(widthPx - padX, metaY - 1);
+          ctx.stroke();
+
+          // Balanced warm-slate writing lines framed top & bottom
+          const firstLineY = 0.72 * scale;
           const lastLineY = heightPx - 0.16 * scale;
           const rowCount = Math.max(6, Math.floor((lastLineY - firstLineY) / (0.34 * scale)));
           const step = rowCount > 1 ? (lastLineY - firstLineY) / (rowCount - 1) : 0.34 * scale;
-          ctx.strokeStyle = '#cbd5e1';
-          ctx.lineWidth = Math.max(1.2, 0.008 * scale);
           for (let r = 0; r < rowCount; r++) {
             const ry = firstLineY + r * step;
+            ctx.strokeStyle = r === 0 || r === rowCount - 1 ? '#cbd5e1' : '#e2e8f0';
+            ctx.lineWidth = r === 0 || r === rowCount - 1 ? Math.max(1.2, 0.008 * scale) : Math.max(1, 0.006 * scale);
             ctx.beginPath();
             ctx.moveTo(padX, ry);
             ctx.lineTo(widthPx - padX, ry);
@@ -1954,8 +2496,25 @@ export async function exportKdpCoverWrapPdf(
   // white-backed barcode automatically at the exact 2.0" × 1.2" lower-right zone when left unchecked).
   // Back-cover text above is strictly clamped to backBounds so it never overlaps the barcode zone.
 
-  // Cover Wrap font family rendered cleanly at 300 DPI PNG (matches browser 1:1, ZERO unembedded font warnings!)
+  // Cover Wrap font family & $10k Text Plate style (rendered cleanly at 300 DPI PNG — zero unembedded font warnings!)
   const coverCssFont = getCssFontFamily(config.coverFontFamily ?? 'serif');
+  const backdropStyleId = resolveCoverBackdrop(design.textBackdrop);
+  const backdropMeta = getCoverBackdropMeta(backdropStyleId);
+  const spineCfg = resolveSpineConfig(config);
+
+  // Helper to convert hex (#rrggbb) -> RGB tuple for jsPDF solid spine fill
+  const hexToRgb = (hex: string): [number, number, number] => {
+    const clean = hex.replace('#', '').trim();
+    if (clean.length === 6) {
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+        return [r, g, b];
+      }
+    }
+    return [255, 255, 255];
+  };
 
   // Back Cover Heading & Body — ONLY rendered when explicitly provided
   const backBody = (options.backText || '').trim();
@@ -1964,7 +2523,7 @@ export async function exportKdpCoverWrapPdf(
     const pos = design.backHeading ?? { x: 50, y: 28, scale: 1 };
     const cx = backX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
-    const fontSize = 14 * (pos.scale || 1);
+    const fontSize = 13.5 * (pos.scale || 1);
     const headMaxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
     placeCoverTextPng(
       renderCoverTextBoxPng({
@@ -1973,10 +2532,11 @@ export async function exportKdpCoverWrapPdf(
         fontSizePt: fontSize,
         fontWeight: '700',
         lineHeightMult: 1.32,
-        letterSpacingEm: 0.14,
-        color: '#0f172a',
+        letterSpacingEm: 0.16,
+        color: hasBackImg ? backdropMeta.textColor : '#0f172a',
         maxWidthIn: headMaxW,
         withPill: hasBackImg,
+        backdropStyle: backdropStyleId,
       }),
       cx,
       cy,
@@ -1988,7 +2548,7 @@ export async function exportKdpCoverWrapPdf(
     const pos = design.backText ?? { x: 50, y: 48, scale: 1 };
     const cx = backX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
-    const fontSize = 11.5 * (pos.scale || 1);
+    const fontSize = 11.2 * (pos.scale || 1);
     const maxW = Math.min(panelW - safePadX * 2 - 0.15, 5.2);
     placeCoverTextPng(
       renderCoverTextBoxPng({
@@ -1996,10 +2556,12 @@ export async function exportKdpCoverWrapPdf(
         fontCss: coverCssFont,
         fontSizePt: fontSize,
         fontWeight: '400',
-        lineHeightMult: 1.44,
-        color: '#1e293b',
+        lineHeightMult: 1.48,
+        color: hasBackImg ? backdropMeta.subtitleColor : '#1e293b',
         maxWidthIn: maxW,
         withPill: hasBackImg,
+        backdropStyle: backdropStyleId,
+        isBodyText: true,
       }),
       cx,
       cy,
@@ -2007,20 +2569,33 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // --- SPINE (center strip — text ONLY when 80+ pp per official KDP spec) ---
+  // --- SPINE + HARDCOVER HINGES (fill full-bleed seam seamlessly edge-to-edge; text when 80+ pp!) ---
+  const [spR, spG, spB] = hexToRgb(spineCfg.bgColor);
+  if (!(spR === 255 && spG === 255 && spB === 255)) {
+    const seamStartX = Math.max(0, backX + panelW - 0.01);
+    const seamEndX = Math.min(wrapW, frontX + 0.01);
+    pdf.setFillColor(spR, spG, spB);
+    pdf.rect(seamStartX, 0, Math.max(spineW, seamEndX - seamStartX), wrapH, 'F');
+  }
+
   const effectivePages = options.pageCountOverride ?? metrics.evenSpinePageCount;
   if (effectivePages >= 80 && spineW >= 0.28) {
-    const spineLabel = config.author
-      ? `${config.title || 'My Book'}  —  ${config.author}`
-      : config.title || 'My Book';
-    const labelPng = renderVerticalLabelPng(spineLabel, true, 300);
-    if (labelPng) {
+    const spineLabel = getSpineDisplayLabel(config);
+    const spineFontCss = getCssFontFamily(spineCfg.fontFamily);
+    const spinePng = renderVerticalSpineTextPng(
+      spineLabel,
+      spineFontCss,
+      spineCfg.textColor,
+      spineCfg.textScale,
+      300
+    );
+    if (spinePng) {
       const maxSpineTextH = Math.max(1.0, contentH - 1.2);
-      const scaleK = Math.min(1, maxSpineTextH / labelPng.hIn, (spineW * 0.65) / labelPng.wIn);
-      const drawW = labelPng.wIn * scaleK;
-      const drawH = labelPng.hIn * scaleK;
+      const scaleK = Math.min(1, maxSpineTextH / spinePng.hIn, (spineW * 0.78) / spinePng.wIn);
+      const drawW = spinePng.wIn * scaleK;
+      const drawH = spinePng.hIn * scaleK;
       pdf.addImage(
-        labelPng.dataUrl,
+        spinePng.dataUrl,
         'PNG',
         spineX + (spineW - drawW) / 2,
         contentY + (contentH - drawH) / 2,
@@ -2052,13 +2627,13 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // Front Title (300 DPI PNG clamped strictly inside 0.375" safe bounds)
+  // Front Title (300 DPI PNG with $10k plate & balanced lines clamped strictly inside safe bounds)
   const frontTitle = config.title || 'My Book';
   {
     const pos = design.frontTitle ?? { x: 50, y: 15, scale: 1 };
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
-    const fontSize = Math.min(34, Math.max(16, panelW * 3.2)) * (pos.scale || 1);
+    const fontSize = Math.min(34, Math.max(16, panelW * 3.15)) * (pos.scale || 1);
     const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
     placeCoverTextPng(
       renderCoverTextBoxPng({
@@ -2066,10 +2641,12 @@ export async function exportKdpCoverWrapPdf(
         fontCss: coverCssFont,
         fontSizePt: fontSize,
         fontWeight: '700',
-        lineHeightMult: 1.24,
-        color: '#0f172a',
+        lineHeightMult: 1.22,
+        color: hasFrontImg ? backdropMeta.textColor : '#0f172a',
         maxWidthIn: maxW,
         withPill: hasFrontImg,
+        backdropStyle: backdropStyleId,
+        balanced: true,
       }),
       cx,
       cy,
@@ -2082,7 +2659,7 @@ export async function exportKdpCoverWrapPdf(
     const pos = design.frontSubtitle ?? { x: 50, y: 24, scale: 1 };
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
-    const fontSize = 12.5 * (pos.scale || 1);
+    const fontSize = 12.2 * (pos.scale || 1);
     const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
     placeCoverTextPng(
       renderCoverTextBoxPng({
@@ -2092,9 +2669,11 @@ export async function exportKdpCoverWrapPdf(
         fontWeight: '400',
         fontStyle: 'italic',
         lineHeightMult: 1.32,
-        color: '#334155',
+        color: hasFrontImg ? backdropMeta.subtitleColor : '#334155',
         maxWidthIn: maxW,
         withPill: hasFrontImg,
+        backdropStyle: backdropStyleId,
+        balanced: true,
       }),
       cx,
       cy,
@@ -2108,7 +2687,7 @@ export async function exportKdpCoverWrapPdf(
     const pos = design.frontAuthor ?? { x: 50, y: 90, scale: 1 };
     const cx = frontX + (pos.x / 100) * panelW;
     const cy = contentY + (pos.y / 100) * contentH;
-    const fontSize = 14 * (pos.scale || 1);
+    const fontSize = 13.5 * (pos.scale || 1);
     const maxW = Math.max(1.2, panelW - safePadX * 2 - 0.15);
     placeCoverTextPng(
       renderCoverTextBoxPng({
@@ -2116,10 +2695,12 @@ export async function exportKdpCoverWrapPdf(
         fontCss: coverCssFont,
         fontSizePt: fontSize,
         fontWeight: '500',
-        lineHeightMult: 1.32,
-        color: '#0f172a',
+        letterSpacingEm: 0.04,
+        lineHeightMult: 1.28,
+        color: hasFrontImg ? backdropMeta.textColor : '#0f172a',
         maxWidthIn: maxW,
         withPill: hasFrontImg,
+        backdropStyle: backdropStyleId,
       }),
       cx,
       cy,

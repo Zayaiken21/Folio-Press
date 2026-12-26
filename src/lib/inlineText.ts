@@ -457,3 +457,162 @@ export function getSelectionStyleState(
     hasInlineOverrides: slices.length > 0,
   };
 }
+
+export const STARTER_STORY_PLACEHOLDER = 'Write your story or chapter text here...';
+
+export function isUntouchedStoryPlaceholder(text?: string): boolean {
+  const t = (text || '').trim();
+  return t.length === 0 || t === STARTER_STORY_PLACEHOLDER;
+}
+
+const BULLET_LINE_RE = /^\s*(?:[•·▪◦●▸–—*-]\s+|\d+[.)]\s+)/;
+const LIST_MARKER_EXTRACT_RE = /^(\s*)([•·▪◦●▸*-]|\d+[.)])(\s+)(.*)$/;
+const SENTENCE_END_RE = /[.!?;:)"'”’\]…]$/;
+
+function looksLikeSubheadingLine(trimmed: string, nextTrimmed: string): boolean {
+  if (!trimmed || !nextTrimmed) return false;
+  if (trimmed.length > 68) return false;
+  if (BULLET_LINE_RE.test(trimmed)) return false;
+  if (SENTENCE_END_RE.test(trimmed)) return false;
+  if (/^[,;—–]/.test(trimmed)) return false;
+  const wordCount = trimmed.split(/\s+/).length;
+  if (wordCount > 11) return false;
+  // Next line looks like body prose (starts with letter/quote)
+  if (!/^[A-Za-z"'“‘]/.test(nextTrimmed)) return false;
+  // Reject lowercase-only fragments like "in practice it"
+  if (!/^[A-Z]/.test(trimmed)) return false;
+  // Reject obvious mid-sentence connectors at end
+  if (/\b(?:a|an|the|and|or|but|of|in|on|at|to|for|with|by|from|that|which|who|is|are|was|were|be|as|it|its|they|their|we|you|your)$/i.test(trimmed)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Unwraps stray mid-paragraph hard `\n` breaks into single spaces `' '` while keeping the
+ * EXACT same string length (1-to-1 char substitution) so every `bodyStyleRanges` offset stays valid!
+ * Blank-line breaks (`\n\n`), bullet/numbered lists, dialogue dashes, and paragraph-opening
+ * subheadings are preserved intact.
+ */
+export function normalizeProseLineBreaks(raw: string): string {
+  if (!raw || !raw.includes('\n')) return raw;
+
+  const chars = raw.split('');
+  const lineStarts: number[] = [0];
+  for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '\n') lineStarts.push(i + 1);
+  }
+
+  for (let idx = 0; idx < lineStarts.length - 1; idx++) {
+    const start = lineStarts[idx];
+    const nlPos = lineStarts[idx + 1] - 1;
+    const nextStart = lineStarts[idx + 1];
+    const nextEnd = idx + 2 < lineStarts.length ? lineStarts[idx + 2] - 1 : raw.length;
+
+    const lineText = raw.slice(start, nlPos);
+    const nextLineText = raw.slice(nextStart, nextEnd);
+    const trimmed = lineText.trim();
+    const nextTrimmed = nextLineText.trim();
+
+    // Preserve blank lines (paragraph breaks)
+    if (!trimmed || !nextTrimmed) continue;
+
+    // Preserve bullet/numbered list starts or explicit dialogue/signature lines
+    if (BULLET_LINE_RE.test(nextLineText) || BULLET_LINE_RE.test(lineText)) continue;
+    if (/^[—–]/.test(nextTrimmed)) continue;
+
+    // Preserve colon lead-ins before lists/quotes
+    if (trimmed.endsWith(':')) continue;
+
+    // Check if current line opened a paragraph block (preceded by start-of-text or blank line)
+    const prevStart = idx > 0 ? lineStarts[idx - 1] : -1;
+    const prevTrimmed = idx > 0 ? raw.slice(prevStart, start - 1).trim() : '';
+    const isBlockOpener = idx === 0 || prevTrimmed.length === 0;
+    if (isBlockOpener && looksLikeSubheadingLine(trimmed, nextTrimmed)) continue;
+
+    // Replace stray mid-paragraph '\n' with a single space (preserves exact char offsets!)
+    chars[nlPos] = ' ';
+  }
+
+  return chars.join('');
+}
+
+export type EditorialBlockKind = 'subheading' | 'paragraph' | 'bullet' | 'blank';
+
+export interface EditorialBlock {
+  kind: EditorialBlockKind;
+  /** Offset [start, end) inside the normalized text string (preserving inline style offsets). */
+  start: number;
+  end: number;
+  /** Raw text slice inside normalized string (for bullet blocks, excludes the marker prefix when using textStart). */
+  textStart: number;
+  bulletMarker?: string;
+}
+
+/**
+ * Parses normalized prose text into clean editorial blocks (subheadings, bullets, paragraphs, blanks)
+ * with exact offsets into the input string so rich inline styling stays 100% intact.
+ */
+export function parseEditorialBlocks(normalizedText: string): EditorialBlock[] {
+  if (!normalizedText) return [];
+
+  const blocks: EditorialBlock[] = [];
+  const lineStarts: number[] = [0];
+  for (let i = 0; i < normalizedText.length; i++) {
+    if (normalizedText[i] === '\n') lineStarts.push(i + 1);
+  }
+
+  for (let idx = 0; idx < lineStarts.length; idx++) {
+    const start = lineStarts[idx];
+    const end = idx + 1 < lineStarts.length ? lineStarts[idx + 1] - 1 : normalizedText.length;
+    const line = normalizedText.slice(start, end);
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      // Collapse consecutive blanks into one visual break
+      if (blocks.length > 0 && blocks[blocks.length - 1].kind !== 'blank') {
+        blocks.push({ kind: 'blank', start, end, textStart: start });
+      }
+      continue;
+    }
+
+    const bulletMatch = line.match(LIST_MARKER_EXTRACT_RE);
+    if (bulletMatch) {
+      const markerRaw = bulletMatch[2];
+      const prefixLen = bulletMatch[1].length + markerRaw.length + bulletMatch[3].length;
+      const prettyMarker =
+        markerRaw === '-' || markerRaw === '*' || markerRaw === '•' || markerRaw === '·'
+          ? '•'
+          : markerRaw;
+      blocks.push({
+        kind: 'bullet',
+        start,
+        end,
+        textStart: start + prefixLen,
+        bulletMarker: prettyMarker,
+      });
+      continue;
+    }
+
+    const prevEnd = idx > 0 ? start - 1 : 0;
+    const prevStart = idx > 0 ? lineStarts[idx - 1] : 0;
+    const prevTrimmed = idx > 0 ? normalizedText.slice(prevStart, prevEnd).trim() : '';
+    const isBlockOpener = idx === 0 || prevTrimmed.length === 0;
+
+    const nextStart = idx + 1 < lineStarts.length ? lineStarts[idx + 1] : normalizedText.length;
+    const nextEnd = idx + 2 < lineStarts.length ? lineStarts[idx + 2] - 1 : normalizedText.length;
+    const nextTrimmed = idx + 1 < lineStarts.length ? normalizedText.slice(nextStart, nextEnd).trim() : '';
+
+    if (isBlockOpener && looksLikeSubheadingLine(trimmed, nextTrimmed)) {
+      blocks.push({ kind: 'subheading', start, end, textStart: start });
+    } else {
+      blocks.push({ kind: 'paragraph', start, end, textStart: start });
+    }
+  }
+
+  // Trim trailing blank marker
+  while (blocks.length > 0 && blocks[blocks.length - 1].kind === 'blank') {
+    blocks.pop();
+  }
+  return blocks;
+}

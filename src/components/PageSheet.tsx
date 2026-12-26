@@ -18,7 +18,20 @@ import {
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 
-import { buildStyledSegments, sliceStyleRanges } from '../lib/inlineText';
+import {
+  buildStyledSegments,
+  isUntouchedStoryPlaceholder,
+  normalizeProseLineBreaks,
+  parseEditorialBlocks,
+  sliceStyleRanges,
+} from '../lib/inlineText';
+import {
+  formatTocPageLabel,
+  getCoverBackdropMeta,
+  getCoverTextPlateCss,
+  parseChapterEyebrow,
+  resolveCoverBackdrop,
+} from '../lib/coverStyle';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
 
 export interface GuideVisibility {
@@ -232,10 +245,162 @@ export function PageSheet({
           : 'border border-slate-300/80'
       }`}
     >
-      {/* Title Page */}
+      {/* Title Page (Non-bleed framed artwork with Title, Subtitle & Author overlaid in Cover Wrap style) */}
       {page.item.kind === 'title' && (() => {
         const titleArtUrl = resolveTitlePageArtUrl(page.item, config);
         const isCutoutTitle = config.formatType === 'kids_cutout';
+        const design = config.coverDesigner ?? {};
+        const backdropId = resolveCoverBackdrop(design.textBackdrop);
+        const backdropMeta = getCoverBackdropMeta(backdropId);
+        const coverFontCss = getCssFontFamily(config.coverFontFamily ?? typo.fontFamily);
+        const safeWIn = Math.max(1, metrics.pdfWidth - leftMargin - rightMargin);
+        const safeHIn = Math.max(1, metrics.pdfHeight - metrics.topMargin - metrics.bottomMargin);
+        const artFrameScale = Math.max(0.28, Math.min(1.05, (widthPx / 620) * 0.86));
+        const plateTitlePos = design.frontTitle ?? { x: 50, y: 17, scale: 1 };
+        const plateSubPos = design.frontSubtitle ?? { x: 50, y: 29, scale: 1 };
+        const plateAuthorPos = design.frontAuthor ?? { x: 50, y: 88, scale: 1 };
+        const clampPct = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+        const authorLine = formatAuthorByline(config.author);
+
+        if (titleArtUrl) {
+          // Layered non-bleed Title Page matching the Cover Wrap 1:1
+          const titleBoxWIn = safeWIn * 0.86;
+          const titleFontPt = Math.min(28, Math.max(13, titleBoxWIn * 3.15)) * (plateTitlePos.scale || 1);
+          const subFontPt = Math.max(8, Math.min(12.5, 11.2 * (plateSubPos.scale || 1)));
+          const authorFontPt = Math.max(8.5, Math.min(13.5, 12.2 * (plateAuthorPos.scale || 1)));
+
+          return (
+            <div
+              style={{
+                top: topPx,
+                bottom: bottomPx,
+                left: safeLeftPx,
+                right: safeRightPx,
+                padding: Math.max(6, 0.16 * scale),
+                fontFamily: coverFontCss,
+              }}
+              className={`absolute flex flex-col items-center justify-center overflow-hidden ${
+                isCutoutTitle ? 'gap-2' : ''
+              }`}
+            >
+              <div
+                style={{
+                  aspectRatio: `${metrics.trimWidth} / ${metrics.trimHeight}`,
+                  maxWidth: '94%',
+                  maxHeight: isCutoutTitle ? '79%' : '92%',
+                }}
+                className="relative w-full h-auto max-h-full overflow-hidden rounded-[2px] border border-slate-300/90 bg-white shadow-[0_10px_28px_rgba(15,23,42,0.14)]"
+              >
+                <img
+                  src={titleArtUrl}
+                  alt={config.title ? `${config.title} cover artwork` : 'Title page artwork'}
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+
+                {/* Overlaid Title */}
+                <div
+                  style={{
+                    left: `${clampPct(plateTitlePos.x, 14, 86)}%`,
+                    top: `${clampPct(plateTitlePos.y, 12, 86)}%`,
+                    transform: 'translate(-50%, -50%)',
+                    maxWidth: '88%',
+                    ...getCoverTextPlateCss(backdropId, true, artFrameScale),
+                    color: backdropMeta.textColor,
+                  }}
+                  className="absolute text-center pointer-events-none"
+                >
+                  <p
+                    style={{
+                      fontSize: ptToPx(titleFontPt),
+                      lineHeight: 1.18,
+                      textWrap: 'balance',
+                      fontStyle: typo.isItalic ? 'italic' : 'normal',
+                    }}
+                    className="font-bold tracking-tight"
+                  >
+                    {config.title || 'My Book'}
+                  </p>
+                </div>
+
+                {/* Overlaid Subtitle */}
+                {config.subtitle?.trim() && (
+                  <div
+                    style={{
+                      left: `${clampPct(plateSubPos.x, 14, 86)}%`,
+                      top: `${clampPct(plateSubPos.y, 14, 86)}%`,
+                      transform: 'translate(-50%, -50%)',
+                      maxWidth: '84%',
+                      ...getCoverTextPlateCss(backdropId, true, artFrameScale * 0.85),
+                      color: backdropMeta.subtitleColor,
+                    }}
+                    className="absolute text-center pointer-events-none"
+                  >
+                    <p
+                      style={{
+                        fontSize: ptToPx(subFontPt),
+                        lineHeight: 1.3,
+                        textWrap: 'balance',
+                      }}
+                      className="italic font-normal"
+                    >
+                      {config.subtitle.trim()}
+                    </p>
+                  </div>
+                )}
+
+                {/* Overlaid Author */}
+                {authorLine && (
+                  <div
+                    style={{
+                      left: `${clampPct(plateAuthorPos.x, 16, 84)}%`,
+                      top: `${clampPct(plateAuthorPos.y, 12, 91)}%`,
+                      transform: 'translate(-50%, -50%)',
+                      maxWidth: '82%',
+                      ...getCoverTextPlateCss(backdropId, true, artFrameScale * 0.85),
+                      color: backdropMeta.textColor,
+                    }}
+                    className="absolute text-center pointer-events-none"
+                  >
+                    <p
+                      style={{
+                        fontSize: ptToPx(authorFontPt),
+                        letterSpacing: '0.04em',
+                      }}
+                      className="font-medium whitespace-nowrap"
+                    >
+                      {authorLine}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {isCutoutTitle && (
+                <div
+                  style={{
+                    width: '86%',
+                    padding: `${Math.max(3, 0.09 * scale)}px ${Math.max(6, 0.16 * scale)}px`,
+                  }}
+                  className="border border-dashed border-slate-400 shrink-0 bg-white text-center"
+                >
+                  <p
+                    style={{ fontSize: ptToPx(8.5) }}
+                    className="font-semibold tracking-[0.14em] text-slate-600 uppercase"
+                  >
+                    This book belongs to
+                  </p>
+                  <div
+                    style={{ marginTop: Math.max(5, 0.22 * scale) }}
+                    className="border-b border-slate-800 w-full"
+                  />
+                </div>
+              )}
+            </div>
+          );
+        }
+
+        // Classic Big-5 Editorial Title Page (no cover image attached)
         return (
           <div
             style={{
@@ -243,55 +408,54 @@ export function PageSheet({
               bottom: bottomPx,
               left: safeLeftPx,
               right: safeRightPx,
-              padding: Math.max(8, 0.24 * scale),
+              padding: Math.max(10, 0.34 * scale),
               fontFamily: cssFont,
             }}
-            className={`absolute flex flex-col items-center justify-between text-center gap-1 overflow-hidden ${
+            className={`absolute flex flex-col items-center justify-between text-center gap-2 overflow-hidden ${
               config.formatType === 'regular' ? '' : 'border border-slate-900'
             }`}
           >
-            <div className="pt-[4%] shrink-0 w-full">
+            <div className="pt-[18%] shrink-0 w-full flex flex-col items-center">
+              <div
+                style={{ width: Math.max(18, 0.52 * scale), marginBottom: Math.max(6, 0.24 * scale) }}
+                className="h-[1.5px] bg-slate-800/80"
+                aria-hidden="true"
+              />
               <p
                 style={{
-                  fontSize: ptToPx(Math.min(typo.titleSizePt, titleArtUrl ? 24 : typo.titleSizePt)),
-                  color: typo.textColor,
+                  fontSize: ptToPx(Math.min(typo.titleSizePt, safeHIn < 6.5 ? 24 : 30)),
+                  color: '#0f172a',
                   fontStyle: typo.isItalic ? 'italic' : 'normal',
+                  textWrap: 'balance',
+                  lineHeight: 1.18,
                 }}
-                className="font-bold leading-tight text-balance"
+                className="font-bold tracking-tight max-w-[94%]"
               >
                 {config.title || 'My Book'}
               </p>
-              {config.subtitle && (
+
+              <div className="flex items-center justify-center gap-2 my-3 w-full max-w-[46%]" aria-hidden="true">
+                <span className="flex-1 h-px bg-slate-300" />
+                <span className="w-1.5 h-1.5 rotate-45 border border-slate-400" />
+                <span className="flex-1 h-px bg-slate-300" />
+              </div>
+
+              {config.subtitle?.trim() && (
                 <p
                   style={{
-                    fontSize: ptToPx(Math.max(9.5, Math.min(typo.bodySizePt + 1.5, titleArtUrl ? 12.5 : 16))),
-                    marginTop: Math.max(2, 0.08 * scale),
-                    fontStyle: typo.isItalic ? 'italic' : 'normal',
+                    fontSize: ptToPx(Math.max(10, Math.min(typo.bodySizePt + 1.5, 14.5))),
+                    color: '#475569',
+                    textWrap: 'balance',
+                    lineHeight: 1.4,
                   }}
-                  className="text-slate-600 leading-snug max-w-[92%] mx-auto"
+                  className="italic leading-snug max-w-[88%] mx-auto"
                 >
-                  {config.subtitle}
+                  {config.subtitle.trim()}
                 </p>
               )}
             </div>
 
-            {titleArtUrl ? (
-              <div
-                className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden"
-                style={{
-                  paddingTop: Math.max(2, 0.08 * scale),
-                  paddingBottom: Math.max(2, 0.08 * scale),
-                }}
-              >
-                <img
-                  src={titleArtUrl}
-                  alt={config.title ? `${config.title} cover artwork` : 'Title page artwork'}
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  className="max-w-[84%] max-h-full w-auto h-auto object-contain rounded-[2px] border border-slate-200/80 shadow-[0_2px_10px_rgba(15,23,42,0.06)] bg-white"
-                />
-              </div>
-            ) : !compact && onRequestUpload ? (
+            {!compact && onRequestUpload && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -309,7 +473,7 @@ export function PageSheet({
                   Add Cover / Title Art
                 </span>
               </button>
-            ) : null}
+            )}
 
             {isCutoutTitle && (
               <div
@@ -332,12 +496,14 @@ export function PageSheet({
               </div>
             )}
 
-            <p
-              style={{ fontSize: ptToPx(11) }}
-              className="text-slate-600 font-medium pb-[2%] shrink-0"
-            >
-              {formatAuthorByline(config.author)}
-            </p>
+            {authorLine && (
+              <p
+                style={{ fontSize: ptToPx(11), letterSpacing: '0.12em' }}
+                className="text-slate-700 font-medium uppercase pb-[6%] shrink-0"
+              >
+                {authorLine}
+              </p>
+            )}
           </div>
         );
       })()}
@@ -356,36 +522,53 @@ export function PageSheet({
               bottom: bottomPx,
               left: safeLeftPx,
               right: safeRightPx,
-              padding: Math.max(6, 0.24 * scale),
+              padding: `${Math.max(10, 0.36 * scale)}px ${Math.max(8, 0.26 * scale)}px`,
               fontFamily: cssFont,
             }}
             className="absolute flex flex-col overflow-hidden"
           >
             <div
               style={{
-                paddingBottom: Math.max(2, 0.1 * scale),
-                marginBottom: Math.max(3, 0.16 * scale),
+                paddingBottom: Math.max(4, 0.14 * scale),
+                marginBottom: Math.max(6, 0.26 * scale),
+                textAlign: compact ? 'center' : typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left',
               }}
-              className="border-b border-slate-300 shrink-0"
+              className="border-b border-slate-300/90 shrink-0"
             >
+              {!compact && (
+                <p
+                  style={{ fontSize: Math.max(4.5, ptToPx(7.2)) }}
+                  className="font-sans font-semibold uppercase tracking-[0.22em] text-slate-400 mb-1"
+                >
+                  {isGlossary ? 'Reference' : 'Table of Contents'}
+                </p>
+              )}
               <p
                 style={{
                   fontSize: ptToPx(Math.min(typo.titleSizePt, 24)),
-                  color: typo.textColor,
-                  textAlign: compact ? 'center' : typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left',
+                  color: '#0f172a',
                   fontStyle: typo.isItalic ? 'italic' : 'normal',
                 }}
                 className="font-bold leading-tight tracking-tight"
               >
                 {heading}
               </p>
+              <div
+                style={{
+                  width: Math.max(14, 0.42 * scale),
+                  marginTop: Math.max(3, 0.08 * scale),
+                  marginLeft: typo.textAlign === 'center' || compact ? 'auto' : typo.textAlign === 'right' ? 'auto' : 0,
+                  marginRight: typo.textAlign === 'center' || compact ? 'auto' : 0,
+                }}
+                className="h-[1.5px] bg-slate-800/80"
+                aria-hidden="true"
+              />
               {showSubtitle && (
                 <p
                   style={{
                     fontSize: ptToPx(Math.max(8, typo.bodySizePt - 1.5)),
-                    textAlign: typo.textAlign === 'right' ? 'right' : typo.textAlign === 'center' ? 'center' : 'left',
                   }}
-                  className="text-slate-500 mt-0.5 leading-snug"
+                  className="text-slate-500 mt-1.5 leading-snug italic"
                 >
                   {showSubtitle}
                 </p>
@@ -411,26 +594,26 @@ export function PageSheet({
             ) : (
               <ul
                 className="flex-1 overflow-hidden"
-                style={{ display: 'flex', flexDirection: 'column', gap: Math.max(3, 0.1 * scale) }}
+                style={{ display: 'flex', flexDirection: 'column', gap: Math.max(5, 0.14 * scale) }}
               >
                 {entries.map((entry) => (
                   <li key={entry.pageId} className="flex flex-col">
                     <div
                       style={{
-                        fontSize: ptToPx(Math.max(8.5, Math.min(13, typo.bodySizePt))),
-                        color: typo.textColor,
+                        fontSize: ptToPx(Math.max(9, Math.min(12.5, typo.bodySizePt))),
+                        color: '#1c2331',
                         fontWeight: typo.isBold ? 700 : 500,
                         fontStyle: typo.isItalic ? 'italic' : 'normal',
                       }}
-                      className="flex items-baseline gap-1.5 leading-snug"
+                      className="flex items-baseline gap-2 leading-snug"
                     >
-                      <span className="truncate max-w-[68%]">{entry.title}</span>
+                      <span className="truncate max-w-[74%]">{entry.title}</span>
                       <span
                         aria-hidden="true"
-                        className="flex-1 border-b border-dotted border-slate-400/90 min-w-[10px] translate-y-[-2px]"
+                        className="flex-1 border-b border-dotted border-slate-300 min-w-[10px] translate-y-[-2px]"
                       />
-                      <span className="font-mono text-[0.9em] text-slate-700 tabular-nums shrink-0 whitespace-nowrap">
-                        {entry.rangeLabel}
+                      <span className="font-sans text-[0.88em] font-semibold text-slate-600 tabular-nums shrink-0 whitespace-nowrap">
+                        {formatTocPageLabel(entry.rangeLabel)}
                       </span>
                     </div>
                     {isGlossary && entry.note && (
@@ -449,42 +632,48 @@ export function PageSheet({
         );
       })()}
 
-      {/* Regular / Story Text Page (Full Typography + Inline Story Image) */}
+      {/* Regular / Story Text Page (Book-Grade Typography + Smooth Unwrapped Prose + Hanging Bullets) */}
       {page.item.kind === 'story_text' && (() => {
         const hasStoryImg = Boolean(page.item.storyImageUrl);
         const imgPos = page.item.storyImagePosition ?? 'top';
         const imgWidthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
         const rawBody = page.item.bodyText || '';
+        const isStarterPlaceholder = isUntouchedStoryPlaceholder(rawBody);
+        const normBody = normalizeProseLineBreaks(rawBody);
         const bodyRanges = page.item.bodyStyleRanges;
         const isShortWithImage = hasStoryImg && rawBody.trim().length > 0 && rawBody.trim().length < 180;
         const maxImgRatio = isShortWithImage ? 0.66 : 0.48;
-        const paras = rawBody.split(/\n{2,}/);
+        const paras = normBody.split(/\n{2,}/);
         const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
         const topText = paras.slice(0, splitIdx).join('\n\n');
         const bottomText = paras.slice(splitIdx).join('\n\n');
         const bottomOffsetStart = (() => {
-          if (!bottomText) return rawBody.length;
-          const idx = rawBody.indexOf(bottomText, topText.length);
-          return idx >= 0 ? idx : rawBody.length - bottomText.length;
+          if (!bottomText) return normBody.length;
+          const idx = normBody.indexOf(bottomText, topText.length);
+          return idx >= 0 ? idx : normBody.length - bottomText.length;
         })();
 
-        const textStyle = {
+        // Comfortable deep editorial ink instead of harsh pure black
+        const readingInk =
+          typo.textColor.toLowerCase() === '#0f172a' || typo.textColor.toLowerCase() === '#000000'
+            ? '#1c2331'
+            : typo.textColor;
+        const effectiveLineHeight = Math.max(typo.lineHeight, 1.48);
+
+        const baseTextStyle = {
           fontSize: ptToPx(typo.bodySizePt),
-          lineHeight: typo.lineHeight,
-          color: typo.textColor,
+          lineHeight: effectiveLineHeight,
+          color: isStarterPlaceholder ? '#94a3b8' : readingInk,
           textAlign: typo.textAlign as 'left' | 'center' | 'right',
           fontWeight: typo.isBold ? 700 : 400,
-          fontStyle: typo.isItalic ? 'italic' : 'normal',
+          fontStyle: isStarterPlaceholder ? 'italic' : typo.isItalic ? 'italic' : 'normal',
           letterSpacing: typo.letterSpacingEm ? `${typo.letterSpacingEm}em` : undefined,
         };
 
-        const renderRichText = (segmentText: string, startOffset: number) => {
+        const renderRichSpan = (fullSource: string, startOffset: number, endOffset: number) => {
+          const segmentText = fullSource.slice(startOffset, endOffset);
           if (!bodyRanges || bodyRanges.length === 0) return segmentText;
-          const localRanges = sliceStyleRanges(
-            bodyRanges,
-            startOffset,
-            startOffset + segmentText.length
-          );
+          const localRanges = sliceStyleRanges(bodyRanges, startOffset, endOffset);
           if (localRanges.length === 0) return segmentText;
           const segs = buildStyledSegments(segmentText, localRanges);
           return segs.map((seg) => {
@@ -507,13 +696,103 @@ export function PageSheet({
           });
         };
 
+        const renderEditorialFlow = (sliceText: string, sliceStartOffset: number, stretch = false) => {
+          if (isStarterPlaceholder) {
+            return (
+              <p
+                style={baseTextStyle}
+                className={stretch ? 'flex-1 overflow-hidden' : 'shrink-0'}
+              >
+                {compact ? '' : 'Empty chapter page — start writing in the Editor (skipped in PDF until edited).'}
+              </p>
+            );
+          }
+          const blocks = parseEditorialBlocks(sliceText);
+          return (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: Math.max(1.5, ptToPx(typo.bodySizePt * 0.42)),
+              }}
+              className={stretch ? 'flex-1 overflow-hidden' : 'shrink-0'}
+            >
+              {blocks.map((blk, i) => {
+                if (blk.kind === 'blank') {
+                  return (
+                    <div
+                      key={`b-${sliceStartOffset}-${i}`}
+                      style={{ height: Math.max(2, ptToPx(typo.bodySizePt * 0.42)) }}
+                      aria-hidden="true"
+                    />
+                  );
+                }
+                if (blk.kind === 'subheading') {
+                  return (
+                    <p
+                      key={`h-${sliceStartOffset}-${i}`}
+                      style={{
+                        ...baseTextStyle,
+                        fontSize: ptToPx(typo.bodySizePt * 1.05),
+                        lineHeight: 1.32,
+                        color: '#0f172a',
+                        fontWeight: 700,
+                        marginTop: i === 0 ? 0 : Math.max(2, ptToPx(typo.bodySizePt * 0.35)),
+                        textWrap: 'balance',
+                      }}
+                    >
+                      {renderRichSpan(normBody, sliceStartOffset + blk.start, sliceStartOffset + blk.end)}
+                    </p>
+                  );
+                }
+                if (blk.kind === 'bullet') {
+                  return (
+                    <div
+                      key={`li-${sliceStartOffset}-${i}`}
+                      style={{
+                        ...baseTextStyle,
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: Math.max(3, ptToPx(typo.bodySizePt * 0.55)),
+                        paddingLeft: Math.max(2, ptToPx(typo.bodySizePt * 0.4)),
+                        lineHeight: Math.min(effectiveLineHeight, 1.5),
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ color: '#475569', flexShrink: 0, fontWeight: 700 }}
+                      >
+                        {blk.bulletMarker}
+                      </span>
+                      <span style={{ flex: 1, textWrap: 'pretty' }}>
+                        {renderRichSpan(normBody, sliceStartOffset + blk.textStart, sliceStartOffset + blk.end)}
+                      </span>
+                    </div>
+                  );
+                }
+                return (
+                  <p
+                    key={`p-${sliceStartOffset}-${i}`}
+                    style={{
+                      ...baseTextStyle,
+                      textWrap: 'pretty',
+                    }}
+                  >
+                    {renderRichSpan(normBody, sliceStartOffset + blk.start, sliceStartOffset + blk.end)}
+                  </p>
+                );
+              })}
+            </div>
+          );
+        };
+
         const renderStoryImg = () =>
           hasStoryImg ? (
             <div
               style={{
                 width: `${imgWidthPct}%`,
-                marginTop: Math.max(3, 0.1 * scale),
-                marginBottom: Math.max(3, 0.1 * scale),
+                marginTop: Math.max(3, 0.12 * scale),
+                marginBottom: Math.max(3, 0.12 * scale),
               }}
               className="mx-auto shrink-0 flex flex-col items-center"
             >
@@ -536,6 +815,11 @@ export function PageSheet({
             </div>
           ) : null;
 
+        const headingRaw = (page.item.title || '').trim();
+        const showMainHeading = Boolean(headingRaw) && !hideDuplicateHeading;
+        const parsedHeading = parseChapterEyebrow(headingRaw);
+        const isChapterOpener = Boolean(parsedHeading.eyebrow) && !runningChapterHeader;
+
         return (
           <div
             style={{
@@ -543,7 +827,7 @@ export function PageSheet({
               bottom: bottomPx + pageNumberReserveIn * scale,
               left: safeLeftPx,
               right: safeRightPx,
-              padding: Math.max(3, 0.1 * scale),
+              padding: `${Math.max(3, 0.12 * scale)}px ${Math.max(4, 0.14 * scale)}px`,
               fontFamily: cssFont,
             }}
             className={`absolute flex flex-col overflow-hidden ${isShortWithImage ? 'justify-between' : ''}`}
@@ -551,34 +835,72 @@ export function PageSheet({
             {runningChapterHeader && (
               <div
                 style={{
-                  paddingBottom: Math.max(2, 0.05 * scale),
-                  marginBottom: Math.max(3, 0.12 * scale),
+                  paddingBottom: Math.max(2, 0.06 * scale),
+                  marginBottom: Math.max(4, 0.15 * scale),
                 }}
                 className="border-b border-slate-200/80 shrink-0 text-center"
               >
                 <p
-                  style={{ fontSize: Math.max(4.5, ptToPx(7.5)) }}
-                  className="font-sans font-medium uppercase tracking-[0.12em] text-slate-500 truncate leading-none"
+                  style={{ fontSize: Math.max(4.5, ptToPx(7)) }}
+                  className="font-sans font-medium uppercase tracking-[0.16em] text-slate-400 truncate leading-none"
                 >
                   {runningChapterHeader}
                 </p>
               </div>
             )}
 
-            {page.item.title?.trim() && !hideDuplicateHeading && (
-              <p
+            {showMainHeading && (
+              <div
                 style={{
-                  fontSize: ptToPx(typo.titleSizePt),
-                  color: typo.textColor,
                   textAlign: typo.textAlign,
-                  fontStyle: typo.isItalic ? 'italic' : 'normal',
-                  marginBottom: Math.max(3, 0.12 * scale),
-                  paddingBottom: Math.max(2, 0.06 * scale),
+                  marginTop: isChapterOpener ? Math.max(4, 0.18 * scale) : 0,
+                  marginBottom: Math.max(4, (isChapterOpener ? 0.2 : 0.14) * scale),
                 }}
-                className="font-bold border-b border-slate-200 leading-tight shrink-0"
+                className="shrink-0"
               >
-                {page.item.title.trim()}
-              </p>
+                {isChapterOpener && parsedHeading.eyebrow && (
+                  <p
+                    style={{
+                      fontSize: Math.max(4.8, ptToPx(8)),
+                      marginBottom: Math.max(2, 0.06 * scale),
+                    }}
+                    className="font-sans font-semibold uppercase tracking-[0.22em] text-slate-400"
+                  >
+                    {parsedHeading.eyebrow}
+                  </p>
+                )}
+                <p
+                  style={{
+                    fontSize: ptToPx(isChapterOpener ? Math.max(typo.titleSizePt, 19) : typo.titleSizePt),
+                    color: '#0f172a',
+                    fontStyle: typo.isItalic ? 'italic' : 'normal',
+                    textWrap: 'balance',
+                    lineHeight: 1.18,
+                  }}
+                  className="font-bold tracking-tight"
+                >
+                  {isChapterOpener ? parsedHeading.mainTitle : headingRaw}
+                </p>
+                <div
+                  style={{
+                    marginTop: Math.max(3, 0.09 * scale),
+                  }}
+                  className={`flex items-center gap-2 ${
+                    typo.textAlign === 'center'
+                      ? 'justify-center'
+                      : typo.textAlign === 'right'
+                      ? 'justify-end'
+                      : 'justify-start'
+                  }`}
+                  aria-hidden="true"
+                >
+                  <span
+                    style={{ width: Math.max(14, (isChapterOpener ? 0.48 : 0.34) * scale) }}
+                    className="h-[1.5px] bg-slate-800/75 shrink-0"
+                  />
+                  <span className="flex-1 h-px bg-slate-200/90" />
+                </div>
+              </div>
             )}
 
             {hasStoryImg && imgPos === 'top' && (
@@ -588,12 +910,7 @@ export function PageSheet({
                 }`}
               >
                 {renderStoryImg()}
-                <p
-                  style={textStyle}
-                  className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
-                >
-                  {renderRichText(rawBody, 0)}
-                </p>
+                {renderEditorialFlow(normBody, 0, !isShortWithImage)}
               </div>
             )}
 
@@ -603,18 +920,9 @@ export function PageSheet({
                   isShortWithImage ? 'justify-center gap-2' : ''
                 }`}
               >
-                <p style={textStyle} className="whitespace-pre-wrap shrink-0">
-                  {renderRichText(topText, 0)}
-                </p>
+                {renderEditorialFlow(topText, 0, false)}
                 {renderStoryImg()}
-                {bottomText ? (
-                  <p
-                    style={textStyle}
-                    className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
-                  >
-                    {renderRichText(bottomText, bottomOffsetStart)}
-                  </p>
-                ) : null}
+                {bottomText ? renderEditorialFlow(bottomText, bottomOffsetStart, !isShortWithImage) : null}
               </div>
             )}
 
@@ -624,21 +932,12 @@ export function PageSheet({
                   isShortWithImage ? 'justify-center gap-2' : ''
                 }`}
               >
-                <p
-                  style={textStyle}
-                  className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
-                >
-                  {renderRichText(rawBody, 0)}
-                </p>
+                {renderEditorialFlow(normBody, 0, !isShortWithImage)}
                 {renderStoryImg()}
               </div>
             )}
 
-            {!hasStoryImg && (
-              <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
-                {renderRichText(rawBody, 0)}
-              </p>
-            )}
+            {!hasStoryImg && renderEditorialFlow(normBody, 0, true)}
           </div>
         );
       })()}
@@ -767,20 +1066,48 @@ export function PageSheet({
           >
             {page.item.kind === 'practice' ? (
               !isCutoutMode ? (
-                <div className="w-full h-full flex flex-col px-[6%] pt-[4%] pb-[4%]">
-                  <p
-                    style={{
-                      fontSize: ptToPx(11),
-                      marginBottom: Math.max(4, 0.22 * scale),
-                      fontFamily: cssFont,
-                    }}
-                    className="font-semibold tracking-[0.18em] uppercase text-slate-500 text-center shrink-0"
+                <div className="w-full h-full flex flex-col px-[6%] pt-[3.5%] pb-[4%]">
+                  <div
+                    style={{ marginBottom: Math.max(4, 0.18 * scale) }}
+                    className="flex items-center justify-center gap-2 shrink-0"
                   >
-                    {page.item.title || 'Notes'}
-                  </p>
+                    <span className="flex-1 h-px bg-slate-300/80" aria-hidden="true" />
+                    <p
+                      style={{
+                        fontSize: Math.max(4.5, ptToPx(8.5)),
+                        fontFamily: cssFont,
+                      }}
+                      className="font-semibold tracking-[0.26em] uppercase text-slate-500 text-center shrink-0"
+                    >
+                      {page.item.title || 'Notes'}
+                    </p>
+                    <span className="flex-1 h-px bg-slate-300/80" aria-hidden="true" />
+                  </div>
+                  {!compact && (
+                    <div
+                      style={{ marginBottom: Math.max(3, 0.14 * scale), fontSize: Math.max(4, ptToPx(6.5)) }}
+                      className="flex items-center justify-between gap-4 text-slate-400 font-sans tracking-[0.16em] uppercase shrink-0"
+                    >
+                      <span className="flex items-end gap-1.5 flex-1">
+                        <span>Date</span>
+                        <span className="flex-1 border-b border-slate-300/80 translate-y-[-1px]" />
+                      </span>
+                      <span className="flex items-end gap-1.5 flex-[1.6]">
+                        <span>Topic</span>
+                        <span className="flex-1 border-b border-slate-300/80 translate-y-[-1px]" />
+                      </span>
+                    </div>
+                  )}
                   <div className="flex-1 flex flex-col justify-between py-1">
-                    {Array.from({ length: Math.max(6, Math.floor((boxH - 0.65) / 0.34)) }).map((_, idx) => (
-                      <div key={idx} className="w-full border-b border-slate-300/80" />
+                    {Array.from({ length: Math.max(6, Math.floor((boxH - 0.85) / 0.34)) }).map((_, idx, arr) => (
+                      <div
+                        key={idx}
+                        className={`w-full border-b ${
+                          idx === 0 || idx === arr.length - 1
+                            ? 'border-slate-300/95'
+                            : 'border-slate-200/95'
+                        }`}
+                      />
                     ))}
                   </div>
                 </div>

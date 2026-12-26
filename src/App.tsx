@@ -19,6 +19,7 @@ import {
   computeKdpMetrics,
   getMaxPages,
   getMinPages,
+  reflowCoverDesignerForConfigChange,
   resolveCompatibleBookConfig,
   runComplianceChecks,
   type BindingType,
@@ -432,7 +433,19 @@ export default function App() {
     void _lockedFormat;
     updateActiveDraft(
       (d) => {
-        const nextConfig = resolveCompatibleBookConfig(d.config, safePatch);
+        const resolved = resolveCompatibleBookConfig(d.config, safePatch);
+        const geometryChanged =
+          resolved.binding !== d.config.binding ||
+          resolved.trimId !== d.config.trimId ||
+          resolved.customTrimWidth !== d.config.customTrimWidth ||
+          resolved.customTrimHeight !== d.config.customTrimHeight;
+        const reflowedDesigner =
+          geometryChanged && d.config.coverDesigner && !('coverDesigner' in safePatch)
+            ? reflowCoverDesignerForConfigChange(d.config, resolved, d.pages.length)
+            : resolved.coverDesigner;
+        const nextConfig: BookConfig = reflowedDesigner
+          ? { ...resolved, coverDesigner: reflowedDesigner }
+          : resolved;
         // When Bleed is turned OFF, cleanly reset any full-bleed pages back to safe 'contain' fit so images never clip unexpectedly
         const nextPages =
           safePatch.hasBleed === false
