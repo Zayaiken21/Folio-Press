@@ -89,7 +89,7 @@ export function ProofCanvas({
     safeMargin: true,
     gutter: true,
     tearOut: true,
-    dimensions: false,
+    dimensions: true,
   });
 
   useEffect(() => {
@@ -656,38 +656,67 @@ export function ProofCanvas({
         )}
 
         <div className="relative z-10 m-auto w-full max-w-full flex flex-col items-center shrink-0">
-          {/* Sleek unboxed hairline metadata line — saves vertical height so the book prints much larger on desktop */}
-          <div className="mb-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[10.5px] max-w-full text-blue-100/80 tracking-wide">
-            <span className="inline-flex items-center">
-              <span className="mr-1 text-blue-200/75">
-                {isCutoutMode ? 'Cutout' : 'Safe Area'}
-              </span>
-              <span className="font-mono font-semibold text-pink-200 tabular-nums">
-                {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)}&quot; ×{' '}
-                {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
-              </span>
-              <InfoTip
-                title={isCutoutMode ? 'Cutout Area' : 'Live Safe Area'}
-                description={
-                  isCutoutMode
-                    ? 'Exact size of the dashed cutout frame on the front (flip) side after subtracting KDP’s gutter, extra cutout clearance, and outer margins. For full backdrops in Canva, use the full PDF size.'
-                    : 'Keep text & key details inside this zone. For full-page backdrops in Canva, ALWAYS use the full PDF size (shown right next to it) so art fills top to bottom.'
-                }
-              />
+          {/* Live actual dimensions strip — clearly reflects Hardcover vs Paperback sizing */}
+          <div className="mb-1.5 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-[10px] sm:text-[10.5px] max-w-full text-blue-100/85 tracking-wide">
+            <span
+              className={`font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded text-[9.5px] leading-none border ${
+                config.binding === 'hardcover'
+                  ? 'bg-indigo-500/25 border-indigo-300/40 text-indigo-100'
+                  : 'bg-pink-500/20 border-pink-300/35 text-pink-100'
+              }`}
+            >
+              {config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'}
+            </span>
+            <span className="font-mono font-semibold text-white tabular-nums">
+              Trim {metrics.trimWidth} × {metrics.trimHeight}&quot;
             </span>
             <span className="text-white/25" aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
               PDF {metrics.pdfWidth.toFixed(3)} × {metrics.pdfHeight.toFixed(3)}&quot;
             </span>
             <span className="text-white/25" aria-hidden="true">·</span>
-            <span className="font-mono tabular-nums">
-              {isCutoutMode
-                ? `Spine ${metrics.tearOutGutterEdge.toFixed(3)}"`
-                : `Gutter ${metrics.effectiveInsideMargin.toFixed(3)}"`}
+            <span className="inline-flex items-center">
+              <span className="mr-1 text-blue-200/75">
+                {isCutoutMode ? 'Cutout' : 'Safe'}
+              </span>
+              <span className="font-mono font-semibold text-pink-200 tabular-nums">
+                {(isCutoutMode ? metrics.tearOutFrameWidth : metrics.safeWidth).toFixed(3)} ×{' '}
+                {(isCutoutMode ? metrics.tearOutFrameHeight : metrics.safeHeight).toFixed(3)}&quot;
+              </span>
+              <InfoTip
+                title={isCutoutMode ? 'Cutout Area & Binding Specs' : 'Actual Book Dimensions'}
+                description={
+                  config.binding === 'hardcover'
+                    ? `Hardcover Case Laminate (${metrics.evenSpinePageCount} pp even): adds 0.591" wrap flap, 0.394" hinge creases, and 0.125" board overhang around your ${metrics.trimWidth}×${metrics.trimHeight}" interior pages.`
+                    : `Paperback (${metrics.evenSpinePageCount} pp even): uses 0.125" cover bleed around your ${metrics.trimWidth}×${metrics.trimHeight}" interior pages. Interior PDF adds +0.125" bleed only when Bleed is turned ON.`
+                }
+              />
             </span>
             <span className="text-white/25 hidden sm:inline" aria-hidden="true">·</span>
             <span className="font-mono tabular-nums hidden sm:inline">
+              {isCutoutMode
+                ? `Cut Edge ${metrics.tearOutGutterEdge.toFixed(3)}"`
+                : `Gutter ${metrics.effectiveInsideMargin.toFixed(3)}"`}
+            </span>
+            <span className="text-white/25 hidden md:inline" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums hidden md:inline">
               Outer {metrics.outsideMargin.toFixed(3)}&quot;
+            </span>
+            <span className="text-white/25" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-blue-100/95">
+              Spine {metrics.spineWidth.toFixed(3)}&quot;
+            </span>
+            {config.binding === 'hardcover' && (
+              <>
+                <span className="text-white/25 hidden md:inline" aria-hidden="true">·</span>
+                <span className="font-mono tabular-nums hidden md:inline text-indigo-200">
+                  Hinge {metrics.hingeWidth.toFixed(3)}&quot;
+                </span>
+              </>
+            )}
+            <span className="text-white/25" aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-blue-100/95">
+              Wrap {metrics.coverWrapWidth.toFixed(3)} × {metrics.coverWrapHeight.toFixed(3)}&quot;
             </span>
             {currentPage && viewMode === 'single' && (
               <>

@@ -1631,12 +1631,12 @@ export function PageSheet({
         />
       )}
 
-      {/* Optional Non-Invasive Dimensions Readout — tiny corner micro-tag (OFF by default) */}
+      {/* Non-Invasive Dimensions Readout — compact corner micro-tag toggled by Dimensions button */}
       {!compact && !showCutoutFrame && guides.dimensions && (
         <span
-          className="absolute top-[2px] right-1.5 bg-white/85 px-1 py-[1px] font-mono text-[6.5px] font-medium text-sky-700/80 whitespace-nowrap border border-sky-200/60 rounded-[2px] tabular-nums pointer-events-none z-20 leading-none"
+          className="absolute top-[2px] right-1.5 bg-white/90 px-1.5 py-[1px] font-mono text-[6.5px] font-medium text-sky-800 whitespace-nowrap border border-sky-200/70 rounded-[2px] tabular-nums pointer-events-none z-20 leading-none"
         >
-          Safe {metrics.safeWidth.toFixed(2)}×{metrics.safeHeight.toFixed(2)}&quot;
+          {config.binding === 'hardcover' ? 'HC' : 'PB'} {metrics.trimWidth}×{metrics.trimHeight}&quot; · Safe {metrics.safeWidth.toFixed(2)}×{metrics.safeHeight.toFixed(2)}&quot;
         </span>
       )}
 
