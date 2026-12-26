@@ -7,6 +7,18 @@ import {
 } from './bookModel';
 import type { TextStyleRange } from './inlineText';
 
+export type PdfChapterMode = 'single_chapter' | 'multi_chapter';
+export type PdfContentKind =
+  | 'story'
+  | 'guide_workbook'
+  | 'activity_craft'
+  | 'devotional_journal';
+
+export interface ImportedBoldRange {
+  start: number;
+  end: number;
+}
+
 export interface ImportedTextBlock {
   kind: 'heading' | 'subheading' | 'paragraph' | 'bullet';
   text: string;
@@ -14,6 +26,8 @@ export interface ImportedTextBlock {
   fontSize?: number;
   /** Optional inline bold lead-in character length (keeps bold sentence starters styled without creating chapters). */
   boldLeadInLen?: number;
+  /** Optional inline bold spans inside the block text (preserves bold emphasis anywhere in a paragraph or bullet). */
+  inlineBoldRanges?: ImportedBoldRange[];
   /** Source PDF page index (1-based) for duplicate tracing & diagnostics. */
   sourcePage?: number;
 }
@@ -31,6 +45,10 @@ export interface PdfImportParseResult {
   runningHeadersRemoved: number;
   /** Number of inline bold lead-ins kept safely inside paragraphs instead of split into chapters. */
   inlineBoldLeadInsKept: number;
+  /** Auto-detected PDF structure so non-story uploads format cleanly for their book type. */
+  detectedContentKind: PdfContentKind;
+  /** Suggested single-chapter title taken from the opening heading or cleaned filename. */
+  suggestedChapterTitle: string;
 }
 
 export type PdfImportLayoutMode = 'standard' | 'words_and_illustration';
@@ -69,15 +87,16 @@ const ABBREVIATIONS = new Set([
 ]);
 
 const STRONG_CHAPTER_REGEX =
-  /^(chapter|ch\.?|part|act|unit|lesson|book|prologue|epilogue|introduction|intro|foreword|preface|conclusion|appendix|afterword|acknowledgments|acknowledgements)(\s+([0-9]+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|\s*[:.\-–—]|$)/i;
+  /^(chapter|ch\.?|part|prologue|epilogue|introduction|foreword|preface|conclusion|appendix|afterword|acknowledgments|acknowledgements)(\s+([0-9]+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|\s*[:.\-–—]|$)/i;
+
+const NON_CHAPTER_LABEL_REGEX =
+  /^(step|tip|note|warning|remember|example|key\s+takeaway|takeaway|summary|materials|supplies|instructions|directions|activity|exercise|prompt|reflection|prayer|verse|scripture|question|checklist|goal|task|rule|bonus|try\s+this|what\s+you\s+need|how\s+to)\b/i;
 
 const TEMPLATE_NOISE_PATTERNS: RegExp[] = [
   /^notes?$/i,
   /^date\s*[:_.\-–—]*\s*topic\s*[:_.\-–—]*$/i,
   /^date\s*[:_.\-–—]*$/i,
   /^topic\s*[:_.\-–—]*$/i,
-  /^name\s*[:_.\-–—]*$/i,
-  /^title\s*[:_.\-–—]*$/i,
   /^page\s+\d+(\s+of\s+\d+)?$/i,
   /^table\s+of\s+contents$/i,
   /^contents$/i,
@@ -88,20 +107,162 @@ const TEMPLATE_NOISE_PATTERNS: RegExp[] = [
   /^created\s+by\b.*date\b/i,
   /^color\s+front\s*[·•]\s*cut\s+out\b/i,
   /^doodle\s*&\s*note\s*grid$/i,
-  /^[_.\-–—=\s]{4,}$/,
 ];
 
 /**
  * Detects whether a single extracted line is template scaffolding / placeholder chrome
- * rather than genuine story or book prose.
+ * rather than genuine story, guide, workbook, or activity content.
+ * Meaningful fill-in prompt lines (like "Reflection: ______") are preserved!
  */
 export function isTemplateNoiseLine(raw: string): boolean {
   const cleaned = raw.replace(/\s+/g, ' ').trim();
   if (!cleaned) return true;
-  // Pure punctuation, underlines, or fill lines
+  // Keep standalone fill-in lines only if they contain letters/words (skip blank separator lines)
   if (!/[a-z0-9]/i.test(cleaned)) return true;
   if (TEMPLATE_NOISE_PATTERNS.some((re) => re.test(cleaned))) return true;
   return false;
+}
+
+/**
+ * Derives a clean, human-readable chapter title from a PDF filename
+ * (e.g. "chapter-3-trust-and-courage.pdf" -> "Chapter 3: Trust and Courage").
+ */
+export function inferChapterTitleFromFileName(fileName: string): string {
+  const base = fileName
+    .replace(/\.pdf$/i, '')
+    .replace(/__+.*$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!base) return '';
+  const chMatch = base.match(/^(chapter|ch|part)\s*(\d+)\s*(.+)?$/i);
+  if (chMatch) {
+    const label = chMatch[1].toLowerCase() === 'ch' ? 'Chapter' : chMatch[1][0].toUpperCase() + chMatch[1].slice(1).toLowerCase();
+    const num = chMatch[2];
+    const rest = (chMatch[3] || '').trim();
+    const titledRest = rest
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => w[0].toUpperCase() + w.slice(1))
+      .join(' ');
+    return titledRest ? `${label} ${num}: ${titledRest}` : `${label} ${num}`;
+  }
+  return base
+    .split(' ')
+    .filter(Boolean)
+    .map((w) => (w.length <= 2 ? w.toLowerCase() : w[0].toUpperCase() + w.slice(1)))
+    .join(' ')
+    .replace(/^[a-z]/, (c) => c.toUpperCase());
+}
+
+/**
+ * Detects whether an uploaded PDF reads like a story, guide/workbook, craft/activity sheet,
+ * or devotional/journal so formatting adapts automatically to the content and book type.
+ */
+export function detectPdfContentKind(blocks: ImportedTextBlock[]): PdfContentKind {
+  if (blocks.length === 0) return 'story';
+  const bulletCount = blocks.filter((b) => b.kind === 'bullet').length;
+  const subCount = blocks.filter((b) => b.kind === 'subheading').length;
+  const combinedText = blocks.map((b) => b.text).join(' ').toLowerCase();
+  const bulletRatio = bulletCount / Math.max(1, blocks.length);
+
+  const activityHits =
+    (combinedText.match(/\b(cut out|scissors|glue|color this|trace|fold|paste|materials|supplies|draw your|craft|mask|maze|worksheet)\b/g) ?? []).length;
+  const devotionalHits =
+    (combinedText.match(/\b(prayer|scripture|verse|devotional|reflection|journal|gratitude|psalm|proverbs|matthew|john|romans|corinthians|amen)\b/g) ?? []).length;
+  const guideHits =
+    (combinedText.match(/\b(step \d+|key takeaway|checklist|action item|exercise|worksheet|summary|how to|guide|framework|template|strategy|lesson)\b/g) ?? []).length;
+  const fillLineHits = (combinedText.match(/_{3,}/g) ?? []).length;
+
+  if (activityHits >= 2) return 'activity_craft';
+  if (devotionalHits >= 3 || (devotionalHits >= 2 && fillLineHits >= 1)) return 'devotional_journal';
+  if (bulletRatio >= 0.25 || guideHits >= 3 || (subCount >= 3 && bulletCount >= 3) || fillLineHits >= 2) {
+    return 'guide_workbook';
+  }
+  return 'story';
+}
+
+export function getPdfContentKindLabel(kind: PdfContentKind): string {
+  switch (kind) {
+    case 'activity_craft':
+      return 'Activity / Craft';
+    case 'devotional_journal':
+      return 'Devotional / Journal';
+    case 'guide_workbook':
+      return 'Guide / Workbook';
+    case 'story':
+    default:
+      return 'Story / Narrative';
+  }
+}
+
+/**
+ * Enforces Single-Chapter (default) vs Multi-Chapter import rules:
+ * - single_chapter: guarantees AT MOST 1 chapter opener per uploaded PDF.
+ *   Any extra bold headings inside the PDF become on-page bold subheadings (no blank breaks or extra TOC rows).
+ * - multi_chapter: keeps only strict chapter headings (never random bold text).
+ */
+export function applyChapterModeToBlocks(
+  blocks: ImportedTextBlock[],
+  chapterMode: PdfChapterMode,
+  options?: { chapterTitleOverride?: string }
+): { blocks: ImportedTextBlock[]; chapterHeadings: string[]; demotedToSubheading: number } {
+  const cleanOverride = options?.chapterTitleOverride?.trim();
+  const out: ImportedTextBlock[] = [];
+  const chapterHeadings: string[] = [];
+  let demotedToSubheading = 0;
+
+  if (chapterMode === 'single_chapter') {
+    let emittedChapterHeading = false;
+
+    // If user explicitly provided a chapter title, place it once at the start
+    if (cleanOverride) {
+      out.push({
+        kind: 'heading',
+        text: cleanOverride,
+        isBold: true,
+        sourcePage: blocks[0]?.sourcePage ?? 1,
+      });
+      chapterHeadings.push(cleanOverride);
+      emittedChapterHeading = true;
+    }
+
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.kind === 'heading') {
+        // First heading in the PDF becomes the single chapter opener if no override was typed
+        if (!emittedChapterHeading && i <= 2) {
+          out.push(b);
+          chapterHeadings.push(b.text);
+          emittedChapterHeading = true;
+        } else if (
+          cleanOverride &&
+          i === 0 &&
+          normalizeForComparison(b.text) === normalizeForComparison(cleanOverride)
+        ) {
+          // Avoid repeating the same title right under the override heading
+          continue;
+        } else {
+          // Demote all additional bold headings inside this single PDF to on-page bold subheadings!
+          out.push({ ...b, kind: 'subheading', isBold: true });
+          demotedToSubheading++;
+        }
+      } else {
+        out.push(b);
+      }
+    }
+
+    return { blocks: out, chapterHeadings, demotedToSubheading };
+  }
+
+  // multi_chapter: keep strict detected headings intact
+  for (const b of blocks) {
+    if (b.kind === 'heading') {
+      chapterHeadings.push(b.text);
+    }
+    out.push(b);
+  }
+  return { blocks: out, chapterHeadings, demotedToSubheading };
 }
 
 /**
@@ -286,6 +447,8 @@ interface PdfVisualLine {
   hasLeadingBoldRun: boolean;
   /** Exact character length of the bold prefix inside `text` when `hasLeadingBoldRun` is true. */
   leadingBoldLen: number;
+  /** All inline bold character spans inside `text` (when mixed bold + regular). */
+  inlineBoldRanges: ImportedBoldRange[];
   sourcePage: number;
   pageHeight: number;
 }
@@ -397,7 +560,13 @@ export function paginateTextBlocks(
   const pages: PaginatedDraftPage[] = [];
   let curTitle = '';
   let curIsChapter = false;
-  let curEntries: Array<{ text: string; boldLen?: number; isSubheading?: boolean; isBullet?: boolean }> = [];
+  let curEntries: Array<{
+    text: string;
+    boldLen?: number;
+    inlineBoldRanges?: ImportedBoldRange[];
+    isSubheading?: boolean;
+    isBullet?: boolean;
+  }> = [];
   let curHeightIn = 0;
 
   const flushPage = () => {
@@ -419,6 +588,14 @@ export function paginateTextBlocks(
           end: startOffset + entry.text.length,
           style: { isBold: true },
         });
+      } else if (entry.inlineBoldRanges && entry.inlineBoldRanges.length > 0) {
+        for (const r of entry.inlineBoldRanges) {
+          const rs = startOffset + Math.max(0, r.start);
+          const re = startOffset + Math.min(entry.text.length, r.end);
+          if (re > rs) {
+            styleRanges.push({ start: rs, end: re, style: { isBold: true } });
+          }
+        }
       } else if (entry.boldLen && entry.boldLen > 0) {
         styleRanges.push({
           start: startOffset,
@@ -466,39 +643,73 @@ export function paginateTextBlocks(
       continue;
     }
 
-    // BULLET LINE -> keep bullet marker clean on its own line
+    // BULLET / CHECKLIST / NUMBERED STEP LINE -> keep clean on its own line with inline bold preserved
     if (block.kind === 'bullet') {
-      const bulletText = clean.startsWith('•') ? clean : `• ${clean.replace(/^[-–▪◦*]\s*/, '')}`;
+      const isNumberedOrCheck = /^(\d+[.)]\s+|Step\s+\d+\s*[:.)\-]|☐|☑|✓|\[[ xX]\])/.test(clean);
+      const bulletText = isNumberedOrCheck
+        ? clean
+        : clean.startsWith('•')
+        ? clean
+        : `• ${clean.replace(/^[-–▪◦*]\s*/, '')}`;
+      const prefixShift = bulletText.length - clean.length;
+      const shiftedRanges = block.inlineBoldRanges
+        ?.map((r) => ({ start: Math.max(0, r.start + prefixShift), end: Math.max(0, r.end + prefixShift) }))
+        .filter((r) => r.end > r.start);
       const lines = estimateLinesForText(bulletText, contentWidthIn - 0.14, fontSizePt, measureFn);
       const prevWasBullet = curEntries[curEntries.length - 1]?.isBullet;
       const addedHeight = lines * lineHeightIn + (!prevWasBullet && curEntries.length > 0 ? paraGapIn : lineHeightIn * 0.15);
       if (curEntries.length > 0 && curHeightIn + addedHeight > pageBudgetIn) {
         flushPage();
       }
-      curEntries.push({ text: bulletText, isBullet: true });
+      curEntries.push({
+        text: bulletText,
+        isBullet: true,
+        boldLen: block.boldLeadInLen ? block.boldLeadInLen + prefixShift : undefined,
+        inlineBoldRanges: shiftedRanges,
+      });
       curHeightIn += addedHeight;
       continue;
     }
 
-    // REGULAR PARAGRAPH (may carry an inline bold lead-in phrase!)
+    // REGULAR PARAGRAPH (may carry inline bold lead-in or multiple inline bold spans!)
     const sentences = splitIntoSentences(clean);
     if (sentences.length === 0) continue;
 
-    const leadInLen = block.boldLeadInLen && block.boldLeadInLen > 0 ? block.boldLeadInLen : 0;
-    let remainingLeadIn = leadInLen;
+    // Map sentence offsets inside `clean` so inline bold spans survive page splits accurately
+    const sentenceOffsets: Array<{ start: number; end: number; text: string }> = [];
+    let searchCursor = 0;
+    for (const sentence of sentences) {
+      const found = clean.indexOf(sentence, searchCursor);
+      const st = found >= 0 ? found : searchCursor;
+      const en = st + sentence.length;
+      sentenceOffsets.push({ start: st, end: en, text: sentence });
+      searchCursor = en;
+    }
+
+    const sourceBoldRanges: ImportedBoldRange[] =
+      block.inlineBoldRanges && block.inlineBoldRanges.length > 0
+        ? block.inlineBoldRanges
+        : block.boldLeadInLen && block.boldLeadInLen > 0
+        ? [{ start: 0, end: Math.min(clean.length, block.boldLeadInLen) }]
+        : [];
+
     let activePara = '';
-    let activeBoldLen = 0;
+    let activeRanges: ImportedBoldRange[] = [];
 
     const commitActivePara = () => {
       if (activePara) {
-        curEntries.push({ text: activePara, boldLen: activeBoldLen > 0 ? activeBoldLen : undefined });
+        curEntries.push({
+          text: activePara,
+          inlineBoldRanges: activeRanges.length > 0 ? activeRanges : undefined,
+        });
         activePara = '';
-        activeBoldLen = 0;
+        activeRanges = [];
       }
     };
 
-    for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
-      const sentence = sentences[sIdx];
+    for (let sIdx = 0; sIdx < sentenceOffsets.length; sIdx++) {
+      const sInfo = sentenceOffsets[sIdx];
+      const sentence = sInfo.text;
       const candidatePara = activePara ? `${activePara} ${sentence}` : sentence;
       const prevLines = activePara
         ? estimateLinesForText(activePara, contentWidthIn, fontSizePt, measureFn)
@@ -512,19 +723,23 @@ export function paginateTextBlocks(
         commitActivePara();
         flushPage();
         activePara = sentence;
-        if (sIdx === 0 && remainingLeadIn > 0) {
-          activeBoldLen = Math.min(remainingLeadIn, sentence.length);
-          remainingLeadIn = 0;
-        }
         const freshLines = estimateLinesForText(activePara, contentWidthIn, fontSizePt, measureFn);
         curHeightIn = freshLines * lineHeightIn;
       } else {
-        if (!activePara && remainingLeadIn > 0) {
-          activeBoldLen = Math.min(remainingLeadIn, sentence.length);
-          remainingLeadIn = Math.max(0, remainingLeadIn - sentence.length - 1);
-        }
         activePara = candidatePara;
         curHeightIn += addedHeight;
+      }
+
+      const sentenceInsertOffset = activePara.length - sentence.length;
+      for (const br of sourceBoldRanges) {
+        const os = Math.max(br.start, sInfo.start);
+        const oe = Math.min(br.end, sInfo.end);
+        if (oe > os) {
+          activeRanges.push({
+            start: sentenceInsertOffset + (os - sInfo.start),
+            end: sentenceInsertOffset + (oe - sInfo.start),
+          });
+        }
       }
     }
 
@@ -620,7 +835,8 @@ export async function parsePdfFile(
     const visualLines: PdfVisualLine[] = [];
     for (const bucket of lineBuckets) {
       bucket.runs.sort((a, b) => a.x - b.x);
-      let text = '';
+      let rawText = '';
+      const rawBoldRanges: ImportedBoldRange[] = [];
       let boldChars = 0;
       let totalChars = 0;
       let weightedSize = 0;
@@ -636,28 +852,63 @@ export async function parsePdfFile(
           const gap = cur.x - (prev.x + prev.width);
           if (
             gap > Math.max(1.2, cur.fontSize * 0.18) &&
-            !text.endsWith(' ') &&
+            !rawText.endsWith(' ') &&
             !cur.text.startsWith(' ')
           ) {
-            text += ' ';
+            rawText += ' ';
           }
         }
+        const runStart = rawText.length;
         if (firstRunIsBold && !sawNonBoldAfterBold) {
           if (cur.isBold) {
-            leadingBoldCharsRaw = text.length + cur.text.length;
+            leadingBoldCharsRaw = rawText.length + cur.text.length;
           } else if (cur.text.trim().length > 0) {
             sawNonBoldAfterBold = true;
           }
         }
-        text += cur.text;
+        rawText += cur.text;
+        const runEnd = rawText.length;
+        if (cur.isBold && cur.text.trim().length > 0) {
+          const prevRange = rawBoldRanges[rawBoldRanges.length - 1];
+          if (prevRange && runStart <= prevRange.end + 1) {
+            prevRange.end = runEnd;
+          } else {
+            rawBoldRanges.push({ start: runStart, end: runEnd });
+          }
+        }
         const len = cur.text.trim().length;
         totalChars += len;
         if (cur.isBold) boldChars += len;
         weightedSize += cur.fontSize * Math.max(1, len);
       }
 
-      const cleaned = text.replace(/\s+/g, ' ').trim();
+      // Normalize whitespace while keeping exact inline bold offsets
+      const leadingTrim = rawText.length - rawText.trimStart().length;
+      const cleaned = rawText.replace(/\s+/g, ' ').trim();
       if (!cleaned) continue;
+
+      const mapRawOffsetToClean = (rawIdx: number): number => {
+        const clamped = Math.max(0, Math.min(rawText.length, rawIdx));
+        let cleanIdx = 0;
+        let inSpace = false;
+        for (let k = leadingTrim; k < clamped; k++) {
+          const isWs = /\s/.test(rawText[k]);
+          if (isWs) {
+            if (!inSpace && cleanIdx > 0) {
+              cleanIdx++;
+              inSpace = true;
+            }
+          } else {
+            cleanIdx++;
+            inSpace = false;
+          }
+        }
+        return Math.min(cleaned.length, cleanIdx);
+      };
+
+      const inlineBoldRanges: ImportedBoldRange[] = rawBoldRanges
+        .map((r) => ({ start: mapRawOffsetToClean(r.start), end: mapRawOffsetToClean(r.end) }))
+        .filter((r) => r.end > r.start);
 
       // Drop lone running page-number-only lines at top/bottom margins
       const isLonePageNumber = /^\d{1,4}$/.test(cleaned) || /^page\s+\d{1,4}$/i.test(cleaned);
@@ -670,16 +921,20 @@ export async function parsePdfFile(
         firstRunIsBold &&
         sawNonBoldAfterBold &&
         leadingBoldCharsRaw > 0 &&
-        boldRatio < 0.72;
+        boldRatio < 0.78;
+      const cleanLeadingLen = hasLeadingBoldRun
+        ? mapRawOffsetToClean(leadingBoldCharsRaw)
+        : 0;
 
       visualLines.push({
         y: bucket.y,
         x: bucket.runs[0].x,
         text: cleaned,
         fontSize: totalChars > 0 ? weightedSize / totalChars : bucket.avgSize,
-        isBold: boldRatio >= 0.78,
+        isBold: boldRatio >= 0.82,
         hasLeadingBoldRun,
-        leadingBoldLen: hasLeadingBoldRun ? Math.min(cleaned.length, leadingBoldCharsRaw) : 0,
+        leadingBoldLen: hasLeadingBoldRun ? Math.min(cleaned.length, cleanLeadingLen) : 0,
+        inlineBoldRanges: boldRatio >= 0.82 ? [{ start: 0, end: cleaned.length }] : inlineBoldRanges,
         sourcePage: p,
         pageHeight,
       });
@@ -770,7 +1025,35 @@ export async function parsePdfFile(
 
     let paraBuffer = '';
     let paraBoldLeadInLen = 0;
+    let paraInlineBoldRanges: ImportedBoldRange[] = [];
     let prevLine: PdfVisualLine | null = null;
+
+    const appendLineToPara = (line: PdfVisualLine) => {
+      let joinOffset = paraBuffer.length;
+      if (paraBuffer.endsWith('-') && /^[a-z]/.test(line.text)) {
+        paraBuffer = `${paraBuffer.slice(0, -1)}${line.text}`;
+        joinOffset = paraBuffer.length - line.text.length;
+      } else if (paraBuffer) {
+        paraBuffer = `${paraBuffer} ${line.text}`;
+        joinOffset = paraBuffer.length - line.text.length;
+      } else {
+        paraBuffer = line.text;
+        joinOffset = 0;
+      }
+      if (line.inlineBoldRanges.length > 0 && !line.isBold) {
+        for (const r of line.inlineBoldRanges) {
+          paraInlineBoldRanges.push({
+            start: joinOffset + r.start,
+            end: joinOffset + r.end,
+          });
+        }
+      } else if (line.isBold && line.text.length > 0) {
+        paraInlineBoldRanges.push({
+          start: joinOffset,
+          end: joinOffset + line.text.length,
+        });
+      }
+    };
 
     const flushPara = () => {
       const cleaned = paraBuffer.replace(/\s+/g, ' ').trim();
@@ -781,26 +1064,41 @@ export async function parsePdfFile(
           isBold: false,
           fontSize: bodyFontSize,
           boldLeadInLen: paraBoldLeadInLen > 0 ? paraBoldLeadInLen : undefined,
+          inlineBoldRanges: paraInlineBoldRanges.length > 0 ? paraInlineBoldRanges : undefined,
           sourcePage: prevLine?.sourcePage,
         });
       }
       paraBuffer = '';
       paraBoldLeadInLen = 0;
+      paraInlineBoldRanges = [];
     };
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const nextLine = lines[i + 1] ?? null;
 
-      // Bullet line detection
+      // Bullet / checklist / numbered step detection (supports guides, workbooks, crafts & devotionals!)
       const isBullet = /^[•▪◦\-–*]\s+/.test(line.text) && line.text.length > 2;
-      if (isBullet) {
+      const isChecklist = /^(☐|☑|✓|\[[ xX]\])\s+/.test(line.text) && line.text.length > 2;
+      const isNumberedItem =
+        /^\d{1,2}[.)]\s+[A-Za-z]/.test(line.text) && line.text.length <= 180;
+      const isStepLine = /^step\s+\d{1,2}\s*[:.)\-–—]\s+/i.test(line.text);
+      if (isBullet || isChecklist || isNumberedItem || isStepLine) {
         flushPara();
+        const bulletText =
+          isChecklist || isNumberedItem || isStepLine
+            ? line.text.trim()
+            : `• ${line.text.replace(/^[•▪◦\-–*]\s+/, '').trim()}`;
+        const prefixShift = bulletText.length - line.text.trim().length;
+        const shiftedRanges = line.inlineBoldRanges
+          .map((r) => ({ start: Math.max(0, r.start + prefixShift), end: Math.max(0, r.end + prefixShift) }))
+          .filter((r) => r.end > r.start);
         blocks.push({
           kind: 'bullet',
-          text: `• ${line.text.replace(/^[•▪◦\-–*]\s+/, '').trim()}`,
+          text: bulletText,
           isBold: false,
           fontSize: line.fontSize,
+          inlineBoldRanges: shiftedRanges.length > 0 ? shiftedRanges : undefined,
           sourcePage: line.sourcePage,
         });
         prevLine = line;
@@ -808,48 +1106,52 @@ export async function parsePdfFile(
       }
 
       // Case 1: Inline bold phrase at the start of a sentence (mixed bold + regular on same line)
-      // NEVER treat as a chapter! Keep inside paragraph & preserve bold style range!
+      // NEVER treat as a chapter! Keep inside paragraph & preserve ALL inline bold spans!
       if (line.hasLeadingBoldRun) {
         if (!paraBuffer || (prevLine && prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.3)) {
           flushPara();
           paraBoldLeadInLen = line.leadingBoldLen;
           inlineBoldLeadInsKept++;
         }
-        paraBuffer = paraBuffer ? `${paraBuffer} ${line.text}` : line.text;
+        appendLineToPara(line);
         prevLine = line;
         continue;
       }
 
       // Evaluate standalone bold lines STRICTLY:
-      // Not everything bold is a new chapter!
-      const isChapterEyebrowOnly = /^(chapter|part|act|unit|lesson|book)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(
+      // NEVER turn arbitrary bold text or small section headers into new chapters!
+      const isChapterEyebrowOnly = /^(chapter|part)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(
         line.text.trim()
       );
       const matchesStrongChapter = STRONG_CHAPTER_REGEX.test(line.text.trim());
+      const matchesNonChapterLabel = NON_CHAPTER_LABEL_REGEX.test(line.text.trim());
       const endsWithSentencePunct = /[.!?,;:]$/.test(line.text.trim());
       const wordCount = line.text.split(/\s+/).length;
+      const isVeryFirstBlockOnPage1 =
+        line.sourcePage === 1 && blocks.length === 0 && !paraBuffer;
 
-      // TRUE CHAPTER: either explicit Chapter/Part/Prologue pattern (short & clean)
-      // OR genuinely display-sized bold title (>= 1.28x body font) without sentence punctuation
+      // TRUE CHAPTER: ONLY explicit Chapter/Part/Prologue/etc. headings OR the single
+      // display-sized title at the very top of page 1!
       const isTrueChapterHeading =
-        (line.isBold || line.fontSize >= bodyFontSize * 1.38) &&
+        !matchesNonChapterLabel &&
+        (line.isBold || line.fontSize >= bodyFontSize * 1.35) &&
         line.text.length <= 86 &&
         wordCount <= 14 &&
         !endsWithSentencePunct &&
-        ((matchesStrongChapter && line.fontSize >= bodyFontSize * 1.05) ||
-          line.fontSize >= bodyFontSize * 1.28 ||
-          isChapterEyebrowOnly);
+        (isChapterEyebrowOnly ||
+          matchesStrongChapter ||
+          (isVeryFirstBlockOnPage1 && line.fontSize >= bodyFontSize * 1.24));
 
-      // INLINE SUBHEADING: standalone short bold line (no trailing sentence punctuation, slightly larger or isolated)
+      // INLINE SUBHEADING: standalone short bold line or larger section title (stays ON the same page!)
       const hasVerticalBreakBefore =
-        !prevLine || prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.22;
+        !prevLine || prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.18;
       const isStandaloneSubheading =
         !isTrueChapterHeading &&
-        line.isBold &&
-        line.text.length <= 78 &&
-        wordCount <= 11 &&
+        (line.isBold || line.fontSize >= bodyFontSize * 1.2) &&
+        line.text.length <= 84 &&
+        wordCount <= 12 &&
         !endsWithSentencePunct &&
-        (hasVerticalBreakBefore || line.fontSize >= bodyFontSize * 1.06);
+        (hasVerticalBreakBefore || line.fontSize >= bodyFontSize * 1.06 || matchesNonChapterLabel);
 
       if (isTrueChapterHeading) {
         flushPara();
@@ -857,9 +1159,7 @@ export async function parsePdfFile(
         const prevWasEyebrow =
           prevBlock &&
           prevBlock.kind === 'heading' &&
-          /^(chapter|part|act|unit|lesson|book)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(
-            prevBlock.text.trim()
-          );
+          /^(chapter|part)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(prevBlock.text.trim());
         if (
           prevBlock &&
           prevBlock.kind === 'heading' &&
@@ -887,14 +1187,14 @@ export async function parsePdfFile(
 
       if (isStandaloneSubheading) {
         flushPara();
-        // Also merge a wrapped 2-line subheading on tight vertical step
+        // Merge a wrapped 2-line subheading on tight vertical step
         const prevBlock = blocks[blocks.length - 1];
         if (
           prevBlock &&
           prevBlock.kind === 'subheading' &&
           prevLine?.isBold &&
           Math.abs(prevLine.y - line.y) <= line.fontSize * 1.65 &&
-          prevBlock.text.length + line.text.length <= 85
+          prevBlock.text.length + line.text.length <= 88
         ) {
           prevBlock.text = `${prevBlock.text} ${line.text}`.replace(/\s+/g, ' ').trim();
           subheadings[subheadings.length - 1] = prevBlock.text;
@@ -912,14 +1212,13 @@ export async function parsePdfFile(
         continue;
       }
 
-      // Bold line that reads like a sentence starter (e.g. ends with period or precedes body text inline)
-      if (line.isBold && endsWithSentencePunct && wordCount <= 12) {
+      // Bold line that reads like a sentence starter or label (ends with period/colon/exclamation)
+      if (line.isBold && endsWithSentencePunct && wordCount <= 14) {
         if (!paraBuffer) {
           paraBoldLeadInLen = line.text.length;
           inlineBoldLeadInsKept++;
         }
-        paraBuffer = paraBuffer ? `${paraBuffer} ${line.text}` : line.text;
-        // If next line is clearly a different paragraph, flush
+        appendLineToPara(line);
         if (nextLine && line.y - nextLine.y > Math.max(10, bodyFontSize * 1.35) * 1.5) {
           flushPara();
         }
@@ -936,11 +1235,7 @@ export async function parsePdfFile(
         }
       }
 
-      if (paraBuffer.endsWith('-') && /^[a-z]/.test(line.text)) {
-        paraBuffer = `${paraBuffer.slice(0, -1)}${line.text}`;
-      } else {
-        paraBuffer = paraBuffer ? `${paraBuffer} ${line.text}` : line.text;
-      }
+      appendLineToPara(line);
       prevLine = line;
     }
 
@@ -951,6 +1246,9 @@ export async function parsePdfFile(
     (sum, b) => sum + (b.text.trim() ? b.text.trim().split(/\s+/).length : 0),
     0
   );
+  const detectedContentKind = detectPdfContentKind(blocks);
+  const suggestedChapterTitle =
+    boldHeadings[0] || inferChapterTitleFromFileName(file.name);
 
   return {
     fileName: file.name,
@@ -962,6 +1260,8 @@ export async function parsePdfFile(
     templatePagesRemoved,
     runningHeadersRemoved,
     inlineBoldLeadInsKept,
+    detectedContentKind,
+    suggestedChapterTitle,
   };
 }
 
@@ -1070,46 +1370,109 @@ export function analyzeDuplicatePages(
 }
 
 /**
- * Converts paginated PDF blocks into ready-to-edit BookPageItem pages.
+ * Converts paginated PDF blocks into ready-to-edit BookPageItem pages, automatically
+ * tailored to BOTH the book's locked format (`regular`, `kids_story`, `kids_cutout`)
+ * AND the uploaded PDF's structure (story, guide/workbook, activity/craft, devotional/journal).
  */
 export function buildBookPagesFromPdf(
   blocks: ImportedTextBlock[],
   config: BookConfig,
   metrics: KdpMetrics,
-  layoutMode: PdfImportLayoutMode = 'standard'
+  layoutMode: PdfImportLayoutMode = 'standard',
+  options?: {
+    chapterMode?: PdfChapterMode;
+    chapterTitleOverride?: string;
+    contentKind?: PdfContentKind;
+  }
 ): BookPageItem[] {
+  const chapterMode = options?.chapterMode ?? 'single_chapter';
+  const prepared = applyChapterModeToBlocks(blocks, chapterMode, {
+    chapterTitleOverride: options?.chapterTitleOverride,
+  });
+  const contentKind = options?.contentKind ?? detectPdfContentKind(prepared.blocks);
+
+  const isCutout = config.formatType === 'kids_cutout';
+  const isKidsStory = config.formatType === 'kids_story';
+
   const defaultFont =
     config.defaultFontFamily ?? (config.formatType === 'regular' ? 'serif' : 'sans');
-  const fontSizePt = config.formatType === 'kids_story' ? 12 : 11;
-  const lineHeight = config.formatType === 'kids_story' ? 1.52 : 1.48;
+  const fontSizePt = isKidsStory
+    ? 12.5
+    : isCutout
+    ? contentKind === 'activity_craft'
+      ? 11.5
+      : 12
+    : contentKind === 'guide_workbook'
+    ? 10.75
+    : 11;
+  const lineHeight = isKidsStory
+    ? 1.56
+    : isCutout
+    ? 1.5
+    : contentKind === 'devotional_journal'
+    ? 1.54
+    : 1.48;
 
-  const paginated = paginateTextBlocks(blocks, {
-    safeWidthIn: metrics.safeWidth,
-    safeHeightIn: metrics.safeHeight,
+  // Respect the cutout scissor frame on kids_cutout books so text never crosses the cut line!
+  const targetWidthIn = isCutout ? metrics.tearOutFrameWidth : metrics.safeWidth;
+  const targetHeightIn = isCutout ? metrics.tearOutFrameHeight : metrics.safeHeight;
+
+  const baseFill = isKidsStory
+    ? 0.66
+    : isCutout
+    ? 0.72
+    : contentKind === 'guide_workbook'
+    ? 0.76
+    : 0.78;
+  const fillRatio = layoutMode === 'words_and_illustration' ? Math.min(baseFill, 0.62) : baseFill;
+
+  const paginated = paginateTextBlocks(prepared.blocks, {
+    safeWidthIn: targetWidthIn,
+    safeHeightIn: targetHeightIn,
     fontSizePt,
     lineHeight,
     fontCss: getCssFontFamily(defaultFont),
-    fillRatio: layoutMode === 'words_and_illustration' ? 0.62 : 0.78,
+    fillRatio,
     bottomReserveIn: config.showPageNumbers ? PAGE_NUMBER_RESERVE_IN : 0.08,
   });
+
+  const resolvedActivityType =
+    isCutout && contentKind !== 'story'
+      ? 'activity'
+      : 'story';
+  const resolvedCategoryLabel = (isChapterStart: boolean) => {
+    if (isChapterStart) {
+      return isKidsStory
+        ? 'Story Start'
+        : isCutout
+        ? 'Activity Start'
+        : contentKind === 'devotional_journal'
+        ? 'Reflection Start'
+        : 'Chapter Start';
+    }
+    if (isCutout) return contentKind === 'activity_craft' ? 'Activity Page' : 'Cutout Sheet Text';
+    if (contentKind === 'guide_workbook') return 'Guide Page';
+    if (contentKind === 'devotional_journal') return 'Journal Page';
+    return 'Text Page';
+  };
 
   const out: BookPageItem[] = [];
   for (const page of paginated) {
     const textPage = makeDefaultPage({
       kind: 'story_text',
       role: 'interior',
-      activityType: 'story',
+      activityType: resolvedActivityType,
       title: page.title,
       bodyText: page.bodyText,
       bodyStyleRanges: page.styleRanges.length > 0 ? page.styleRanges : undefined,
       isChapterStart: page.isChapterStart,
-      category: page.isChapterStart ? 'Chapter Start' : 'Text Page',
-      isTearOut: false,
+      category: resolvedCategoryLabel(page.isChapterStart),
+      isTearOut: isCutout,
       showHeaderText: Boolean(page.title),
       typography: {
         fontFamily: defaultFont,
         bodySizePt: fontSizePt,
-        titleSizePt: config.formatType === 'kids_story' ? 18 : 16,
+        titleSizePt: isKidsStory ? 19 : isCutout ? 17 : 16,
         lineHeight,
         textAlign: 'left',
         textColor: '#0f172a',
@@ -1127,11 +1490,11 @@ export function buildBookPagesFromPdf(
         makeDefaultPage({
           kind: 'artwork',
           role: 'interior',
-          activityType: config.formatType === 'kids_cutout' ? 'coloring' : 'story',
+          activityType: isCutout ? 'coloring' : 'story',
           title: '',
           caption: hint,
-          category: 'Illustration Page',
-          isTearOut: config.formatType === 'kids_cutout',
+          category: isCutout ? 'Color & Cutout Page' : 'Illustration Page',
+          isTearOut: isCutout,
           showHeaderText: false,
           scaleMode: config.hasBleed ? 'cover_bleed' : 'contain',
         })

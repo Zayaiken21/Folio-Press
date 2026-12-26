@@ -9,6 +9,7 @@ import {
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
+  ArrowLeftRight,
   Check,
   Copy,
   Crosshair,
@@ -17,6 +18,7 @@ import {
   ImagePlus,
   Move,
   RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
   ZoomIn,
@@ -50,12 +52,15 @@ import {
   SPINE_STYLE_OPTIONS,
   SPINE_TEXT_SWATCHES,
   buildSpineBackgroundCss,
+  computeSpineFontSizesPt,
   getCoverBackdropMeta,
   getCoverTextPlateCss,
   getSpineDisplayParts,
+  isHorizontalSpineStyle,
   resolveCoverBackdrop,
   resolveSpineConfig,
   sampleCoverEdgeGradient,
+  sampleCoverPaletteForSpine,
 } from '../lib/coverStyle';
 import { InfoTip } from './InfoTip';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
@@ -303,6 +308,13 @@ export function CoverAndSpecsView({
   const spineFontCss = getCssFontFamily(spineCfg.fontFamily);
   const spineParts = getSpineDisplayParts(config);
   const spineBgCss = buildSpineBackgroundCss(spineCfg);
+  const spineFontSizes = useMemo(
+    () => computeSpineFontSizesPt(spineW, spineCfg.textScale),
+    [spineW, spineCfg.textScale]
+  );
+  const spineTitlePx = ptToPx(spineFontSizes.titlePt);
+  const spineAuthorPx = ptToPx(spineFontSizes.authorPt);
+  const spineIsHorizontal = isHorizontalSpineStyle(spineCfg.style);
   const spinePhysicallyFits =
     spineW >= 0.24 &&
     (metrics.evenSpinePageCount >= 79 || (config.binding === 'hardcover' && spineW >= 0.3));
@@ -322,16 +334,65 @@ export function CoverAndSpecsView({
     });
   };
 
-  const handleAutoMatchSpineColors = async () => {
-    const sourceUrl = resolvedFrontUrl || resolvedBackUrl;
-    if (!sourceUrl) return;
-    const sampled = await sampleCoverEdgeGradient(sourceUrl, resolvedFrontUrl ? 'left' : 'right');
+  const lastAutoSpineKeyRef = useRef<string>('');
+  const patchSpineRef = useRef(patchSpine);
+  patchSpineRef.current = patchSpine;
+
+  // Automatically re-blend spine Left/Middle/Right from front & back cover art whenever Auto Cover is active
+  useEffect(() => {
+    if (spineCfg.style !== 'cover_match') {
+      lastAutoSpineKeyRef.current = '';
+      return;
+    }
+    if (!resolvedFrontUrl && !resolvedBackUrl) return;
+    const key = `${resolvedFrontUrl ?? ''}|${resolvedBackUrl ?? ''}`;
+    if (lastAutoSpineKeyRef.current === key) return;
+    lastAutoSpineKeyRef.current = key;
+    let cancelled = false;
+    void sampleCoverPaletteForSpine(resolvedFrontUrl, resolvedBackUrl).then((sampled) => {
+      if (cancelled || !sampled) return;
+      patchSpineRef.current({
+        style: 'cover_match',
+        leftColor: sampled.leftColor,
+        middleColor: sampled.middleColor,
+        rightColor: sampled.rightColor,
+        bgColor: sampled.bgColor,
+        bgColorEnd: sampled.bgColorEnd,
+        accentColor: sampled.accentColor,
+        textColor: sampled.textColor,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [spineCfg.style, resolvedFrontUrl, resolvedBackUrl]);
+
+  const handleAutoMatchSpineColors = async (enableAutoMode = false) => {
+    if (!resolvedFrontUrl && !resolvedBackUrl) return;
+    const sampled = await sampleCoverPaletteForSpine(resolvedFrontUrl, resolvedBackUrl);
     if (sampled) {
+      lastAutoSpineKeyRef.current = `${resolvedFrontUrl ?? ''}|${resolvedBackUrl ?? ''}`;
+      patchSpine({
+        style: enableAutoMode ? 'cover_match' : spineCfg.style === 'solid' ? 'tri_blend' : spineCfg.style,
+        leftColor: sampled.leftColor,
+        middleColor: sampled.middleColor,
+        rightColor: sampled.rightColor,
+        bgColor: sampled.bgColor,
+        bgColorEnd: sampled.bgColorEnd,
+        accentColor: sampled.accentColor,
+        textColor: sampled.textColor,
+      });
+      return;
+    }
+    const fallbackUrl = resolvedFrontUrl || resolvedBackUrl;
+    if (!fallbackUrl) return;
+    const edge = await sampleCoverEdgeGradient(fallbackUrl, resolvedFrontUrl ? 'left' : 'right');
+    if (edge) {
       patchSpine({
         style: spineCfg.style === 'solid' ? 'silk' : spineCfg.style,
-        bgColor: sampled.top,
-        bgColorEnd: sampled.bottom,
-        textColor: sampled.textColor,
+        bgColor: edge.top,
+        bgColorEnd: edge.bottom,
+        textColor: edge.textColor,
       });
     }
   };
@@ -1193,7 +1254,7 @@ export function CoverAndSpecsView({
                     : 'shadow-[inset_1px_0_0_rgba(255,255,255,0.16),inset_-1px_0_0_rgba(255,255,255,0.16)] hover:ring-1 hover:ring-inset hover:ring-sky-300'
                 }`}
               >
-                {spineCfg.style === 'foil_banded' && (
+                {spineCfg.showFoilBands && (
                   <>
                     <div
                       aria-hidden="true"
@@ -1238,16 +1299,16 @@ export function CoverAndSpecsView({
                       writingMode: 'vertical-rl',
                       fontFamily: spineFontCss,
                       color: spineCfg.textColor,
-                      maxHeight: `${Math.max(24, (contentH - (spineCfg.style === 'foil_banded' ? 1.55 : 1.05)) * pxPerIn)}px`,
+                      maxHeight: `${Math.max(24, (contentH - (spineCfg.showFoilBands ? 1.55 : 1.05)) * pxPerIn)}px`,
                     }}
-                    className="flex items-center justify-center gap-2 whitespace-nowrap overflow-hidden pointer-events-none select-none leading-none"
+                    className="flex items-center justify-center gap-2 whitespace-nowrap pointer-events-none select-none leading-none"
                   >
                     <span
                       style={{
-                        fontSize: `${clamp(spineW * pxPerIn * 0.42 * spineCfg.textScale, 5.5, 16)}px`,
+                        fontSize: `${spineTitlePx}px`,
                         letterSpacing: '0.03em',
                       }}
-                      className="font-bold truncate"
+                      className="font-bold whitespace-nowrap"
                     >
                       {spineParts.title}
                     </span>
@@ -1256,18 +1317,18 @@ export function CoverAndSpecsView({
                         <span
                           aria-hidden="true"
                           style={{
-                            width: `${clamp(spineW * pxPerIn * 0.14, 3, 6)}px`,
-                            height: `${clamp(spineW * pxPerIn * 0.14, 3, 6)}px`,
+                            width: `${clamp(spineTitlePx * 0.28, 2.5, 6)}px`,
+                            height: `${clamp(spineTitlePx * 0.28, 2.5, 6)}px`,
                             backgroundColor: spineCfg.accentColor || spineCfg.textColor,
                           }}
                           className="rotate-45 shrink-0 opacity-85"
                         />
                         <span
                           style={{
-                            fontSize: `${clamp(spineW * pxPerIn * 0.32 * spineCfg.textScale, 4.5, 12)}px`,
+                            fontSize: `${spineAuthorPx}px`,
                             letterSpacing: '0.09em',
                           }}
-                          className="font-medium uppercase opacity-90 truncate"
+                          className="font-medium uppercase opacity-92 whitespace-nowrap"
                         >
                           {spineParts.author}
                         </span>
@@ -1680,7 +1741,7 @@ export function CoverAndSpecsView({
                         Spine Designer ({config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'})
                         <InfoTip
                           title="Spine Designer"
-                          description="Designs the center binding strip between your back and front cover. Choose Smooth Blend, Bookcloth Sheen, or Foil Bands to melt seamlessly into your artwork. Text prints at 300 DPI inside both preview and Cover Wrap PDF."
+                          description="Theme the back-side edge, middle, and front-side edge separately with 3-Zone Blend, or choose Auto Cover to automatically match your front & back cover palette whenever artwork changes. Text Size scales live and matches your exported Cover Wrap PDF 1:1."
                           example="Hardcover adds +0.189 in board wrap thickness so even 76-page spines fit bold title & author lettering. KDP officially recommends 79+ pages for guaranteed acceptance."
                         />
                       </p>
@@ -1697,10 +1758,11 @@ export function CoverAndSpecsView({
                       {(resolvedFrontUrl || resolvedBackUrl) && (
                         <button
                           type="button"
-                          onClick={handleAutoMatchSpineColors}
-                          className="px-2.5 py-1 text-[10.5px] font-semibold text-white bg-gradient-to-r from-sky-600 via-blue-700 to-indigo-700 hover:brightness-110 rounded shadow-xs whitespace-nowrap transition"
+                          onClick={() => void handleAutoMatchSpineColors(true)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold text-white bg-gradient-to-r from-sky-600 via-blue-700 to-indigo-700 hover:brightness-110 rounded shadow-xs whitespace-nowrap transition"
                         >
-                          Blend with Cover Colors
+                          <Sparkles className="w-3 h-3" aria-hidden="true" />
+                          {spineCfg.style === 'cover_match' ? 'Refresh Cover Palette' : 'Auto-Match Covers'}
                         </button>
                       )}
                       <button
@@ -1710,10 +1772,16 @@ export function CoverAndSpecsView({
                             style: 'foil_banded',
                             bgColor: '#0f172a',
                             bgColorEnd: '#1e1b4b',
+                            leftColor: '#090d16',
+                            middleColor: '#1e1b4b',
+                            rightColor: '#0f172a',
+                            showFoilBands: true,
+                            sheenEnabled: true,
                             accentColor: '#e2c891',
                             textColor: '#f5e6c8',
                             showAuthor: true,
                             showText: true,
+                            textScale: 1,
                           })
                         }
                         className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded whitespace-nowrap"
@@ -1724,14 +1792,24 @@ export function CoverAndSpecsView({
                   </div>
 
                   {/* Finish Style + Luxury Presets */}
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
-                    <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-md border border-slate-200">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+                    <div className="flex flex-wrap items-center gap-1 bg-slate-100 p-0.5 rounded-md border border-slate-200">
                       {SPINE_STYLE_OPTIONS.map((opt) => (
                         <button
                           key={opt.id}
                           type="button"
                           title={opt.description}
-                          onClick={() => patchSpine({ style: opt.id })}
+                          onClick={() => {
+                            if (opt.id === 'cover_match' && (resolvedFrontUrl || resolvedBackUrl)) {
+                              void handleAutoMatchSpineColors(true);
+                            } else {
+                              patchSpine({
+                                style: opt.id,
+                                ...(opt.id === 'foil_banded' ? { showFoilBands: true, sheenEnabled: true } : {}),
+                                ...(opt.id === 'silk' ? { sheenEnabled: true } : {}),
+                              });
+                            }
+                          }}
                           className={`px-2.5 py-1 text-[10.5px] font-semibold rounded transition-colors whitespace-nowrap ${
                             spineCfg.style === opt.id
                               ? 'bg-white text-slate-900 shadow-xs'
@@ -1755,12 +1833,19 @@ export function CoverAndSpecsView({
                               style: preset.style,
                               bgColor: preset.bgColor,
                               bgColorEnd: preset.bgColorEnd,
+                              leftColor: preset.leftColor ?? preset.bgColor,
+                              middleColor: preset.middleColor ?? preset.bgColor,
+                              rightColor: preset.rightColor ?? preset.bgColorEnd,
+                              showFoilBands: preset.showFoilBands ?? preset.style === 'foil_banded',
+                              sheenEnabled: preset.sheenEnabled ?? true,
                               accentColor: preset.accentColor,
                               textColor: preset.textColor,
                             })
                           }
                           style={{
-                            background: `linear-gradient(135deg, ${preset.bgColor} 0%, ${preset.bgColorEnd} 100%)`,
+                            background: isHorizontalSpineStyle(preset.style)
+                              ? `linear-gradient(90deg, ${preset.leftColor ?? preset.bgColor} 0%, ${preset.middleColor ?? preset.bgColor} 50%, ${preset.rightColor ?? preset.bgColorEnd} 100%)`
+                              : `linear-gradient(135deg, ${preset.bgColor} 0%, ${preset.bgColorEnd} 100%)`,
                           }}
                           className="h-5 px-2 rounded-full text-[9.5px] font-semibold text-white shadow-xs border border-white/70 hover:scale-105 transition-transform whitespace-nowrap"
                         >
@@ -1798,123 +1883,276 @@ export function CoverAndSpecsView({
                       </select>
                     </label>
 
-                    <label className="space-y-1">
-                      <span className="text-[10.5px] font-semibold text-slate-600 flex justify-between">
+                    <div className="space-y-1">
+                      <div className="text-[10.5px] font-semibold text-slate-600 flex items-center justify-between gap-1">
                         <span>Text Size</span>
-                        <span className="font-mono tabular-nums">{Math.round(spineCfg.textScale * 100)}%</span>
-                      </span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="font-mono tabular-nums text-slate-800">
+                            {Math.round(spineCfg.textScale * 100)}% · {spineFontSizes.titlePt.toFixed(1)}pt
+                          </span>
+                          {Math.abs(spineCfg.textScale - 1) > 0.01 && (
+                            <button
+                              type="button"
+                              onClick={() => patchSpine({ textScale: 1 })}
+                              className="text-[9.5px] text-blue-700 hover:underline font-medium"
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </span>
+                      </div>
                       <input
                         type="range"
-                        min={0.6}
-                        max={1.35}
+                        aria-label="Spine text size"
+                        min={0.5}
+                        max={2}
                         step={0.05}
                         value={spineCfg.textScale}
                         onChange={(e) => patchSpine({ textScale: Number(e.target.value) })}
                         className="w-full accent-blue-700 mt-1.5"
                       />
-                    </label>
+                    </div>
 
-                    <div className="flex flex-col justify-center gap-1 pt-1">
-                      <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-700">
+                    <div className="grid grid-cols-2 gap-x-2 gap-y-1 items-center pt-1">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
                         <input
                           type="checkbox"
                           checked={spineCfg.showText}
                           onChange={(e) => patchSpine({ showText: e.target.checked })}
                           className="w-3.5 h-3.5 accent-blue-700 rounded"
                         />
-                        Show spine title
+                        Title
                       </label>
-                      <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-700">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
                         <input
                           type="checkbox"
                           checked={spineCfg.showAuthor}
                           onChange={(e) => patchSpine({ showAuthor: e.target.checked })}
                           className="w-3.5 h-3.5 accent-blue-700 rounded"
                         />
-                        Include author
+                        Author
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={spineCfg.showFoilBands}
+                          onChange={(e) => patchSpine({ showFoilBands: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-blue-700 rounded"
+                        />
+                        Foil bands
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-700 whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={spineCfg.sheenEnabled}
+                          onChange={(e) => patchSpine({ sheenEnabled: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-blue-700 rounded"
+                        />
+                        Cloth sheen
                       </label>
                     </div>
                   </div>
 
-                  {/* Color Blending Row */}
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 pt-2 border-t border-slate-200/70">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10.5px] font-semibold text-slate-600 mr-0.5">
-                        {spineCfg.style === 'solid' ? 'Spine Color' : 'Top Color'}
-                      </span>
-                      {SPINE_BG_SWATCHES.map((sw) => (
+                  {/* 3-Zone Spine Editor (Back Side / Middle / Front Side) */}
+                  <div className="pt-2.5 border-t border-slate-200/70 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10.5px] font-semibold text-slate-700">
+                          {spineCfg.style === 'cover_match'
+                            ? 'Auto Cover Palette (Back Side · Middle · Front Side)'
+                            : spineIsHorizontal
+                            ? '3-Zone Spine Colors (Back Side · Middle · Front Side)'
+                            : 'Spine Colors'}
+                        </span>
+                        {spineCfg.style === 'cover_match' && (
+                          <span className="text-[9.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                            Auto-updates with cover art
+                          </span>
+                        )}
+                      </div>
+                      {spineIsHorizontal ? (
                         <button
-                          key={sw.hex}
                           type="button"
-                          title={sw.label}
-                          onClick={() => patchSpine({ bgColor: sw.hex })}
-                          style={{ backgroundColor: sw.hex }}
-                          className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
-                            spineCfg.bgColor.toLowerCase() === sw.hex.toLowerCase()
-                              ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
-                              : 'border-slate-300'
-                          }`}
-                        />
-                      ))}
-                      <input
-                        type="color"
-                        aria-label="Top spine color"
-                        value={spineCfg.bgColor}
-                        onChange={(e) => patchSpine({ bgColor: e.target.value })}
-                        className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
-                      />
+                          onClick={() =>
+                            patchSpine({
+                              style: 'tri_blend',
+                              leftColor: spineCfg.rightColor,
+                              rightColor: spineCfg.leftColor,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-100 rounded"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" aria-hidden="true" />
+                          Swap Sides
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchSpine({
+                              style: 'tri_blend',
+                              leftColor: spineCfg.leftColor || spineCfg.bgColor,
+                              middleColor: spineCfg.middleColor || spineCfg.bgColor,
+                              rightColor: spineCfg.rightColor || spineCfg.bgColorEnd,
+                            })
+                          }
+                          className="text-[10px] font-semibold text-blue-700 hover:underline"
+                        >
+                          Edit Back / Middle / Front separately →
+                        </button>
+                      )}
                     </div>
 
-                    {spineCfg.style !== 'solid' && (
-                      <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600">
-                        Bottom Blend
-                        <input
-                          type="color"
-                          aria-label="Bottom spine blend color"
-                          value={spineCfg.bgColorEnd}
-                          onChange={(e) => patchSpine({ bgColorEnd: e.target.value })}
-                          className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                    {spineIsHorizontal ? (
+                      <div className="space-y-2.5">
+                        <div
+                          aria-hidden="true"
+                          style={{ background: spineBgCss }}
+                          className="h-5 w-full rounded-md border border-slate-300/80 shadow-inner"
                         />
-                      </label>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <label className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                            <span className="min-w-0">
+                              <span className="block text-[10.5px] font-semibold text-slate-800">Back Side (Left)</span>
+                              <span className="block font-mono text-[9.5px] text-slate-500 uppercase">{spineCfg.leftColor}</span>
+                            </span>
+                            <input
+                              type="color"
+                              aria-label="Back side (left) spine color"
+                              value={spineCfg.leftColor}
+                              onChange={(e) => patchSpine({ style: 'tri_blend', leftColor: e.target.value })}
+                              className="w-7 h-7 rounded border border-slate-300 bg-white cursor-pointer shrink-0"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                            <span className="min-w-0">
+                              <span className="block text-[10.5px] font-semibold text-slate-800">Middle (Center)</span>
+                              <span className="block font-mono text-[9.5px] text-slate-500 uppercase">{spineCfg.middleColor}</span>
+                            </span>
+                            <input
+                              type="color"
+                              aria-label="Middle spine color"
+                              value={spineCfg.middleColor}
+                              onChange={(e) => patchSpine({ style: 'tri_blend', middleColor: e.target.value })}
+                              className="w-7 h-7 rounded border border-slate-300 bg-white cursor-pointer shrink-0"
+                            />
+                          </label>
+                          <label className="flex items-center justify-between gap-2 bg-white border border-slate-200 rounded-md px-2.5 py-1.5">
+                            <span className="min-w-0">
+                              <span className="block text-[10.5px] font-semibold text-slate-800">Front Side (Right)</span>
+                              <span className="block font-mono text-[9.5px] text-slate-500 uppercase">{spineCfg.rightColor}</span>
+                            </span>
+                            <input
+                              type="color"
+                              aria-label="Front side (right) spine color"
+                              value={spineCfg.rightColor}
+                              onChange={(e) => patchSpine({ style: 'tri_blend', rightColor: e.target.value })}
+                              className="w-7 h-7 rounded border border-slate-300 bg-white cursor-pointer shrink-0"
+                            />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-semibold text-slate-500 mr-0.5">Quick Middle:</span>
+                          {SPINE_BG_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              title={`Set middle to ${sw.label}`}
+                              onClick={() => patchSpine({ style: 'tri_blend', middleColor: sw.hex })}
+                              style={{ backgroundColor: sw.hex }}
+                              className={`w-4.5 h-4.5 rounded-full border transition-transform hover:scale-110 ${
+                                spineCfg.middleColor.toLowerCase() === sw.hex.toLowerCase()
+                                  ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
+                                  : 'border-slate-300'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10.5px] font-semibold text-slate-600 mr-0.5">
+                            {spineCfg.style === 'solid' ? 'Spine Color' : 'Top Color'}
+                          </span>
+                          {SPINE_BG_SWATCHES.map((sw) => (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              title={sw.label}
+                              onClick={() => patchSpine({ bgColor: sw.hex })}
+                              style={{ backgroundColor: sw.hex }}
+                              className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
+                                spineCfg.bgColor.toLowerCase() === sw.hex.toLowerCase()
+                                  ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
+                                  : 'border-slate-300'
+                              }`}
+                            />
+                          ))}
+                          <input
+                            type="color"
+                            aria-label="Top spine color"
+                            value={spineCfg.bgColor}
+                            onChange={(e) => patchSpine({ bgColor: e.target.value })}
+                            className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                          />
+                        </div>
+
+                        {spineCfg.style !== 'solid' && (
+                          <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600">
+                            Bottom Blend
+                            <input
+                              type="color"
+                              aria-label="Bottom spine blend color"
+                              value={spineCfg.bgColorEnd}
+                              onChange={(e) => patchSpine({ bgColorEnd: e.target.value })}
+                              className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                            />
+                          </label>
+                        )}
+                      </div>
                     )}
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10.5px] font-semibold text-slate-600 mr-0.5">Letter Color</span>
-                      {SPINE_TEXT_SWATCHES.map((sw) => (
-                        <button
-                          key={sw.hex}
-                          type="button"
-                          title={sw.label}
-                          onClick={() => patchSpine({ textColor: sw.hex })}
-                          style={{ backgroundColor: sw.hex }}
-                          className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
-                            spineCfg.textColor.toLowerCase() === sw.hex.toLowerCase()
-                              ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
-                              : 'border-slate-300'
-                          }`}
+                    {/* Letter Color & Foil Trim */}
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10.5px] font-semibold text-slate-600 mr-0.5">Letter Color</span>
+                        {SPINE_TEXT_SWATCHES.map((sw) => (
+                          <button
+                            key={sw.hex}
+                            type="button"
+                            title={sw.label}
+                            onClick={() => patchSpine({ textColor: sw.hex })}
+                            style={{ backgroundColor: sw.hex }}
+                            className={`w-5 h-5 rounded-full border transition-transform hover:scale-110 ${
+                              spineCfg.textColor.toLowerCase() === sw.hex.toLowerCase()
+                                ? 'ring-2 ring-blue-600 ring-offset-1 border-white'
+                                : 'border-slate-300'
+                            }`}
+                          />
+                        ))}
+                        <input
+                          type="color"
+                          aria-label="Custom spine text color"
+                          value={spineCfg.textColor}
+                          onChange={(e) => patchSpine({ textColor: e.target.value })}
+                          className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
                         />
-                      ))}
-                      <input
-                        type="color"
-                        aria-label="Custom spine text color"
-                        value={spineCfg.textColor}
-                        onChange={(e) => patchSpine({ textColor: e.target.value })}
-                        className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
-                      />
+                      </div>
+
+                      {spineCfg.showFoilBands && (
+                        <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600">
+                          Foil Trim
+                          <input
+                            type="color"
+                            aria-label="Spine foil trim color"
+                            value={spineCfg.accentColor}
+                            onChange={(e) => patchSpine({ accentColor: e.target.value })}
+                            className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                          />
+                        </label>
+                      )}
                     </div>
-
-                    {spineCfg.style === 'foil_banded' && (
-                      <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600">
-                        Foil Trim
-                        <input
-                          type="color"
-                          aria-label="Spine foil trim color"
-                          value={spineCfg.accentColor}
-                          onChange={(e) => patchSpine({ accentColor: e.target.value })}
-                          className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
-                        />
-                      </label>
-                    )}
                   </div>
                 </div>
               ) : (

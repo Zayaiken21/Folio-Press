@@ -81,19 +81,35 @@ export interface CoverImageLayer extends CoverElementLayout {
 
 export type CoverTextBackdropStyle = 'editorial' | 'glass' | 'scrim' | 'obsidian' | 'none';
 
-export type CoverSpineStyle = 'solid' | 'gradient' | 'silk' | 'foil_banded';
+export type CoverSpineStyle =
+  | 'solid'
+  | 'gradient'
+  | 'silk'
+  | 'foil_banded'
+  | 'tri_blend'
+  | 'cover_match';
 
 export interface CoverSpineState {
   style?: CoverSpineStyle;
   bgColor?: string;
   bgColorEnd?: string;
+  /** Back-cover side edge (left side of spine wrap) */
+  leftColor?: string;
+  /** Center spine panel color (middle of spine wrap) */
+  middleColor?: string;
+  /** Front-cover side edge (right side of spine wrap) */
+  rightColor?: string;
+  /** Show top & bottom metallic foil hairline bands on any spine style */
+  showFoilBands?: boolean;
+  /** Add subtle 3D bookcloth crease sheen across spine edges */
+  sheenEnabled?: boolean;
   accentColor?: string;
   textColor?: string;
   customTitle?: string;
   showAuthor?: boolean;
   showText?: boolean;
   fontFamily?: FontFamilyId;
-  textScale?: number; // 0.6..1.35
+  textScale?: number; // 0.5..2.0
 }
 
 export interface OverlayImageItem {

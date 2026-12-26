@@ -169,7 +169,7 @@ export const SPINE_STYLE_OPTIONS: SpineStyleOption[] = [
     id: 'gradient',
     label: 'Smooth Blend',
     shortLabel: 'Blend',
-    description: 'Seamless vertical gradient from top color to bottom color to match cover art.',
+    description: 'Seamless vertical gradient from top color to bottom color.',
   },
   {
     id: 'silk',
@@ -183,6 +183,18 @@ export const SPINE_STYLE_OPTIONS: SpineStyleOption[] = [
     shortLabel: 'Foil',
     description: 'Rich cloth blend framed by refined top & bottom metallic foil hairline bands.',
   },
+  {
+    id: 'tri_blend',
+    label: '3-Zone Blend',
+    shortLabel: '3-Zone',
+    description: 'Edit Back side, Middle, and Front side of the spine independently.',
+  },
+  {
+    id: 'cover_match',
+    label: 'Auto Cover Match',
+    shortLabel: 'Auto Cover',
+    description: 'Automatically blends your back cover edge, overall cover theme palette, and front cover edge whenever covers change.',
+  },
 ];
 
 export interface SpinePreset {
@@ -191,6 +203,11 @@ export interface SpinePreset {
   style: CoverSpineStyle;
   bgColor: string;
   bgColorEnd: string;
+  leftColor?: string;
+  middleColor?: string;
+  rightColor?: string;
+  showFoilBands?: boolean;
+  sheenEnabled?: boolean;
   accentColor: string;
   textColor: string;
 }
@@ -202,6 +219,11 @@ export const SPINE_LUXURY_PRESETS: SpinePreset[] = [
     style: 'foil_banded',
     bgColor: '#22b8cf',
     bgColorEnd: '#1e3a8a',
+    leftColor: '#0c4a6e',
+    middleColor: '#1e3a8a',
+    rightColor: '#22b8cf',
+    showFoilBands: true,
+    sheenEnabled: true,
     accentColor: '#f5e6c8',
     textColor: '#ffffff',
   },
@@ -211,15 +233,25 @@ export const SPINE_LUXURY_PRESETS: SpinePreset[] = [
     style: 'foil_banded',
     bgColor: '#0f172a',
     bgColorEnd: '#1e1b4b',
+    leftColor: '#090d16',
+    middleColor: '#1e1b4b',
+    rightColor: '#0f172a',
+    showFoilBands: true,
+    sheenEnabled: true,
     accentColor: '#e2c891',
     textColor: '#f5e6c8',
   },
   {
     id: 'iris-rose',
     label: 'Iris → Rose',
-    style: 'silk',
+    style: 'tri_blend',
     bgColor: '#3730a3',
     bgColorEnd: '#9d174d',
+    leftColor: '#1e1b4b',
+    middleColor: '#6d28d9',
+    rightColor: '#be185d',
+    showFoilBands: false,
+    sheenEnabled: true,
     accentColor: '#fbcfe8',
     textColor: '#ffffff',
   },
@@ -229,6 +261,11 @@ export const SPINE_LUXURY_PRESETS: SpinePreset[] = [
     style: 'foil_banded',
     bgColor: '#064e3b',
     bgColorEnd: '#022c22',
+    leftColor: '#022c22',
+    middleColor: '#065f46',
+    rightColor: '#022c22',
+    showFoilBands: true,
+    sheenEnabled: true,
     accentColor: '#e2c891',
     textColor: '#f5e6c8',
   },
@@ -238,16 +275,26 @@ export const SPINE_LUXURY_PRESETS: SpinePreset[] = [
     style: 'foil_banded',
     bgColor: '#7f1d1d',
     bgColorEnd: '#450a0a',
+    leftColor: '#450a0a',
+    middleColor: '#881337',
+    rightColor: '#450a0a',
+    showFoilBands: true,
+    sheenEnabled: true,
     accentColor: '#f5e6c8',
     textColor: '#fffbeb',
   },
   {
     id: 'pearl-slate',
     label: 'Pearl Ink',
-    style: 'silk',
+    style: 'tri_blend',
     bgColor: '#f8fafc',
     bgColorEnd: '#e2e8f0',
-    accentColor: '#94a3b8',
+    leftColor: '#cbd5e1',
+    middleColor: '#f8fafc',
+    rightColor: '#cbd5e1',
+    showFoilBands: false,
+    sheenEnabled: true,
+    accentColor: '#64748b',
     textColor: '#0f172a',
   },
 ];
@@ -272,55 +319,175 @@ export const SPINE_TEXT_SWATCHES: Array<{ hex: string; label: string }> = [
   { hex: '#7c2d12', label: 'Sepia' },
 ];
 
-export function isDarkHex(hex: string): boolean {
+function parseHexRgb(hex: string): [number, number, number] | null {
   const clean = hex.replace('#', '').trim();
-  if (clean.length !== 6) return false;
+  if (clean.length !== 6) return null;
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
-  return r * 0.299 + g * 0.587 + b * 0.114 < 145;
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return null;
+  return [r, g, b];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const toHex = (n: number) =>
+    Math.max(0, Math.min(255, Math.round(n)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function hslToHex(h: number, s: number, l: number): string {
+  const hue2rgb = (p: number, q: number, t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+  if (s === 0) {
+    const v = Math.round(l * 255);
+    return rgbToHex(v, v, v);
+  }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  return rgbToHex(
+    hue2rgb(p, q, h + 1 / 3) * 255,
+    hue2rgb(p, q, h) * 255,
+    hue2rgb(p, q, h - 1 / 3) * 255
+  );
+}
+
+function blendHexColors(hexA: string, hexB: string, t = 0.5): string {
+  const a = parseHexRgb(hexA);
+  const b = parseHexRgb(hexB);
+  if (!a) return hexB;
+  if (!b) return hexA;
+  return rgbToHex(
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t
+  );
+}
+
+export function isDarkHex(hex: string): boolean {
+  const rgb = parseHexRgb(hex);
+  if (!rgb) return false;
+  return rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 < 145;
+}
+
+export function isHorizontalSpineStyle(style: CoverSpineStyle): boolean {
+  return style === 'tri_blend' || style === 'cover_match';
 }
 
 export function resolveSpineConfig(config: BookConfig): Required<CoverSpineState> {
   const s = config.coverDesigner?.spine ?? {};
+  const validStyles: CoverSpineStyle[] = [
+    'solid',
+    'gradient',
+    'silk',
+    'foil_banded',
+    'tri_blend',
+    'cover_match',
+  ];
   const style: CoverSpineStyle =
-    s.style === 'solid' || s.style === 'gradient' || s.style === 'silk' || s.style === 'foil_banded'
+    s.style && validStyles.includes(s.style)
       ? s.style
+      : s.leftColor || s.middleColor || s.rightColor
+      ? 'tri_blend'
       : s.bgColorEnd
       ? 'gradient'
       : 'solid';
   const bg = (s.bgColor || '#0f172a').trim();
   const bgEnd = (s.bgColorEnd || bg).trim();
-  const defaultInk = isDarkHex(bg) || isDarkHex(bgEnd) ? '#f8fafc' : '#0f172a';
+  const middle = (s.middleColor || blendHexColors(bg, bgEnd, 0.5)).trim();
+  const left = (s.leftColor || bg).trim();
+  const right = (s.rightColor || bgEnd).trim();
+  const sheenEnabled =
+    s.sheenEnabled !== undefined
+      ? s.sheenEnabled
+      : style === 'silk' || style === 'foil_banded' || style === 'tri_blend' || style === 'cover_match';
+  const showFoilBands =
+    s.showFoilBands !== undefined ? s.showFoilBands : style === 'foil_banded';
+  const refDark = isHorizontalSpineStyle(style)
+    ? isDarkHex(middle)
+    : isDarkHex(bg) || isDarkHex(bgEnd);
+  const defaultInk = refDark ? '#f8fafc' : '#0f172a';
   const font: FontFamilyId = s.fontFamily ?? config.coverFontFamily ?? 'serif';
   return {
     style,
     bgColor: bg,
     bgColorEnd: bgEnd,
+    leftColor: left,
+    middleColor: middle,
+    rightColor: right,
+    showFoilBands,
+    sheenEnabled,
     accentColor: (s.accentColor || '#e2c891').trim(),
     textColor: (s.textColor || defaultInk).trim(),
     customTitle: s.customTitle ?? '',
     showAuthor: s.showAuthor ?? true,
     showText: s.showText ?? true,
     fontFamily: font,
-    textScale: Math.min(1.35, Math.max(0.6, s.textScale ?? 1)),
+    textScale: Math.min(2, Math.max(0.5, s.textScale ?? 1)),
   };
 }
 
+/**
+ * Single source of truth for spine Title & Author point sizes shared between
+ * CoverAndSpecsView.tsx and pdfExport.ts so the Text Size slider scales visibly
+ * and matches 1:1 between live preview and exported Cover Wrap PDF.
+ */
+export function computeSpineFontSizesPt(
+  spineWIn: number,
+  textScale: number
+): { titlePt: number; authorPt: number; maxAllowedTitlePt: number } {
+  const clampedScale = Math.min(2, Math.max(0.5, textScale || 1));
+  // Baseline fits comfortably at ~42% of physical spine width (clamped sensibly for narrow/thick spines)
+  const baseTitlePt = Math.min(20, Math.max(7.5, spineWIn * 72 * 0.42));
+  // Physical hard ceiling so glyphs never bleed past the spine fold creases (74% of spine height/width)
+  const maxAllowedTitlePt = Math.max(6.5, spineWIn * 72 * 0.72);
+  const titlePt = Math.min(maxAllowedTitlePt, Math.max(4.5, baseTitlePt * clampedScale));
+  const authorPt = titlePt * 0.72;
+  return { titlePt, authorPt, maxAllowedTitlePt };
+}
+
 export function buildSpineBackgroundCss(spine: Required<CoverSpineState>): string {
+  const sheenLayer =
+    'linear-gradient(90deg, rgba(2,6,23,0.22) 0%, rgba(255,255,255,0.08) 18%, rgba(255,255,255,0.02) 50%, rgba(255,255,255,0.08) 82%, rgba(2,6,23,0.22) 100%)';
+
+  if (isHorizontalSpineStyle(spine.style)) {
+    const triLayer = `linear-gradient(90deg, ${spine.leftColor} 0%, ${spine.middleColor} 50%, ${spine.rightColor} 100%)`;
+    return spine.sheenEnabled ? `${sheenLayer}, ${triLayer}` : triLayer;
+  }
+
   const top = spine.bgColor;
   const bot = spine.style === 'solid' ? spine.bgColor : spine.bgColorEnd;
-  if (spine.style === 'silk' || spine.style === 'foil_banded') {
-    return [
-      'linear-gradient(90deg, rgba(2,6,23,0.22) 0%, rgba(255,255,255,0.08) 18%, rgba(255,255,255,0.02) 50%, rgba(255,255,255,0.08) 82%, rgba(2,6,23,0.22) 100%)',
-      `linear-gradient(180deg, ${top} 0%, ${bot} 100%)`,
-    ].join(', ');
+  const baseLayer =
+    spine.style === 'solid' ? top : `linear-gradient(180deg, ${top} 0%, ${bot} 100%)`;
+  if (spine.sheenEnabled) {
+    return `${sheenLayer}, ${baseLayer}`;
   }
-  if (spine.style === 'gradient') {
-    return `linear-gradient(180deg, ${top} 0%, ${bot} 100%)`;
-  }
-  return top;
+  return baseLayer;
 }
 
 export function getSpineDisplayParts(config: BookConfig): { title: string; author: string } {
@@ -335,6 +502,203 @@ export function getSpineDisplayLabel(config: BookConfig): string {
   return author ? `${title}  —  ${author}` : title;
 }
 
+function loadImgForSampling(url: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+function avgImageRect(
+  ctx: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number
+): [number, number, number] {
+  const data = ctx.getImageData(
+    Math.max(0, Math.round(sx)),
+    Math.max(0, Math.round(sy)),
+    Math.max(1, Math.round(sw)),
+    Math.max(1, Math.round(sh))
+  ).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 40) continue;
+    r += data[i];
+    g += data[i + 1];
+    b += data[i + 2];
+    count++;
+  }
+  if (count === 0) return [15, 23, 42];
+  return [r / count, g / count, b / count];
+}
+
+/**
+ * Extracts a harmonious overall color palette from an image (preferring vibrant theme colors
+ * over dull white/black borders so the spine middle feels intentionally designed).
+ */
+function sampleDominantPaletteColor(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number
+): [number, number, number] {
+  const data = ctx.getImageData(0, 0, w, h).data;
+  let vr = 0;
+  let vg = 0;
+  let vb = 0;
+  let vw = 0;
+  let ar = 0;
+  let ag = 0;
+  let ab = 0;
+  let ac = 0;
+
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 80) continue;
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    ar += r;
+    ag += g;
+    ab += b;
+    ac++;
+
+    const [, sat, lum] = rgbToHsl(r, g, b);
+    // Weight pixels that carry genuine hue/theme color while keeping balanced lightness
+    const lumWeight = lum > 0.1 && lum < 0.9 ? 1 : 0.25;
+    const weight = (0.15 + sat * 2.2) * lumWeight;
+    vr += r * weight;
+    vg += g * weight;
+    vb += b * weight;
+    vw += weight;
+  }
+
+  if (vw > 0 && ac > 0) {
+    // 75% vibrant palette theme + 25% overall image mood
+    return [
+      (vr / vw) * 0.75 + (ar / ac) * 0.25,
+      (vg / vw) * 0.75 + (ag / ac) * 0.25,
+      (vb / vw) * 0.75 + (ab / ac) * 0.25,
+    ];
+  }
+  if (ac > 0) return [ar / ac, ag / ac, ab / ac];
+  return [15, 23, 42];
+}
+
+export interface SampledCoverPalette {
+  leftColor: string;
+  middleColor: string;
+  rightColor: string;
+  bgColor: string;
+  bgColorEnd: string;
+  accentColor: string;
+  textColor: string;
+}
+
+/**
+ * Automatically builds a cohesive 3-zone spine color palette from BOTH the Front Cover
+ * and Back Cover images:
+ * - leftColor: kisses the Back Cover's right edge
+ * - middleColor: harmonious blend of both covers' overall theme palettes
+ * - rightColor: kisses the Front Cover's left edge
+ * Also picks high-contrast spine text color & complementary foil accent automatically.
+ */
+export async function sampleCoverPaletteForSpine(
+  frontUrl?: string,
+  backUrl?: string
+): Promise<SampledCoverPalette | null> {
+  if (!frontUrl && !backUrl) return null;
+
+  const [frontImg, backImg] = await Promise.all([
+    frontUrl ? loadImgForSampling(frontUrl) : Promise.resolve(null),
+    backUrl ? loadImgForSampling(backUrl) : Promise.resolve(null),
+  ]);
+  if (!frontImg && !backImg) return null;
+
+  const sampleImg = (img: HTMLImageElement, seamSide: 'left' | 'right') => {
+    const w = 64;
+    const h = 96;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    const stripW = 8;
+    const sx = seamSide === 'left' ? 0 : w - stripW;
+    const seam = avgImageRect(ctx, sx, 4, stripW, h - 8);
+    const top = avgImageRect(ctx, sx, 2, stripW, 18);
+    const bottom = avgImageRect(ctx, sx, h - 20, stripW, 18);
+    const theme = sampleDominantPaletteColor(ctx, w, h);
+    return { seam, top, bottom, theme };
+  };
+
+  try {
+    const f = frontImg ? sampleImg(frontImg, 'left') : null;
+    const b = backImg ? sampleImg(backImg, 'right') : null;
+    if (!f && !b) return null;
+
+    const leftRgb = b ? b.seam : f!.theme;
+    const rightRgb = f ? f.seam : b!.theme;
+
+    const overallThemeRgb: [number, number, number] =
+      f && b
+        ? [
+            (f.theme[0] + b.theme[0]) * 0.5,
+            (f.theme[1] + b.theme[1]) * 0.5,
+            (f.theme[2] + b.theme[2]) * 0.5,
+          ]
+        : (f ?? b)!.theme;
+
+    // Harmonize middle: 65% overall book theme palette + 35% bridge between left & right edges
+    const bridgeRgb: [number, number, number] = [
+      (leftRgb[0] + rightRgb[0]) * 0.5,
+      (leftRgb[1] + rightRgb[1]) * 0.5,
+      (leftRgb[2] + rightRgb[2]) * 0.5,
+    ];
+    const midRgb: [number, number, number] = [
+      overallThemeRgb[0] * 0.65 + bridgeRgb[0] * 0.35,
+      overallThemeRgb[1] * 0.65 + bridgeRgb[1] * 0.35,
+      overallThemeRgb[2] * 0.65 + bridgeRgb[2] * 0.35,
+    ];
+
+    // Keep spine center refined & legible (avoid washed-out muddy midtone)
+    const [mh, ms, ml] = rgbToHsl(midRgb[0], midRgb[1], midRgb[2]);
+    const middleColor = hslToHex(mh, Math.min(0.75, ms * 1.12), Math.min(0.88, Math.max(0.14, ml)));
+    const leftColor = rgbToHex(leftRgb[0], leftRgb[1], leftRgb[2]);
+    const rightColor = rgbToHex(rightRgb[0], rightRgb[1], rightRgb[2]);
+
+    const refTop = (f ?? b)!.top;
+    const refBot = (b ?? f)!.bottom;
+    const bgColor = rgbToHex(refTop[0], refTop[1], refTop[2]);
+    const bgColorEnd = rgbToHex(refBot[0], refBot[1], refBot[2]);
+
+    const darkCenter = isDarkHex(middleColor);
+    const textColor = darkCenter ? '#f8fafc' : '#0f172a';
+    const accentColor = darkCenter
+      ? hslToHex(mh, Math.min(0.45, ms * 0.7), 0.84)
+      : hslToHex(mh, Math.min(0.55, ms * 0.9), 0.28);
+
+    return {
+      leftColor,
+      middleColor,
+      rightColor,
+      bgColor,
+      bgColorEnd,
+      accentColor,
+      textColor,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Samples average top-edge & bottom-edge RGB colors from a cover image so the spine
  * gradient can blend seamlessly into the artwork with one click.
@@ -343,50 +707,28 @@ export async function sampleCoverEdgeGradient(
   imageUrl: string,
   side: 'left' | 'right' = 'left'
 ): Promise<{ top: string; bottom: string; textColor: string } | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const w = 64;
-        const h = 96;
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d');
-        if (!ctx) return resolve(null);
-        ctx.drawImage(img, 0, 0, w, h);
-        const stripW = 8;
-        const sx = side === 'left' ? 1 : w - stripW - 1;
-        const avgSlice = (sy: number, sh: number) => {
-          const data = ctx.getImageData(sx, sy, stripW, sh).data;
-          let r = 0;
-          let g = 0;
-          let b = 0;
-          let count = 0;
-          for (let i = 0; i < data.length; i += 4) {
-            r += data[i];
-            g += data[i + 1];
-            b += data[i + 2];
-            count++;
-          }
-          const toHex = (n: number) =>
-            Math.max(0, Math.min(255, Math.round(n / Math.max(1, count))))
-              .toString(16)
-              .padStart(2, '0');
-          return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-        };
-        const top = avgSlice(2, 16);
-        const bottom = avgSlice(h - 18, 16);
-        const textColor = isDarkHex(top) || isDarkHex(bottom) ? '#f8fafc' : '#0f172a';
-        resolve({ top, bottom, textColor });
-      } catch {
-        resolve(null);
-      }
-    };
-    img.onerror = () => resolve(null);
-    img.src = imageUrl;
-  });
+  const img = await loadImgForSampling(imageUrl);
+  if (!img) return null;
+  try {
+    const w = 64;
+    const h = 96;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, w, h);
+    const stripW = 8;
+    const sx = side === 'left' ? 1 : w - stripW - 1;
+    const topRgb = avgImageRect(ctx, sx, 2, stripW, 16);
+    const botRgb = avgImageRect(ctx, sx, h - 18, stripW, 16);
+    const top = rgbToHex(topRgb[0], topRgb[1], topRgb[2]);
+    const bottom = rgbToHex(botRgb[0], botRgb[1], botRgb[2]);
+    const textColor = isDarkHex(top) || isDarkHex(bottom) ? '#f8fafc' : '#0f172a';
+    return { top, bottom, textColor };
+  } catch {
+    return null;
+  }
 }
 
 /**

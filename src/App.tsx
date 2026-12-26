@@ -60,6 +60,7 @@ import {
 } from './lib/deviceStorage';
 import { exportKdpCoverWrapPdf, exportKdpPdf } from './lib/pdfExport';
 import { enhanceImageFileForPrint } from './lib/imageEnhancer';
+import { sampleCoverPaletteForSpine } from './lib/coverStyle';
 import { sliceStyleRanges } from './lib/inlineText';
 import type { PromptPackResult } from './lib/promptGenerator';
 
@@ -594,8 +595,39 @@ export default function App() {
   const applyCoverImageFile = async (side: 'front' | 'back', file: File) => {
     const parsed = await readImageFile(file);
     if (!parsed) return;
+    const prevDesign = activeDraft?.config.coverDesigner ?? {};
+    const nextFrontUrl =
+      side === 'front'
+        ? parsed.dataUrl
+        : prevDesign.frontImage?.url === ''
+        ? undefined
+        : prevDesign.frontImage?.url ?? activeDraft?.config.coverImageUrl;
+    const nextBackUrl =
+      side === 'back'
+        ? parsed.dataUrl
+        : prevDesign.backImage?.url === ''
+        ? undefined
+        : prevDesign.backImage?.url;
+    const shouldAutoSampleSpine = prevDesign.spine?.style === 'cover_match';
+    const sampledSpine = shouldAutoSampleSpine
+      ? await sampleCoverPaletteForSpine(nextFrontUrl, nextBackUrl)
+      : null;
+
     updateActiveDraft((d) => {
-      const prevDesign = d.config.coverDesigner ?? {};
+      const curDesign = d.config.coverDesigner ?? {};
+      const nextSpine = sampledSpine
+        ? {
+            ...curDesign.spine,
+            style: 'cover_match' as const,
+            leftColor: sampledSpine.leftColor,
+            middleColor: sampledSpine.middleColor,
+            rightColor: sampledSpine.rightColor,
+            bgColor: sampledSpine.bgColor,
+            bgColorEnd: sampledSpine.bgColorEnd,
+            accentColor: sampledSpine.accentColor,
+            textColor: sampledSpine.textColor,
+          }
+        : curDesign.spine;
       if (side === 'front') {
         return {
           ...d,
@@ -603,7 +635,8 @@ export default function App() {
             ...d.config,
             coverImageUrl: parsed.dataUrl,
             coverDesigner: {
-              ...prevDesign,
+              ...curDesign,
+              ...(nextSpine ? { spine: nextSpine } : {}),
               frontImage: {
                 x: 50,
                 y: 50,
@@ -620,7 +653,8 @@ export default function App() {
         config: {
           ...d.config,
           coverDesigner: {
-            ...prevDesign,
+            ...curDesign,
+            ...(nextSpine ? { spine: nextSpine } : {}),
             backImage: {
               x: 50,
               y: 50,
@@ -636,8 +670,8 @@ export default function App() {
       kind: 'success',
       text:
         side === 'front'
-          ? 'Placed full-size artwork on the Front Cover.'
-          : 'Placed full-size artwork on the Back Cover.',
+          ? `Placed full-size artwork on the Front Cover${sampledSpine ? ' and auto-matched the spine palette' : ''}.`
+          : `Placed full-size artwork on the Back Cover${sampledSpine ? ' and auto-matched the spine palette' : ''}.`,
     });
   };
 

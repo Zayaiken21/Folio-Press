@@ -13,8 +13,11 @@ import {
 import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
 import {
   analyzeDuplicatePages,
+  applyChapterModeToBlocks,
   buildBookPagesFromPdf,
+  getPdfContentKindLabel,
   parsePdfFile,
+  type PdfChapterMode,
   type PdfImportLayoutMode,
   type PdfImportParseResult,
 } from '../lib/pdfImport';
@@ -51,7 +54,11 @@ export function ImportPdfModal({
   const [isParsing, setIsParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [parsed, setParsed] = useState<PdfImportParseResult | null>(null);
-  const [layoutMode, setLayoutMode] = useState<PdfImportLayoutMode>('standard');
+  const [layoutMode, setLayoutMode] = useState<PdfImportLayoutMode>(
+    config.formatType === 'kids_story' ? 'words_and_illustration' : 'standard'
+  );
+  const [chapterMode, setChapterMode] = useState<PdfChapterMode>('single_chapter');
+  const [chapterTitle, setChapterTitle] = useState('');
   const [destination, setDestination] = useState<PdfImportDestination>('append');
   const [stripTemplates, setStripTemplates] = useState(true);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
@@ -70,10 +77,21 @@ export function ImportPdfModal({
     };
   }, [open, onClose]);
 
+  const chapterPreview = useMemo(() => {
+    if (!parsed) return null;
+    return applyChapterModeToBlocks(parsed.blocks, chapterMode, {
+      chapterTitleOverride: chapterTitle,
+    });
+  }, [parsed, chapterMode, chapterTitle]);
+
   const rawPreviewPages = useMemo(() => {
     if (!parsed) return [];
-    return buildBookPagesFromPdf(parsed.blocks, config, metrics, layoutMode);
-  }, [parsed, config, metrics, layoutMode]);
+    return buildBookPagesFromPdf(parsed.blocks, config, metrics, layoutMode, {
+      chapterMode,
+      chapterTitleOverride: chapterTitle,
+      contentKind: parsed.detectedContentKind,
+    });
+  }, [parsed, config, metrics, layoutMode, chapterMode, chapterTitle]);
 
   const dupAnalysis = useMemo(() => {
     if (!parsed || rawPreviewPages.length === 0) {
@@ -106,8 +124,19 @@ export function ImportPdfModal({
         );
         setParsed(null);
       } else {
+        const nextLayoutMode: PdfImportLayoutMode =
+          config.formatType === 'kids_story' ? 'words_and_illustration' : 'standard';
+        const nextChapterMode: PdfChapterMode = 'single_chapter';
+        const nextChapterTitle = result.suggestedChapterTitle || '';
         setParsed(result);
-        const testPages = buildBookPagesFromPdf(result.blocks, config, metrics, layoutMode);
+        setLayoutMode(nextLayoutMode);
+        setChapterMode(nextChapterMode);
+        setChapterTitle(nextChapterTitle);
+        const testPages = buildBookPagesFromPdf(result.blocks, config, metrics, nextLayoutMode, {
+          chapterMode: nextChapterMode,
+          chapterTitleOverride: nextChapterTitle,
+          contentKind: result.detectedContentKind,
+        });
         const analysis = analyzeDuplicatePages(testPages, existingPages);
         if (analysis.duplicateCount > 0 && analysis.uniquePages.length > 0) {
           setSkipDuplicates(true);
@@ -156,6 +185,8 @@ export function ImportPdfModal({
         destination !== 'replace' && skipDuplicates ? dupAnalysis.duplicateCount : 0,
     });
     setParsed(null);
+    setChapterMode('single_chapter');
+    setChapterTitle('');
     lastFileRef.current = null;
     setError(null);
     onClose();
@@ -163,6 +194,13 @@ export function ImportPdfModal({
 
   const cleanedNoiseTotal =
     (parsed?.templatePagesRemoved ?? 0) + (parsed?.runningHeadersRemoved ?? 0);
+  const bookFormatLabel =
+    config.formatType === 'kids_cutout'
+      ? 'Kids Cutout'
+      : config.formatType === 'kids_story'
+      ? 'Kids Story'
+      : 'Regular Book';
+  const chapterCount = chapterPreview?.chapterHeadings.length ?? 0;
 
   return createPortal(
     <div
@@ -184,12 +222,12 @@ export function ImportPdfModal({
               </h2>
               <InfoTip
                 title="How Smart PDF Import Works"
-                description="Automatically skips duplicate pages you already wrote, removes blank or NOTES template pages, strips repeated running headers, and keeps bold sentence starts inside paragraphs instead of creating fake chapters."
-                example="If you already finished Chapters 1–2 manually, choose 'Resume where I left off' to bring in only Chapter 3 onward."
+                description="Treats each uploaded PDF as 1 chapter by default so bold headings and sentence starts stay cleanly on-page instead of creating extra chapters. Automatically adapts fonts, spacing, and cutout safe areas to your book format and detected PDF type."
+                example="Upload a guide, workbook, craft sheet, or story one chapter at a time and switch to Multi-Chapter only when a single PDF contains multiple real chapters."
               />
             </div>
             <p className="text-[11px] text-slate-600 mt-0.5">
-              Detects duplicates, strips templates, and spots real chapters vs. bold sentence starts.
+              Imports 1 chapter at a time by default &amp; auto-formats stories, guides, workbooks, and activities.
             </p>
           </div>
           <button
@@ -248,8 +286,21 @@ export function ImportPdfModal({
             </p>
           )}
 
-          {parsed && (
+          {parsed && chapterPreview && (
             <div className="space-y-3">
+              {/* Auto-Format Detection Banner */}
+              <div className="rounded-lg bg-indigo-50/75 border border-indigo-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-1.5 text-indigo-950 font-medium">
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" aria-hidden="true" />
+                  <span>
+                    Auto-formatted for <strong className="font-semibold">{bookFormatLabel}</strong>
+                  </span>
+                </div>
+                <span className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 font-semibold text-[10.5px]">
+                  {getPdfContentKindLabel(parsed.detectedContentKind)}
+                </span>
+              </div>
+
               {/* Summary Metrics */}
               <div className="rounded-lg bg-gradient-to-br from-slate-50 via-white to-sky-50/60 border border-slate-200 p-3 space-y-2.5">
                 <div className="grid grid-cols-4 gap-2 text-center">
@@ -261,9 +312,11 @@ export function ImportPdfModal({
                   </div>
                   <div>
                     <p className="font-mono text-sm font-bold text-indigo-700 tabular-nums">
-                      {parsed.boldHeadings.length}
+                      {chapterCount}
                     </p>
-                    <p className="text-[10px] text-slate-500">Chapters</p>
+                    <p className="text-[10px] text-slate-500">
+                      {chapterCount === 1 ? 'Chapter' : 'Chapters'}
+                    </p>
                   </div>
                   <div>
                     <p
@@ -284,7 +337,10 @@ export function ImportPdfModal({
                 </div>
 
                 {/* Smart Cleanup Insights */}
-                {(cleanedNoiseTotal > 0 || parsed.inlineBoldLeadInsKept > 0 || parsed.subheadings.length > 0) && (
+                {(cleanedNoiseTotal > 0 ||
+                  parsed.inlineBoldLeadInsKept > 0 ||
+                  parsed.subheadings.length > 0 ||
+                  chapterPreview.demotedToSubheading > 0) && (
                   <div className="pt-2 border-t border-slate-200/80 flex flex-wrap gap-1.5 text-[10.5px]">
                     {parsed.templatePagesRemoved > 0 && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium">
@@ -303,6 +359,11 @@ export function ImportPdfModal({
                         {parsed.inlineBoldLeadInsKept} bold sentence {parsed.inlineBoldLeadInsKept === 1 ? 'start' : 'starts'} kept inline
                       </span>
                     )}
+                    {chapterPreview.demotedToSubheading > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violet-50 border border-violet-200 text-violet-800 font-medium">
+                        {chapterPreview.demotedToSubheading} bold section {chapterPreview.demotedToSubheading === 1 ? 'heading' : 'headings'} kept on-page
+                      </span>
+                    )}
                     {parsed.subheadings.length > 0 && (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
                         {parsed.subheadings.length} subheadings kept on-page
@@ -311,20 +372,79 @@ export function ImportPdfModal({
                   </div>
                 )}
 
-                {parsed.boldHeadings.length > 0 ? (
+                {chapterPreview.chapterHeadings.length > 0 ? (
                   <div className="pt-1.5 border-t border-slate-200/80">
                     <p className="text-[10px] font-semibold text-slate-600 mb-0.5">
-                      True chapters detected (starts a new page &amp; updates Contents):
+                      {chapterMode === 'single_chapter'
+                        ? 'Single chapter opener (updates Contents once):'
+                        : 'Chapters detected (each starts a new page & updates Contents):'}
                     </p>
                     <p className="text-[11px] text-slate-800 line-clamp-2">
-                      {parsed.boldHeadings.slice(0, 6).join(' · ')}
-                      {parsed.boldHeadings.length > 6 ? ` (+${parsed.boldHeadings.length - 6} more)` : ''}
+                      {chapterPreview.chapterHeadings.slice(0, 6).join(' · ')}
+                      {chapterPreview.chapterHeadings.length > 6
+                        ? ` (+${chapterPreview.chapterHeadings.length - 6} more)`
+                        : ''}
                     </p>
                   </div>
                 ) : (
                   <p className="text-[10.5px] text-slate-500 pt-1.5 border-t border-slate-200/80">
-                    No separate chapter headings detected — bold lead-ins and subheadings stay neatly inside the story flow without forcing blank page breaks.
+                    No new chapter heading added — bold text and subheadings stay neatly inside the page flow without forcing blank page breaks.
                   </p>
+                )}
+              </div>
+
+              {/* Chapter Mode Control */}
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-800">
+                    Chapter Mode
+                  </span>
+                  <InfoTip
+                    title="1 Chapter vs. Multiple Chapters"
+                    description="Keep 1 Chapter (default) when uploading one chapter PDF at a time so bold section titles never split your upload into fake chapters. Switch to Split multiple chapters only for full multi-chapter manuscripts."
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-md">
+                  <button
+                    type="button"
+                    onClick={() => setChapterMode('single_chapter')}
+                    className={`py-1.5 px-2 text-[10.5px] font-semibold rounded transition-colors ${
+                      chapterMode === 'single_chapter'
+                        ? 'bg-white text-indigo-800 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    1 Chapter (default)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChapterMode('multi_chapter')}
+                    className={`py-1.5 px-2 text-[10.5px] font-semibold rounded transition-colors ${
+                      chapterMode === 'multi_chapter'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600'
+                    }`}
+                  >
+                    Split multiple chapters
+                  </button>
+                </div>
+                {chapterMode === 'single_chapter' && (
+                  <div className="pt-0.5">
+                    <label
+                      htmlFor="pdf-chapter-title"
+                      className="block text-[10.5px] font-medium text-slate-600 mb-1"
+                    >
+                      Chapter Title
+                    </label>
+                    <input
+                      id="pdf-chapter-title"
+                      type="text"
+                      value={chapterTitle}
+                      onChange={(e) => setChapterTitle(e.target.value)}
+                      placeholder="Leave blank to continue without a new chapter header"
+                      className="w-full px-2.5 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
+                    />
+                  </div>
                 )}
               </div>
 

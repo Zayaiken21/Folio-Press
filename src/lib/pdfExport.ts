@@ -3,6 +3,7 @@ import {
   computeCoverGeometry,
   computeCoverImageBox,
   type BookConfig,
+  type CoverSpineStyle,
   type CoverTextBackdropStyle,
   type CutLineStyle,
   type CutLineWeight,
@@ -27,12 +28,15 @@ import {
   type RenderedSpreadPage,
 } from './bookModel';
 import {
+  computeSpineFontSizesPt,
   formatTocPageLabel,
   getCoverBackdropMeta,
   getSpineDisplayParts,
+  isHorizontalSpineStyle,
   parseChapterEyebrow,
   resolveCoverBackdrop,
   resolveSpineConfig,
+  sampleCoverPaletteForSpine,
   wrapBalancedLines,
 } from './coverStyle';
 import {
@@ -735,9 +739,14 @@ function renderLuxurySpineStripPng(opts: {
   spineWIn: number;
   contentYIn: number;
   contentHIn: number;
-  style: 'solid' | 'gradient' | 'silk' | 'foil_banded';
+  style: CoverSpineStyle;
   bgColor: string;
   bgColorEnd: string;
+  leftColor: string;
+  middleColor: string;
+  rightColor: string;
+  showFoilBands: boolean;
+  sheenEnabled: boolean;
   accentColor: string;
   dpi?: number;
 }): { dataUrl: string; wIn: number; hIn: number } | null {
@@ -750,8 +759,15 @@ function renderLuxurySpineStripPng(opts: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Base vertical gradient (seamless top-to-bottom across full bleed + hinges)
-  if (opts.style === 'solid') {
+  // Base fill: 3-zone horizontal blend (Back side -> Middle -> Front side) OR vertical top -> bottom
+  if (isHorizontalSpineStyle(opts.style)) {
+    const hg = ctx.createLinearGradient(0, 0, wPx, 0);
+    hg.addColorStop(0, opts.leftColor || opts.bgColor);
+    hg.addColorStop(0.5, opts.middleColor || opts.bgColor);
+    hg.addColorStop(1, opts.rightColor || opts.bgColorEnd || opts.bgColor);
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, 0, wPx, hPx);
+  } else if (opts.style === 'solid') {
     ctx.fillStyle = opts.bgColor;
     ctx.fillRect(0, 0, wPx, hPx);
   } else {
@@ -762,8 +778,8 @@ function renderLuxurySpineStripPng(opts: {
     ctx.fillRect(0, 0, wPx, hPx);
   }
 
-  // Bookcloth crease sheen shading for 'silk' and 'foil_banded'
-  if (opts.style === 'silk' || opts.style === 'foil_banded') {
+  // Bookcloth crease sheen shading
+  if (opts.sheenEnabled) {
     const hg = ctx.createLinearGradient(0, 0, wPx, 0);
     hg.addColorStop(0, 'rgba(2, 6, 23, 0.24)');
     hg.addColorStop(0.18, 'rgba(255, 255, 255, 0.09)');
@@ -775,7 +791,7 @@ function renderLuxurySpineStripPng(opts: {
   }
 
   // Refined metallic foil hairline bands top & bottom on the actual spine panel
-  if (opts.style === 'foil_banded') {
+  if (opts.showFoilBands) {
     const spLeft = Math.round(opts.spineOffsetXIn * dpi);
     const spRight = Math.round((opts.spineOffsetXIn + opts.spineWIn) * dpi);
     const spWidth = Math.max(8, spRight - spLeft);
@@ -809,7 +825,8 @@ function renderLuxurySpineStripPng(opts: {
 
 /**
  * Renders transparent rotated 300 DPI spine typography with separate Title & Author
- * hierarchy so it prints razor-sharp over any spine finish with zero box seams.
+ * hierarchy using shared computeSpineFontSizesPt so textScale (50%–200%) visibly scales
+ * in BOTH the live preview and exported PDF without canvas padding cancelling it out.
  */
 function renderVerticalSpineTextPng(
   title: string,
@@ -817,6 +834,7 @@ function renderVerticalSpineTextPng(
   fontCss: string,
   textColor: string,
   accentColor: string,
+  spineWIn: number,
   textScale = 1,
   maxLengthIn = 7.2,
   dpi = 300
@@ -825,13 +843,12 @@ function renderVerticalSpineTextPng(
   const cleanAuthor = author.trim();
   if (!cleanTitle && !cleanAuthor) return null;
 
-  const titlePt = 11.5 * Math.min(1.35, Math.max(0.6, textScale));
-  const authorPt = titlePt * 0.78;
+  const { titlePt, authorPt } = computeSpineFontSizesPt(spineWIn, textScale);
   const titlePx = (titlePt / 72) * dpi;
   const authorPx = (authorPt / 72) * dpi;
-  const gapPx = cleanAuthor ? Math.round(0.28 * dpi) : 0;
-  const sepPx = cleanAuthor ? Math.round(0.18 * dpi) : 0;
-  const padAlong = Math.round(0.2 * dpi);
+  const gapPx = cleanAuthor ? Math.round(Math.max(0.18, titlePt * 0.022) * dpi) : 0;
+  const sepPx = cleanAuthor ? Math.round(Math.max(0.12, titlePt * 0.014) * dpi) : 0;
+  const padAlong = Math.round(0.16 * dpi);
 
   const measure = document.createElement('canvas');
   const mctx = measure.getContext('2d');
@@ -840,13 +857,34 @@ function renderVerticalSpineTextPng(
   const authorFont = `500 ${authorPx}px ${fontCss}`;
 
   mctx.font = titleFont;
-  const titleW = cleanTitle ? Math.ceil(mctx.measureText(cleanTitle).width) : 0;
+  const titleMetrics = cleanTitle ? mctx.measureText(cleanTitle) : null;
+  const titleW = titleMetrics ? Math.ceil(titleMetrics.width) : 0;
+  const titleGlyphH = titleMetrics
+    ? Math.ceil(
+        (titleMetrics.actualBoundingBoxAscent || titlePx * 0.74) +
+          (titleMetrics.actualBoundingBoxDescent || titlePx * 0.22)
+      )
+    : Math.ceil(titlePx * 0.96);
+
   mctx.font = authorFont;
-  const authorW = cleanAuthor ? Math.ceil(mctx.measureText(cleanAuthor.toUpperCase()).width * 1.08) : 0;
+  const authorW = cleanAuthor ? Math.ceil(mctx.measureText(cleanAuthor.toUpperCase()).width * 1.09) : 0;
 
   const contentLen = titleW + (cleanAuthor ? gapPx + sepPx + authorW : 0);
-  const length = Math.min(Math.round(maxLengthIn * dpi), Math.max(contentLen + padAlong * 2, Math.round(1.6 * dpi)));
-  const thickness = Math.max(48, Math.round(titlePx * 2.05));
+  const maxLenPx = Math.round(maxLengthIn * dpi);
+  const maxSpineThicknessPx = Math.max(24, Math.round(spineWIn * 0.86 * dpi));
+
+  // If the text is longer than the spine allows, gently shrink only enough to fit lengthwise
+  const fitAlongScale = contentLen > maxLenPx - padAlong * 2 && contentLen > 0
+    ? (maxLenPx - padAlong * 2) / contentLen
+    : 1;
+
+  // Tight canvas thickness matching actual glyph height so PDF placement NEVER cancels out textScale!
+  const desiredThickness = Math.max(
+    28,
+    Math.ceil(titleGlyphH * fitAlongScale * 1.24 + 8)
+  );
+  const thickness = Math.min(maxSpineThicknessPx, desiredThickness);
+  const length = Math.min(maxLenPx, Math.max(Math.ceil(contentLen * fitAlongScale) + padAlong * 2, Math.round(1.4 * dpi)));
 
   const canvas = document.createElement('canvas');
   canvas.width = thickness;
@@ -859,11 +897,7 @@ function renderVerticalSpineTextPng(
   ctx.rotate(Math.PI / 2);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-
-  // Draw crisp vertical lockup centered inside the spine
-  const totalW = Math.min(length - padAlong * 2, contentLen);
-  const scaleX = contentLen > totalW && contentLen > 0 ? totalW / contentLen : 1;
-  ctx.scale(scaleX, scaleX);
+  ctx.scale(fitAlongScale, fitAlongScale);
 
   const startX = -contentLen / 2;
   if (cleanTitle) {
@@ -877,7 +911,7 @@ function renderVerticalSpineTextPng(
     ctx.save();
     ctx.fillStyle = accentColor || textColor;
     ctx.globalAlpha = 0.85;
-    const d = Math.max(3, titlePx * 0.16);
+    const d = Math.max(2.5, titlePx * 0.16);
     ctx.beginPath();
     ctx.moveTo(diamondX, -d);
     ctx.lineTo(diamondX + d, 0);
@@ -889,7 +923,7 @@ function renderVerticalSpineTextPng(
 
     ctx.font = authorFont;
     ctx.fillStyle = textColor;
-    ctx.globalAlpha = 0.9;
+    ctx.globalAlpha = 0.92;
     ctx.fillText(cleanAuthor.toUpperCase(), startX + titleW + gapPx + sepPx + authorW / 2, 0);
   }
   ctx.restore();
@@ -2827,12 +2861,33 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // --- SPINE + HARDCOVER HINGES (full-bleed seamless cloth/gradient/silk/foil finish + crisp title/author) ---
+  // --- SPINE + HARDCOVER HINGES (full-bleed seamless cloth/gradient/silk/3-zone/auto-cover finish + crisp title/author) ---
+  const frontImgLayerForPalette = design.frontImage ?? { x: 50, y: 50, scale: 1, fit: 'cover' as const };
+  const resolvedFrontUrlForPalette =
+    frontImgLayerForPalette.url === '' ? undefined : frontImgLayerForPalette.url ?? options.frontImageUrl;
+
+  let activeSpine = spineCfg;
+  if (spineCfg.style === 'cover_match' && (resolvedFrontUrlForPalette || resolvedBackUrl)) {
+    const sampled = await sampleCoverPaletteForSpine(resolvedFrontUrlForPalette, resolvedBackUrl);
+    if (sampled) {
+      activeSpine = {
+        ...spineCfg,
+        leftColor: sampled.leftColor,
+        middleColor: sampled.middleColor,
+        rightColor: sampled.rightColor,
+        bgColor: sampled.bgColor,
+        bgColorEnd: sampled.bgColorEnd,
+        accentColor: design.spine?.accentColor ? spineCfg.accentColor : sampled.accentColor,
+        textColor: design.spine?.textColor ? spineCfg.textColor : sampled.textColor,
+      };
+    }
+  }
+
   const seamStartX = Math.max(0, backX + panelW - 0.012);
   const seamEndX = Math.min(wrapW, frontX + 0.012);
   const stripWIn = Math.max(spineW, seamEndX - seamStartX);
   const isPlainWhiteSpine =
-    spineCfg.style === 'solid' && spineCfg.bgColor.trim().toLowerCase() === '#ffffff';
+    activeSpine.style === 'solid' && activeSpine.bgColor.trim().toLowerCase() === '#ffffff';
 
   if (!isPlainWhiteSpine) {
     const spineStripPng = renderLuxurySpineStripPng({
@@ -2842,10 +2897,15 @@ export async function exportKdpCoverWrapPdf(
       spineWIn: spineW,
       contentYIn: contentY,
       contentHIn: contentH,
-      style: spineCfg.style,
-      bgColor: spineCfg.bgColor,
-      bgColorEnd: spineCfg.bgColorEnd,
-      accentColor: spineCfg.accentColor,
+      style: activeSpine.style,
+      bgColor: activeSpine.bgColor,
+      bgColorEnd: activeSpine.bgColorEnd,
+      leftColor: activeSpine.leftColor,
+      middleColor: activeSpine.middleColor,
+      rightColor: activeSpine.rightColor,
+      showFoilBands: activeSpine.showFoilBands,
+      sheenEnabled: activeSpine.sheenEnabled,
+      accentColor: activeSpine.accentColor,
       dpi: 300,
     });
     if (spineStripPng) {
@@ -2860,7 +2920,7 @@ export async function exportKdpCoverWrapPdf(
         'FAST'
       );
     } else {
-      const [spR, spG, spB] = hexToRgb(spineCfg.bgColor);
+      const [spR, spG, spB] = hexToRgb(activeSpine.middleColor || activeSpine.bgColor);
       pdf.setFillColor(spR, spG, spB);
       pdf.rect(seamStartX, 0, stripWIn, wrapH, 'F');
     }
@@ -2868,26 +2928,27 @@ export async function exportKdpCoverWrapPdf(
 
   const effectivePages = options.pageCountOverride ?? metrics.evenSpinePageCount;
   const allowSpineText =
-    spineCfg.showText !== false &&
+    activeSpine.showText !== false &&
     spineW >= 0.24 &&
     (effectivePages >= 79 || (config.binding === 'hardcover' && spineW >= 0.3));
 
   if (allowSpineText) {
     const parts = getSpineDisplayParts(config);
-    const spineFontCss = getCssFontFamily(spineCfg.fontFamily);
-    const maxSpineTextH = Math.max(1.2, contentH - (spineCfg.style === 'foil_banded' ? 1.55 : 1.05));
+    const spineFontCss = getCssFontFamily(activeSpine.fontFamily);
+    const maxSpineTextH = Math.max(1.2, contentH - (activeSpine.showFoilBands ? 1.55 : 1.05));
     const spinePng = renderVerticalSpineTextPng(
       parts.title,
       parts.author,
       spineFontCss,
-      spineCfg.textColor,
-      spineCfg.accentColor,
-      spineCfg.textScale,
+      activeSpine.textColor,
+      activeSpine.accentColor,
+      spineW,
+      activeSpine.textScale,
       maxSpineTextH,
       300
     );
     if (spinePng) {
-      const scaleK = Math.min(1, maxSpineTextH / spinePng.hIn, (spineW * 0.82) / spinePng.wIn);
+      const scaleK = Math.min(1, maxSpineTextH / spinePng.hIn, (spineW * 0.9) / spinePng.wIn);
       const drawW = spinePng.wIn * scaleK;
       const drawH = spinePng.hIn * scaleK;
       pdf.addImage(
