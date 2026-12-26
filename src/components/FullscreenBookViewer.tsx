@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type TouchEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   BookOpen,
   ChevronLeft,
@@ -7,6 +16,7 @@ import {
   Eye,
   EyeOff,
   Maximize2,
+  RotateCcw,
   Square,
   X,
   ZoomIn,
@@ -33,6 +43,25 @@ interface FullscreenBookViewerProps {
   onClose: () => void;
 }
 
+const MIN_ZOOM = 0.75;
+const MAX_ZOOM = 4.0;
+const DOUBLE_TAP_ZOOM = 2.25;
+
+function clampZoom(z: number): number {
+  return Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z)) * 100) / 100;
+}
+
+function touchDistance(a: { clientX: number; clientY: number }, b: { clientX: number; clientY: number }): number {
+  return Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+}
+
+function touchMidpoint(
+  a: { clientX: number; clientY: number },
+  b: { clientX: number; clientY: number }
+): { x: number; y: number } {
+  return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+}
+
 export function FullscreenBookViewer({
   open,
   config,
@@ -47,34 +76,66 @@ export function FullscreenBookViewer({
 }: FullscreenBookViewerProps) {
   const [viewMode, setViewMode] = useState<'single' | 'spread'>(initialViewMode);
   const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showGuides, setShowGuides] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
-  const [isSwiping, setIsSwiping] = useState(false);
+  const [isGesturing, setIsGesturing] = useState(false);
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 960, h: 640 });
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const touchStartRef = useRef<{ x: number; y: number; t: number; locked: 'x' | 'y' | null } | null>(null);
+  const touchSwipeRef = useRef<{ x: number; y: number; t: number; locked: 'x' | 'y' | null } | null>(null);
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    startMidX: number;
+    startMidY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const touchPanRef = useRef<{
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const mousePanRef = useRef<{
+    startX: number;
+    startY: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const lastTapRef = useRef<{ t: number; x: number; y: number }>({ t: 0, x: 0, y: 0 });
 
-  // Sync viewMode & reset zoom cleanly each time viewer opens
+  // Always keep latest zoom/pan accessible inside native event listeners
+  const zoomRef = useRef(zoom);
+  const panRef = useRef(pan);
+  zoomRef.current = zoom;
+  panRef.current = pan;
+
+  // Reset viewer cleanly each time popup opens
   useEffect(() => {
     if (!open) return;
     setViewMode(initialViewMode);
     setZoom(1);
+    setPan({ x: 0, y: 0 });
     setSwipeOffsetX(0);
-    setIsSwiping(false);
+    setIsGesturing(false);
   }, [open, initialViewMode]);
 
-  // Lock background page scroll while reading full screen
+  // Lock background page scroll while popup is open
   useEffect(() => {
     if (!open || typeof document === 'undefined') return;
     const prevOverflow = document.body.style.overflow;
+    const prevOverscroll = document.body.style.overscrollBehavior;
     document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
     return () => {
       document.body.style.overflow = prevOverflow;
+      document.body.style.overscrollBehavior = prevOverscroll;
     };
   }, [open]);
 
-  // Measure live viewer stage so pages auto-fit HUGE & crystal clear without zooming on every screen
+  // Measure live stage so pages auto-fit HUGE & readable without needing to zoom
   useEffect(() => {
     if (!open) return;
     const el = stageRef.current;
@@ -82,7 +143,7 @@ export function FullscreenBookViewer({
     const update = () => {
       setStageSize({
         w: Math.max(260, el.clientWidth),
-        h: Math.max(260, el.clientHeight),
+        h: Math.max(240, el.clientHeight),
       });
     };
     update();
@@ -113,11 +174,57 @@ export function FullscreenBookViewer({
     return { left: sequence[safeIndex - 1] ?? null, right: currentPage };
   }, [config.readingDirection, currentPage, safeIndex, sequence, viewMode]);
 
-  const handleSetViewMode = (mode: 'single' | 'spread') => {
-    setViewMode(mode);
+  const isCompact = stageSize.w < 640;
+  const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
+  const availW = Math.max(220, stageSize.w - (isCompact ? 16 : 96));
+  const availH = Math.max(200, stageSize.h - (isCompact ? 20 : 32));
+  const perSheetMaxW = viewMode === 'spread' ? (availW - 8) / 2 : availW;
+  const baseWidthPx = Math.max(120, Math.min(perSheetMaxW, availH * sheetAspect));
+  const baseHeightPx = (metrics.pdfHeight / metrics.pdfWidth) * baseWidthPx;
+  const contentW = viewMode === 'spread' ? baseWidthPx * 2 + 2 : baseWidthPx;
+  const contentH = baseHeightPx;
+
+  const clampPan = useCallback(
+    (x: number, y: number, z: number) => {
+      if (z <= 1.01) return { x: 0, y: 0 };
+      const maxX = Math.max(120, ((contentW * z - stageSize.w) / 2) + 120);
+      const maxY = Math.max(120, ((contentH * z - stageSize.h) / 2) + 120);
+      return {
+        x: Math.max(-maxX, Math.min(maxX, x)),
+        y: Math.max(-maxY, Math.min(maxY, y)),
+      };
+    },
+    [contentW, contentH, stageSize.w, stageSize.h]
+  );
+
+  const applyZoom = useCallback(
+    (nextZoom: number, resetPanIfFit = true) => {
+      const clamped = clampZoom(nextZoom);
+      setZoom(clamped);
+      if (clamped <= 1.02 && resetPanIfFit) {
+        setPan({ x: 0, y: 0 });
+      } else {
+        setPan((prev) => clampPan(prev.x, prev.y, clamped));
+      }
+    },
+    [clampPan]
+  );
+
+  const handleResetView = useCallback(() => {
     setZoom(1);
-    onChangeViewMode?.(mode);
-  };
+    setPan({ x: 0, y: 0 });
+    setSwipeOffsetX(0);
+  }, []);
+
+  const handleSetViewMode = useCallback(
+    (mode: 'single' | 'spread') => {
+      setViewMode(mode);
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      onChangeViewMode?.(mode);
+    },
+    [onChangeViewMode]
+  );
 
   const canStepPrev = safeIndex > 0 && sequence.length > 0;
   const canStepNext =
@@ -128,36 +235,60 @@ export function FullscreenBookViewer({
       ? sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber) < sequence.length - 1
       : safeIndex < sequence.length - 1);
 
-  const handleStep = (dir: -1 | 1) => {
-    if (sequence.length === 0) return;
-    if (viewMode === 'single') {
-      const next = Math.min(Math.max(safeIndex + dir, 0), sequence.length - 1);
-      onSelectPageIndex(next);
-      return;
-    }
-    if (dir === 1) {
-      if (safeIndex === 0) {
-        onSelectPageIndex(Math.min(1, sequence.length - 1));
+  const handleStep = useCallback(
+    (dir: -1 | 1) => {
+      if (sequence.length === 0) return;
+      setPan({ x: 0, y: 0 });
+      if (viewMode === 'single') {
+        onSelectPageIndex(Math.min(Math.max(safeIndex + dir, 0), sequence.length - 1));
         return;
       }
-      const rightIdx = spreadPair.right
-        ? sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber)
+      if (dir === 1) {
+        if (safeIndex === 0) {
+          onSelectPageIndex(Math.min(1, sequence.length - 1));
+          return;
+        }
+        const rightIdx = spreadPair.right
+          ? sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber)
+          : safeIndex;
+        onSelectPageIndex(Math.min(rightIdx + 1, sequence.length - 1));
+        return;
+      }
+      if (safeIndex <= 2) {
+        onSelectPageIndex(0);
+        return;
+      }
+      const leftIdx = spreadPair.left
+        ? sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber)
         : safeIndex;
-      onSelectPageIndex(Math.min(rightIdx + 1, sequence.length - 1));
-      return;
-    }
-    // Step backward by spread
-    if (safeIndex <= 2) {
-      onSelectPageIndex(0);
-      return;
-    }
-    const leftIdx = spreadPair.left
-      ? sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber)
-      : safeIndex;
-    onSelectPageIndex(Math.max(0, leftIdx - 2));
-  };
+      onSelectPageIndex(Math.max(0, leftIdx - 2));
+    },
+    [onSelectPageIndex, safeIndex, sequence, spreadPair.left, spreadPair.right, viewMode]
+  );
 
-  // Keyboard navigation (Escape, Left/Right arrows, S to switch Single/Spread)
+  const toggleZoomAtPoint = useCallback(
+    (clientX: number, clientY: number) => {
+      if (zoomRef.current > 1.15) {
+        handleResetView();
+        return;
+      }
+      const el = stageRef.current;
+      const targetZoom = DOUBLE_TAP_ZOOM;
+      if (!el) {
+        applyZoom(targetZoom);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const ox = clientX - (rect.left + rect.width / 2);
+      const oy = clientY - (rect.top + rect.height / 2);
+      const nextPan = clampPan(-ox * (targetZoom - 1), -oy * (targetZoom - 1), targetZoom);
+      setZoom(targetZoom);
+      setPan(nextPan);
+    },
+    [applyZoom, clampPan, handleResetView]
+  );
+
+  // Keyboard shortcuts (Escape, arrows, S for Single/Spread, + / - / 0 for zoom)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -177,44 +308,199 @@ export function FullscreenBookViewer({
         handleStep(config.readingDirection === 'ltr' ? -1 : 1);
       } else if (e.key.toLowerCase() === 's') {
         handleSetViewMode(viewMode === 'single' ? 'spread' : 'single');
+      } else if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        applyZoom(zoomRef.current + 0.25);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        applyZoom(zoomRef.current - 0.25);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        handleResetView();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [open, onClose, handleStep, config.readingDirection, handleSetViewMode, viewMode, applyZoom, handleResetView]);
 
-  // Prevent browser native horizontal back-swipe / accidental pinch-collapse inside the viewer at Auto-Fit
+  // Native non-passive touch & wheel listeners so pinch-zoom and trackpad zoom never fight the browser
   useEffect(() => {
     if (!open) return;
     const el = stageRef.current;
     if (!el) return;
+
     const onNativeTouchMove = (e: globalThis.TouchEvent) => {
-      if (e.touches.length > 1 && zoom <= 1.05) {
+      if (e.touches.length >= 2 || pinchRef.current || touchPanRef.current || touchSwipeRef.current?.locked === 'x') {
         e.preventDefault();
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      // Ctrl/Cmd + wheel or trackpad pinch zooms toward the pointer!
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const factor = e.deltaY < 0 ? 1.12 : 0.89;
+        const nextZoom = clampZoom(zoomRef.current * factor);
+        if (nextZoom <= 1.02) {
+          setZoom(nextZoom);
+          setPan({ x: 0, y: 0 });
+          return;
+        }
+        const rect = el.getBoundingClientRect();
+        const ox = e.clientX - (rect.left + rect.width / 2);
+        const oy = e.clientY - (rect.top + rect.height / 2);
+        const ratio = nextZoom / Math.max(0.01, zoomRef.current);
+        const nextPan = clampPan(
+          panRef.current.x * ratio - ox * (ratio - 1),
+          panRef.current.y * ratio - oy * (ratio - 1),
+          nextZoom
+        );
+        setZoom(nextZoom);
+        setPan(nextPan);
         return;
       }
-      if (touchStartRef.current?.locked === 'x') {
+
+      // Plain wheel pans freely when zoomed in
+      if (zoomRef.current > 1.02) {
         e.preventDefault();
+        setPan((prev) => clampPan(prev.x - e.deltaX, prev.y - e.deltaY, zoomRef.current));
       }
     };
+
     el.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    el.addEventListener('wheel', onWheel, { passive: false });
     return () => {
       el.removeEventListener('touchmove', onNativeTouchMove);
+      el.removeEventListener('wheel', onWheel);
     };
-  }, [open, zoom]);
+  }, [open, clampPan]);
 
-  const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length !== 1 || sequence.length <= 1 || zoom > 1.05) {
-      touchStartRef.current = null;
+  // Global mouse-up cleanup for smooth desktop drag-panning
+  useEffect(() => {
+    if (!open) return;
+    const onMouseMove = (e: globalThis.MouseEvent) => {
+      const drag = mousePanRef.current;
+      if (!drag) return;
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      setPan(clampPan(drag.startPanX + dx, drag.startPanY + dy, zoomRef.current));
+    };
+    const onMouseUp = () => {
+      if (!mousePanRef.current) return;
+      mousePanRef.current = null;
+      setIsGesturing(false);
+    };
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [open, clampPan]);
+
+  const handleTouchStart = (e: ReactTouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      // Begin smooth two-finger pinch-to-zoom!
+      touchSwipeRef.current = null;
+      touchPanRef.current = null;
+      setSwipeOffsetX(0);
+      const a = e.touches[0];
+      const b = e.touches[1];
+      const mid = touchMidpoint(a, b);
+      pinchRef.current = {
+        startDist: Math.max(12, touchDistance(a, b)),
+        startZoom: zoomRef.current,
+        startMidX: mid.x,
+        startMidY: mid.y,
+        startPanX: panRef.current.x,
+        startPanY: panRef.current.y,
+      };
+      setIsGesturing(true);
       return;
     }
+
+    if (e.touches.length !== 1) return;
     const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now(), locked: null };
-    setIsSwiping(false);
+
+    // Check double-tap for quick zoom toggle on mobile
+    const now = Date.now();
+    const dtTap = now - lastTapRef.current.t;
+    const distTap = Math.hypot(t.clientX - lastTapRef.current.x, t.clientY - lastTapRef.current.y);
+    if (dtTap > 40 && dtTap < 280 && distTap < 36) {
+      lastTapRef.current = { t: 0, x: 0, y: 0 };
+      touchSwipeRef.current = null;
+      touchPanRef.current = null;
+      toggleZoomAtPoint(t.clientX, t.clientY);
+      return;
+    }
+    lastTapRef.current = { t: now, x: t.clientX, y: t.clientY };
+
+    // When zoomed in, 1 finger pans smoothly anywhere on the page
+    if (zoomRef.current > 1.04) {
+      touchSwipeRef.current = null;
+      touchPanRef.current = {
+        startX: t.clientX,
+        startY: t.clientY,
+        startPanX: panRef.current.x,
+        startPanY: panRef.current.y,
+      };
+      setIsGesturing(true);
+      return;
+    }
+
+    // At Fit zoom, 1 finger horizontally swipes pages
+    if (sequence.length <= 1) return;
+    touchPanRef.current = null;
+    touchSwipeRef.current = { x: t.clientX, y: t.clientY, t: now, locked: null };
+    setIsGesturing(false);
   };
 
-  const handleTouchMove = (e: TouchEvent<HTMLDivElement>) => {
-    const start = touchStartRef.current;
+  const handleTouchMove = (e: ReactTouchEvent<HTMLDivElement>) => {
+    // Active 2-finger pinch zoom
+    const pinch = pinchRef.current;
+    if (pinch && e.touches.length === 2) {
+      const a = e.touches[0];
+      const b = e.touches[1];
+      const dist = Math.max(12, touchDistance(a, b));
+      const mid = touchMidpoint(a, b);
+      const nextZoom = clampZoom(pinch.startZoom * (dist / pinch.startDist));
+
+      if (nextZoom <= 1.02) {
+        setZoom(nextZoom);
+        setPan({ x: 0, y: 0 });
+        return;
+      }
+
+      const el = stageRef.current;
+      const rect = el?.getBoundingClientRect();
+      const centerX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+      const centerY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+      const ox = pinch.startMidX - centerX;
+      const oy = pinch.startMidY - centerY;
+      const ratio = nextZoom / Math.max(0.01, pinch.startZoom);
+      const panX = pinch.startPanX * ratio - ox * (ratio - 1) + (mid.x - pinch.startMidX);
+      const panY = pinch.startPanY * ratio - oy * (ratio - 1) + (mid.y - pinch.startMidY);
+      setZoom(nextZoom);
+      setPan(clampPan(panX, panY, nextZoom));
+      return;
+    }
+
+    // Active 1-finger pan while zoomed in
+    const panDrag = touchPanRef.current;
+    if (panDrag && e.touches.length === 1) {
+      const t = e.touches[0];
+      setPan(
+        clampPan(
+          panDrag.startPanX + (t.clientX - panDrag.startX),
+          panDrag.startPanY + (t.clientY - panDrag.startY),
+          zoomRef.current
+        )
+      );
+      return;
+    }
+
+    // Active 1-finger page swipe at Fit zoom
+    const start = touchSwipeRef.current;
     if (!start || e.touches.length !== 1) return;
     const t = e.touches[0];
     const dx = t.clientX - start.x;
@@ -226,7 +512,7 @@ export function FullscreenBookViewer({
     }
     if (start.locked !== 'x') return;
 
-    setIsSwiping(true);
+    setIsGesturing(true);
     const pullBlockedStart =
       !canStepPrev && (config.readingDirection === 'ltr' ? dx > 0 : dx < 0);
     const pullBlockedEnd =
@@ -238,11 +524,44 @@ export function FullscreenBookViewer({
     setSwipeOffsetX(damped);
   };
 
-  const handleTouchEnd = (e: TouchEvent<HTMLDivElement>) => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
+  const handleTouchEnd = (e: ReactTouchEvent<HTMLDivElement>) => {
+    // Transition gracefully if one finger lifts while still zoomed in after pinching
+    if (pinchRef.current && e.touches.length === 1) {
+      pinchRef.current = null;
+      if (zoomRef.current > 1.04) {
+        const t = e.touches[0];
+        touchPanRef.current = {
+          startX: t.clientX,
+          startY: t.clientY,
+          startPanX: panRef.current.x,
+          startPanY: panRef.current.y,
+        };
+        return;
+      }
+      setIsGesturing(false);
+      return;
+    }
+
+    if (pinchRef.current) {
+      pinchRef.current = null;
+      setIsGesturing(false);
+      if (zoomRef.current < 1.03 && zoomRef.current > 0.94) {
+        setZoom(1);
+        setPan({ x: 0, y: 0 });
+      }
+      return;
+    }
+
+    if (touchPanRef.current) {
+      touchPanRef.current = null;
+      setIsGesturing(false);
+      return;
+    }
+
+    const start = touchSwipeRef.current;
+    touchSwipeRef.current = null;
     if (!start || start.locked !== 'x') {
-      setIsSwiping(false);
+      setIsGesturing(false);
       setSwipeOffsetX(0);
       return;
     }
@@ -267,25 +586,35 @@ export function FullscreenBookViewer({
       }
     }
 
-    setIsSwiping(false);
+    setIsGesturing(false);
     setSwipeOffsetX(0);
   };
 
   const handleTouchCancel = () => {
-    touchStartRef.current = null;
-    setIsSwiping(false);
+    pinchRef.current = null;
+    touchPanRef.current = null;
+    touchSwipeRef.current = null;
+    setIsGesturing(false);
     setSwipeOffsetX(0);
   };
 
-  if (!open) return null;
+  const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || zoomRef.current <= 1.04) return;
+    e.preventDefault();
+    mousePanRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startPanX: panRef.current.x,
+      startPanY: panRef.current.y,
+    };
+    setIsGesturing(true);
+  };
 
-  const isCompact = stageSize.w < 640;
-  const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
-  const availW = Math.max(240, stageSize.w - (isCompact ? 16 : 96));
-  const availH = Math.max(240, stageSize.h - (isCompact ? 28 : 40));
-  const perSheetMaxW = viewMode === 'spread' ? (availW - 8) / 2 : availW;
-  const baseWidthPx = Math.max(120, Math.min(perSheetMaxW, availH * sheetAspect));
-  const sheetWidthPx = Math.round(baseWidthPx * zoom);
+  const handleDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    toggleZoomAtPoint(e.clientX, e.clientY);
+  };
+
+  if (!open || typeof document === 'undefined') return null;
 
   const guides: GuideVisibility = showGuides
     ? {
@@ -321,15 +650,18 @@ export function FullscreenBookViewer({
       ? spreadPair.right.item
       : null;
 
-  return (
+  const isZoomed = zoom > 1.04;
+  const zoomLabel = Math.abs(zoom - 1) < 0.02 ? 'Fit' : `${Math.round(zoom * 100)}%`;
+
+  const popup = (
     <div
-      className="fixed inset-0 z-50 h-dvh w-screen drafting-canvas flex flex-col overflow-hidden select-none"
+      className="fixed inset-0 z-[100] h-dvh w-screen fp-fullscreen-bg flex flex-col overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
-      aria-label="Full-screen book viewer"
+      aria-label="Full-screen book viewer popup"
     >
-      {/* Top Compact Controls Bar */}
-      <header className="relative z-20 shrink-0 px-2.5 sm:px-5 py-2 bg-slate-950/65 backdrop-blur-lg border-b border-white/15 flex items-center justify-between gap-2">
+      {/* Top Popup Header */}
+      <header className="relative z-20 shrink-0 px-2.5 sm:px-5 py-2 bg-slate-950/75 backdrop-blur-lg border-b border-white/15 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Maximize2 className="w-4 h-4 text-pink-300 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
@@ -373,7 +705,7 @@ export function FullscreenBookViewer({
             </button>
           </div>
 
-          {/* Toggle print guides (defaults OFF for clean real-book reading!) */}
+          {/* Toggle print guides (defaults OFF for clean reading) */}
           <button
             type="button"
             onClick={() => setShowGuides((v) => !v)}
@@ -381,43 +713,13 @@ export function FullscreenBookViewer({
             title={showGuides ? 'Hide KDP margin guides' : 'Show KDP margin guides'}
             className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap ${
               showGuides
-                ? 'bg-pink-500/30 border-pink-300/60 text-white'
+                ? 'bg-pink-500/35 border-pink-300/60 text-white'
                 : 'bg-white/10 border-white/15 text-blue-100 hover:bg-white/20'
             }`}
           >
             {showGuides ? <Eye className="w-3.5 h-3.5" aria-hidden="true" /> : <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
             <span className="hidden sm:inline">Guides</span>
           </button>
-
-          {/* Optional Zoom Controls (defaults to Fit so zooming is never required) */}
-          <div className="hidden md:inline-flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-white/10 border border-white/15">
-            <button
-              type="button"
-              aria-label="Zoom out"
-              disabled={zoom <= 0.75}
-              onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.15).toFixed(2))))}
-              className="p-1 text-blue-100 hover:text-white disabled:opacity-35"
-            >
-              <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom(1)}
-              title="Reset to Auto-Fit"
-              className="px-1.5 text-[10.5px] font-mono font-semibold text-white tabular-nums"
-            >
-              {zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom in"
-              disabled={zoom >= 2.0}
-              onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.15).toFixed(2))))}
-              className="p-1 text-blue-100 hover:text-white disabled:opacity-35"
-            >
-              <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
 
           {activeStoryPage && onOpenStoryEditor && (
             <button
@@ -447,36 +749,41 @@ export function FullscreenBookViewer({
         </div>
       </header>
 
-      {/* Main Full-Screen Swipeable Book Stage */}
+      {/* Main Full-Screen Pinch / Zoom / Swipe / Pan Book Stage */}
       <div
         ref={stageRef}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={handleTouchCancel}
-        className={`relative flex-1 min-h-0 flex items-center justify-center p-2 sm:p-4 ${
-          zoom > 1.05 ? 'overflow-auto' : 'overflow-hidden touch-pan-y'
+        onMouseDown={handleMouseDown}
+        onDoubleClick={handleDoubleClick}
+        className={`relative flex-1 min-h-0 flex items-center justify-center overflow-hidden touch-none ${
+          isZoomed ? (isGesturing ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-zoom-in'
         }`}
       >
         {/* Left Navigation Button (Desktop / Tablet) */}
         <button
           type="button"
           aria-label="Previous page"
-          onClick={() => handleStep(-1)}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleStep(-1);
+          }}
           disabled={!canStepPrev}
-          className="hidden sm:flex absolute left-3 lg:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full items-center justify-center bg-slate-950/60 hover:bg-slate-900/90 border border-white/25 text-white shadow-xl backdrop-blur-md disabled:opacity-25 disabled:pointer-events-none transition-all"
+          className="hidden sm:flex absolute left-3 lg:left-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full items-center justify-center bg-slate-950/65 hover:bg-slate-900/95 border border-white/25 text-white shadow-xl backdrop-blur-md disabled:opacity-25 disabled:pointer-events-none transition-all cursor-pointer"
         >
           <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
 
-        {/* Swipeable Page / Spread Container */}
+        {/* Smooth Pinch-Zoomable / Pannable / Swipeable Book Surface */}
         <div
-          className={`m-auto flex items-center justify-center ${
-            isSwiping ? '' : 'transition-transform duration-200 ease-out'
+          className={`flex items-center justify-center origin-center ${
+            isGesturing ? '' : 'transition-transform duration-180 ease-out'
           }`}
           style={{
-            transform: swipeOffsetX !== 0 ? `translate3d(${swipeOffsetX}px, 0, 0)` : undefined,
-            willChange: isSwiping ? 'transform' : undefined,
+            transform: `translate3d(${pan.x + swipeOffsetX}px, ${pan.y}px, 0) scale(${zoom})`,
+            willChange: isGesturing || isZoomed ? 'transform' : undefined,
           }}
         >
           {sequence.length === 0 ? (
@@ -487,21 +794,19 @@ export function FullscreenBookViewer({
               </p>
             </div>
           ) : viewMode === 'spread' ? (
-            <div className="fp-3d-stage inline-flex items-stretch shadow-[0_24px_70px_rgba(0,0,0,0.6)] rounded-xs">
+            <div className="inline-flex items-stretch shadow-[0_24px_70px_rgba(0,0,0,0.65)] rounded-xs">
               {spreadPair.left ? (
-                <div
-                  key={`fs-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}
-                  className="fp-3d-book-frame"
-                >
+                <div key={`fs-l-${spreadPair.left.item.id}-${spreadPair.left.pageNumber}`}>
                   <PageSheet
                     page={spreadPair.left}
                     config={config}
                     metrics={metrics}
                     guides={guides}
-                    widthPx={sheetWidthPx}
+                    widthPx={baseWidthPx}
                     sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
                     onClick={() => {
+                      if (isZoomed) return;
                       const idx = sequence.findIndex(
                         (p) => p.pageNumber === spreadPair.left!.pageNumber
                       );
@@ -511,10 +816,7 @@ export function FullscreenBookViewer({
                 </div>
               ) : (
                 <div
-                  style={{
-                    width: sheetWidthPx,
-                    height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                  }}
+                  style={{ width: baseWidthPx, height: baseHeightPx }}
                   className="bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-xs text-blue-100/70"
                 >
                   Inside front cover
@@ -527,19 +829,17 @@ export function FullscreenBookViewer({
               />
 
               {spreadPair.right ? (
-                <div
-                  key={`fs-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}
-                  className="fp-3d-book-frame"
-                >
+                <div key={`fs-r-${spreadPair.right.item.id}-${spreadPair.right.pageNumber}`}>
                   <PageSheet
                     page={spreadPair.right}
                     config={config}
                     metrics={metrics}
                     guides={guides}
-                    widthPx={sheetWidthPx}
+                    widthPx={baseWidthPx}
                     sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
                     onClick={() => {
+                      if (isZoomed) return;
                       const idx = sequence.findIndex(
                         (p) => p.pageNumber === spreadPair.right!.pageNumber
                       );
@@ -549,10 +849,7 @@ export function FullscreenBookViewer({
                 </div>
               ) : (
                 <div
-                  style={{
-                    width: sheetWidthPx,
-                    height: (metrics.pdfHeight / metrics.pdfWidth) * sheetWidthPx,
-                  }}
+                  style={{ width: baseWidthPx, height: baseHeightPx }}
                   className="bg-white/8 border border-dashed border-white/25 flex items-center justify-center text-xs text-blue-100/70"
                 >
                   Inside back cover
@@ -563,14 +860,14 @@ export function FullscreenBookViewer({
             currentPage && (
               <div
                 key={`fs-s-${currentPage.item.id}-${currentPage.pageNumber}`}
-                className="fp-3d-book-frame shadow-[0_24px_70px_rgba(0,0,0,0.6)]"
+                className="shadow-[0_24px_70px_rgba(0,0,0,0.65)]"
               >
                 <PageSheet
                   page={currentPage}
                   config={config}
                   metrics={metrics}
                   guides={guides}
-                  widthPx={sheetWidthPx}
+                  widthPx={baseWidthPx}
                   sequence={sequence}
                   isLastPage={isReservedBarcodeLeaf(currentPage)}
                 />
@@ -583,62 +880,160 @@ export function FullscreenBookViewer({
         <button
           type="button"
           aria-label="Next page"
-          onClick={() => handleStep(1)}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleStep(1);
+          }}
           disabled={!canStepNext}
-          className="hidden sm:flex absolute right-3 lg:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full items-center justify-center bg-slate-950/60 hover:bg-slate-900/90 border border-white/25 text-white shadow-xl backdrop-blur-md disabled:opacity-25 disabled:pointer-events-none transition-all"
+          className="hidden sm:flex absolute right-3 lg:right-5 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full items-center justify-center bg-slate-950/65 hover:bg-slate-900/95 border border-white/25 text-white shadow-xl backdrop-blur-md disabled:opacity-25 disabled:pointer-events-none transition-all cursor-pointer"
         >
           <ChevronRight className="w-5 h-5" aria-hidden="true" />
         </button>
+
+        {/* Subtle Zoom Status Toast (only shown when zoomed in) */}
+        {isZoomed && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleResetView();
+            }}
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/80 hover:bg-slate-900 border border-pink-300/45 text-[11px] font-semibold text-white shadow-lg backdrop-blur-md cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3 text-pink-300" aria-hidden="true" />
+            <span className="font-mono tabular-nums">{Math.round(zoom * 100)}%</span>
+            <span className="text-blue-100/80">· Reset to Fit</span>
+          </button>
+        )}
       </div>
 
-      {/* Bottom Compact Reader Navigation Bar (Touch-Friendly!) */}
-      <footer className="relative z-20 shrink-0 px-3 sm:px-6 py-2.5 bg-slate-950/70 backdrop-blur-lg border-t border-white/15 flex items-center justify-between gap-3">
-        <button
-          type="button"
-          onClick={() => handleStep(-1)}
-          disabled={!canStepPrev}
-          aria-label="Previous page"
-          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-white/12 hover:bg-white/22 border border-white/20 rounded-md disabled:opacity-30 transition-colors"
-        >
-          <ChevronLeft className="w-4 h-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Prev</span>
-        </button>
-
-        <div className="flex-1 min-w-0 max-w-md flex flex-col items-center gap-1">
-          {sequence.length > 1 ? (
+      {/* Bottom Popup Footer — Page Navigation + Full Zoom Controls on ALL devices */}
+      <footer className="relative z-20 shrink-0 px-2.5 sm:px-5 py-2 bg-slate-950/80 backdrop-blur-lg border-t border-white/15 flex flex-col gap-1.5">
+        {sequence.length > 1 && (
+          <div className="sm:hidden flex items-center gap-2 px-1">
             <input
               type="range"
               aria-label="Jump to page"
               min={0}
               max={sequence.length - 1}
               value={safeIndex}
-              onChange={(e) => onSelectPageIndex(Number(e.target.value))}
+              onChange={(e) => {
+                setPan({ x: 0, y: 0 });
+                onSelectPageIndex(Number(e.target.value));
+              }}
               className="w-full accent-pink-400"
             />
-          ) : null}
-          <div className="flex items-center gap-2 text-[10.5px] font-mono text-blue-100/85 tabular-nums">
-            <span>{pageLabel}</span>
-            {currentPage && (
-              <>
-                <span className="text-white/30" aria-hidden="true">·</span>
-                <span>{isPageOnFrontSide(currentPage.side, config.readingDirection) ? 'FRONT' : 'BACK'}</span>
-              </>
-            )}
-            <span className="sm:hidden text-pink-200/85">· Swipe to flip</span>
           </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2 sm:gap-4">
+          <button
+            type="button"
+            onClick={() => handleStep(-1)}
+            disabled={!canStepPrev}
+            aria-label="Previous page"
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-white/12 hover:bg-white/22 border border-white/20 rounded-md disabled:opacity-30 transition-colors shrink-0"
+          >
+            <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Prev</span>
+          </button>
+
+          {/* Desktop / Tablet Scrubber + Status */}
+          <div className="hidden sm:flex flex-1 min-w-0 max-w-md flex-col items-center gap-0.5">
+            {sequence.length > 1 && (
+              <input
+                type="range"
+                aria-label="Jump to page"
+                min={0}
+                max={sequence.length - 1}
+                value={safeIndex}
+                onChange={(e) => {
+                  setPan({ x: 0, y: 0 });
+                  onSelectPageIndex(Number(e.target.value));
+                }}
+                className="w-full accent-pink-400"
+              />
+            )}
+            <div className="flex items-center gap-2 text-[10.5px] font-mono text-blue-100/80 tabular-nums">
+              <span>{pageLabel}</span>
+              {currentPage && (
+                <>
+                  <span className="text-white/30" aria-hidden="true">·</span>
+                  <span>
+                    {isPageOnFrontSide(currentPage.side, config.readingDirection) ? 'FRONT' : 'BACK'}
+                  </span>
+                </>
+              )}
+              <span className="hidden lg:inline text-white/30" aria-hidden="true">·</span>
+              <span className="hidden lg:inline font-sans text-blue-100/65">
+                {isZoomed ? 'Drag to pan · Double-click to fit' : 'Ctrl+Scroll or double-click to zoom'}
+              </span>
+            </div>
+          </div>
+
+          {/* Universal Zoom Controls (visible on BOTH mobile AND computer!) */}
+          <div className="inline-flex items-center gap-1 px-1 py-0.5 rounded-md bg-white/10 border border-white/20 shrink-0">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              title="Zoom out (-)"
+              disabled={zoom <= MIN_ZOOM}
+              onClick={() => applyZoom(zoom - 0.25)}
+              className="p-1.5 rounded text-blue-100 hover:text-white hover:bg-white/10 disabled:opacity-30 transition-colors"
+            >
+              <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+
+            <input
+              type="range"
+              aria-label="Zoom level"
+              min={MIN_ZOOM}
+              max={MAX_ZOOM}
+              step={0.05}
+              value={zoom}
+              onChange={(e) => applyZoom(Number(e.target.value))}
+              className="hidden md:block w-24 accent-pink-400 mx-1"
+            />
+
+            <button
+              type="button"
+              onClick={handleResetView}
+              title="Reset zoom to Auto-Fit (0)"
+              className="min-w-[44px] px-1.5 py-1 text-[11px] font-mono font-semibold text-white hover:text-pink-200 tabular-nums text-center rounded hover:bg-white/10 transition-colors"
+            >
+              {zoomLabel}
+            </button>
+
+            <button
+              type="button"
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+              disabled={zoom >= MAX_ZOOM}
+              onClick={() => applyZoom(zoom + 0.25)}
+              className="p-1.5 rounded text-blue-100 hover:text-white hover:bg-white/10 disabled:opacity-30 transition-colors"
+            >
+              <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => handleStep(1)}
+            disabled={!canStepNext}
+            aria-label="Next page"
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-white bg-white/12 hover:bg-white/22 border border-white/20 rounded-md disabled:opacity-30 transition-colors shrink-0"
+          >
+            <span className="hidden sm:inline">Next</span>
+            <ChevronRight className="w-4 h-4" aria-hidden="true" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => handleStep(1)}
-          disabled={!canStepNext}
-          aria-label="Next page"
-          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-white/12 hover:bg-white/22 border border-white/20 rounded-md disabled:opacity-30 transition-colors"
-        >
-          <span className="hidden sm:inline">Next</span>
-          <ChevronRight className="w-4 h-4" aria-hidden="true" />
-        </button>
+        <p className="sm:hidden text-center text-[10px] font-mono text-blue-100/75 tabular-nums">
+          {pageLabel} · {isZoomed ? 'Drag to pan · Double-tap Fit' : 'Swipe to flip · Pinch or + to zoom'}
+        </p>
       </footer>
     </div>
   );
+
+  return createPortal(popup, document.body);
 }
