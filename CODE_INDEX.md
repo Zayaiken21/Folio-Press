@@ -16,7 +16,7 @@ A quick, plain-English map of every script in this project so you can jump strai
 | **Rich inline text formatting (bold, italic, size, color, spacing)** | `src/lib/inlineText.ts`, `src/components/RichStoryEditor.tsx`, `src/components/StoryEditorModal.tsx` |
 | **Chapter picker, Contents/Index & page inspector controls** | `src/components/InspectorSidebar.tsx`, `src/lib/bookModel.ts` |
 | **Book Specs, full-wrap cover preview & barcode box** | `src/components/CoverAndSpecsView.tsx`, `src/components/KdpBarcodePreview.tsx` |
-| **Proof Studio canvas, zoom, spreads & dimension guides** | `src/components/ProofCanvas.tsx` |
+| **Proof Studio canvas, zoom, spreads & dimension guides** | `src/components/ProofCanvas.tsx`, `src/components/FullscreenBookViewer.tsx` |
 | **Page strip, reordering, paired Words + Picture spreads** | `src/components/TearOutGallery.tsx` |
 | **New book wizard modal** | `src/components/NewStoryModal.tsx` |
 | **Saved books library & browser/IndexedDB persistence** | `src/lib/deviceStorage.ts`, `src/components/DraftsView.tsx` |
@@ -55,13 +55,14 @@ A quick, plain-English map of every script in this project so you can jump strai
 
 ---
 
-## UI Components (`src/components/` — 18 scripts)
+## UI Components (`src/components/` — 19 scripts)
 
 | File | What It Does |
 | --- | --- |
 | `SakuraAmbientLayer.tsx` | Pure-CSS GPU-accelerated drifting 3D sakura blossom petals and luminous aurora orbs rendered safely behind every view (`pointer-events-none`, honors reduced motion). |
 | `TopBar.tsx` | Primary header bar with book title, tab navigation (`Proof Studio`, `Pages`, `Prompt Pack`, `Research`, `Book Specs`, `Drafts`, `Checklist`), and Export PDF buttons. |
-| `ProofCanvas.tsx` | Interactive spread/single-page viewer with zoom, navigation, view toggles, and overlay guides (`dimensions` guide defaults OFF to keep book previews unobstructed). |
+| `ProofCanvas.tsx` | Interactive spread/single-page viewer with zoom, navigation, pinned edit action bar, view toggles, Full Screen launch, and overlay guides (`dimensions` guide defaults OFF). |
+| `FullscreenBookViewer.tsx` | Responsive full-screen book reader for mobile, tablet, and desktop with auto-fit sizing (no zooming required), touch sideswipe in both Single and Spread modes, scrubber, and clean reading mode (guides OFF by default). |
 | `PageSheet.tsx` | Renders a single book page identically to PDF export (`title`, `index`, `story_text`, `artwork`, `svg_activity`, `practice`, `backing`), including rich inline text spans, cutout lines, hang-frames, running chapter headers, and page numbers with strict clearance. |
 | `InspectorSidebar.tsx` | Right-side editing panel for the selected page: restored simple chapter picker, typography, captions, image positioning/upload, `Import PDF Manuscript` trigger, and Index/Contents controls. |
 | `TearOutGallery.tsx` | Visual page strip / storyboard for selecting, reordering, adding blank/paired Words + Picture pages, duplicating, and deleting interior pages. |

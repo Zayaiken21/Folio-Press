@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  Maximize2,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -23,6 +24,7 @@ import {
   shouldShowCutoutLine,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
+import { FullscreenBookViewer } from './FullscreenBookViewer';
 import { InfoTip } from './InfoTip';
 import { PageSheet, type GuideVisibility } from './PageSheet';
 
@@ -67,6 +69,7 @@ export function ProofCanvas({
 }: ProofCanvasProps) {
   const [viewMode, setViewMode] = useState<'spread' | 'single'>('single');
   const [zoom, setZoom] = useState<number>(1);
+  const [isFullscreenOpen, setIsFullscreenOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
   const [isSwiping, setIsSwiping] = useState(false);
@@ -149,14 +152,40 @@ export function ProofCanvas({
     return { left: sequence[safeIndex - 1] ?? null, right: currentPage };
   }, [config.readingDirection, currentPage, safeIndex, sequence, viewMode]);
 
+  const canStepPrev = safeIndex > 0 && sequence.length > 0;
+  const canStepNext =
+    sequence.length > 0 &&
+    (viewMode === 'single'
+      ? safeIndex < sequence.length - 1
+      : spreadPair.right
+      ? sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber) < sequence.length - 1
+      : safeIndex < sequence.length - 1);
+
   const handleStep = (dir: -1 | 1) => {
     if (sequence.length === 0) return;
     if (viewMode === 'single') {
       onSelectPageIndex(Math.min(Math.max(safeIndex + dir, 0), sequence.length - 1));
       return;
     }
-    const next = dir === 1 ? (safeIndex === 0 ? 1 : safeIndex + 2) : safeIndex <= 2 ? 0 : safeIndex - 2;
-    onSelectPageIndex(Math.min(Math.max(next, 0), sequence.length - 1));
+    if (dir === 1) {
+      if (safeIndex === 0) {
+        onSelectPageIndex(Math.min(1, sequence.length - 1));
+        return;
+      }
+      const rightIdx = spreadPair.right
+        ? sequence.findIndex((p) => p.pageNumber === spreadPair.right!.pageNumber)
+        : safeIndex;
+      onSelectPageIndex(Math.min(rightIdx + 1, sequence.length - 1));
+      return;
+    }
+    if (safeIndex <= 2) {
+      onSelectPageIndex(0);
+      return;
+    }
+    const leftIdx = spreadPair.left
+      ? sequence.findIndex((p) => p.pageNumber === spreadPair.left!.pageNumber)
+      : safeIndex;
+    onSelectPageIndex(Math.max(0, leftIdx - 2));
   };
 
   const handleTouchStart = (e: TouchEvent<HTMLDivElement>) => {
@@ -228,11 +257,11 @@ export function ProofCanvas({
     setSwipeOffsetX(0);
   };
 
-  // Dynamically fit EVERY trim size generously inside the visible viewport so the book is crisp & easy to read
+  // Dynamically fit EVERY trim size cleanly inside the visible viewport with zero scroll at 100% zoom
   const sheetAspect = metrics.pdfWidth / metrics.pdfHeight;
   const isCompactMobile = viewportSize.w < 640;
-  const availW = Math.max(240, viewportSize.w - (isCompactMobile ? 16 : 48));
-  const availH = Math.max(260, viewportSize.h - (isCompactMobile ? 96 : 108));
+  const availW = Math.max(240, viewportSize.w - (isCompactMobile ? 16 : 40));
+  const availH = Math.max(220, viewportSize.h - (isCompactMobile ? 104 : 114));
   const perSheetMaxW = viewMode === 'spread' ? (availW - 10) / 2 : availW;
   const naturalW = Math.max(
     140,
@@ -357,7 +386,7 @@ export function ProofCanvas({
 
   return (
     <div
-      className="flex-1 min-w-0 flex flex-col lg:h-[calc(100vh-3.5rem)]"
+      className="flex-1 min-w-0 flex flex-col lg:h-[calc(100dvh-3.5rem)]"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -447,7 +476,7 @@ export function ProofCanvas({
               type="button"
               aria-label="Previous page"
               onClick={() => handleStep(-1)}
-              disabled={safeIndex === 0 || sequence.length === 0}
+              disabled={!canStepPrev}
               className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -463,7 +492,7 @@ export function ProofCanvas({
               type="button"
               aria-label="Next page"
               onClick={() => handleStep(1)}
-              disabled={safeIndex >= sequence.length - 1 || sequence.length === 0}
+              disabled={!canStepNext}
               className="p-1.5 rounded border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40"
             >
               <ChevronRight className="w-4 h-4" />
@@ -527,8 +556,9 @@ export function ProofCanvas({
             <button
               type="button"
               aria-label="Zoom out"
+              disabled={zoom <= 0.5}
               onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
@@ -543,19 +573,31 @@ export function ProofCanvas({
             <button
               type="button"
               aria-label="Zoom in"
+              disabled={zoom >= 2.0}
               onClick={() => setZoom((z) => Math.min(2.0, Number((z + 0.1).toFixed(2))))}
-              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50"
+              className="p-1.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <button
+            type="button"
+            disabled={sequence.length === 0}
+            onClick={() => setIsFullscreenOpen(true)}
+            title="Open full-screen swipeable book viewer"
+            className="fp-glow-btn inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] font-semibold text-white rounded-md whitespace-nowrap disabled:opacity-40"
+          >
+            <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Full Screen</span>
+          </button>
         </div>
       </div>
 
       {/* Main Drafting Viewport — locked horizontally at 100% zoom so swipes & pinches never shift or collapse the frame */}
       <div
         ref={viewportRef}
-        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col p-2.5 sm:p-5 md:p-6 transition-colors ${
+        className={`relative flex-1 min-h-0 drafting-canvas overscroll-x-none flex flex-col p-2 sm:p-3 md:p-4 transition-colors ${
           zoom > 1.05 ? 'overflow-auto' : 'overflow-x-hidden overflow-y-auto touch-pan-y'
         } ${isDragging ? 'ring-2 ring-inset ring-blue-700 bg-blue-50/40' : ''}`}
       >
@@ -573,7 +615,7 @@ export function ProofCanvas({
           onTouchCancel={handleTouchCancel}
         >
           {/* Quiet KDP Metrics Strip floating softly on the glowing Royal Blue × Sakura studio backdrop */}
-          <div className="mb-2.5 sm:mb-3.5 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/12 backdrop-blur-md border border-white/20 rounded-md px-2.5 py-1 text-[9.5px] sm:text-[10.5px] max-w-full text-blue-50/90 shadow-lg">
+          <div className="mb-1.5 sm:mb-2 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-3 gap-y-0.5 bg-white/12 backdrop-blur-md border border-white/20 rounded-md px-2.5 py-0.5 text-[9.5px] sm:text-[10.5px] max-w-full text-blue-50/90 shadow-lg">
             <span className="inline-flex items-center text-blue-100/90">
               <span className="mr-1">
                 {isCutoutMode ? 'Cutout:' : 'Safe Area:'}
@@ -644,7 +686,7 @@ export function ProofCanvas({
               {spreadPair.left ? (
                 <div className="flex flex-col items-center">
                   <span
-                    className={`mb-1.5 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                    className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
                       isFrontSide(spreadPair.left) ? 'text-pink-200' : 'text-blue-200/80'
                     }`}
                   >
@@ -685,23 +727,13 @@ export function ProofCanvas({
                       }}
                     />
                   </div>
-                  <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
-                    {describeSide(spreadPair.left)}
+                  <span className="mt-1.5 font-mono text-[10.5px] text-blue-100/90 tabular-nums">
+                    p. {spreadPair.left.pageNumber} · {isFrontSide(spreadPair.left) ? 'FRONT' : 'BACK'}
                   </span>
-                  {spreadPair.left.item.kind === 'story_text' && onOpenStoryEditor && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenStoryEditor(spreadPair.left!.item.id)}
-                      className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold text-white bg-white/14 hover:bg-pink-500/40 border border-white/25 rounded-md transition-colors"
-                    >
-                      <BookOpen className="w-3 h-3" aria-hidden="true" />
-                      Open Editor
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center">
-                  <span className="mb-1.5 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
+                  <span className="mb-1 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
                     Inside Cover
                   </span>
                   <div
@@ -716,12 +748,12 @@ export function ProofCanvas({
                 </div>
               )}
 
-              <div aria-hidden="true" className="w-[2px] self-stretch bg-gradient-to-b from-blue-300/60 via-pink-300/60 to-blue-300/60 mt-6" />
+              <div aria-hidden="true" className="w-[2px] self-stretch bg-gradient-to-b from-blue-300/60 via-pink-300/60 to-blue-300/60 mt-5" />
 
               {spreadPair.right ? (
                 <div className="flex flex-col items-center">
                   <span
-                    className={`mb-1.5 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                    className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
                       isFrontSide(spreadPair.right) ? 'text-pink-200' : 'text-blue-200/80'
                     }`}
                   >
@@ -762,23 +794,13 @@ export function ProofCanvas({
                       }}
                     />
                   </div>
-                  <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
-                    {describeSide(spreadPair.right)}
+                  <span className="mt-1.5 font-mono text-[10.5px] text-blue-100/90 tabular-nums">
+                    p. {spreadPair.right.pageNumber} · {isFrontSide(spreadPair.right) ? 'FRONT' : 'BACK'}
                   </span>
-                  {spreadPair.right.item.kind === 'story_text' && onOpenStoryEditor && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenStoryEditor(spreadPair.right!.item.id)}
-                      className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 text-[10.5px] font-semibold text-white bg-white/14 hover:bg-pink-500/40 border border-white/25 rounded-md transition-colors"
-                    >
-                      <BookOpen className="w-3 h-3" aria-hidden="true" />
-                      Open Editor
-                    </button>
-                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center">
-                  <span className="mb-1.5 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
+                  <span className="mb-1 text-[10px] font-mono font-semibold tracking-wider uppercase text-blue-200/60">
                     Inside Cover
                   </span>
                   <div
@@ -797,7 +819,7 @@ export function ProofCanvas({
             currentPage && (
               <div className="fp-3d-stage flex flex-col items-center">
                 <span
-                  className={`mb-2 text-[10px] font-mono font-bold tracking-wider uppercase ${
+                  className={`mb-1 text-[10px] font-mono font-bold tracking-wider uppercase ${
                     isFrontSide(currentPage) ? 'text-pink-200' : 'text-blue-200/85'
                   }`}
                 >
@@ -834,33 +856,8 @@ export function ProofCanvas({
                     }}
                   />
                 </div>
-                <span className="mt-2.5 font-mono text-[11px] text-blue-100/90 tabular-nums">
-                  {describeSide(currentPage)}
-                </span>
-                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
-                  {currentPage.item.kind === 'story_text' && onOpenStoryEditor && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenStoryEditor(currentPage.item.id)}
-                      className="fp-glow-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 text-[11px] font-semibold text-white rounded-md"
-                    >
-                      <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                      Open Full Story Editor
-                    </button>
-                  )}
-                  {onEditActivePage && (
-                    <button
-                      type="button"
-                      onClick={onEditActivePage}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-white bg-white/14 hover:bg-white/24 backdrop-blur-sm border border-white/25 rounded-md shadow-sm transition-all"
-                    >
-                      <Pencil className="w-3 h-3" aria-hidden="true" />
-                      Edit This Page
-                    </button>
-                  )}
-                </div>
                 {sequence.length > 1 && (
-                  <span className="sm:hidden mt-1.5 text-[10px] text-blue-100/70">
+                  <span className="sm:hidden mt-1 text-[10px] text-blue-100/75">
                     Swipe left or right to flip pages
                   </span>
                 )}
@@ -870,8 +867,67 @@ export function ProofCanvas({
         </div>
       </div>
 
+      {/* Pinned Edit Action Bar — ALWAYS visible above the thumbnail strip with zero scrolling */}
+      {sequence.length > 0 && currentPage && (
+        <div className="shrink-0 px-3 sm:px-5 py-1.5 bg-slate-950/55 backdrop-blur-md border-t border-white/15 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[10.5px] sm:text-[11px] text-blue-100/90 tabular-nums truncate max-w-full sm:max-w-[52%]">
+            {describeSide(currentPage)}
+          </span>
+
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+            {viewMode === 'spread' && onOpenStoryEditor ? (
+              <>
+                {spreadPair.left?.item.kind === 'story_text' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenStoryEditor(spreadPair.left!.item.id)}
+                    className="fp-glow-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white rounded-md whitespace-nowrap"
+                  >
+                    <BookOpen className="w-3 h-3" aria-hidden="true" />
+                    Edit p. {spreadPair.left.pageNumber}
+                  </button>
+                )}
+                {spreadPair.right?.item.kind === 'story_text' && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenStoryEditor(spreadPair.right!.item.id)}
+                    className="fp-glow-btn inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white rounded-md whitespace-nowrap"
+                  >
+                    <BookOpen className="w-3 h-3" aria-hidden="true" />
+                    Edit p. {spreadPair.right.pageNumber}
+                  </button>
+                )}
+              </>
+            ) : (
+              currentPage.item.kind === 'story_text' &&
+              onOpenStoryEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenStoryEditor(currentPage.item.id)}
+                  className="fp-glow-btn inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-white rounded-md whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                  Open Full Story Editor
+                </button>
+              )
+            )}
+
+            {onEditActivePage && (
+              <button
+                type="button"
+                onClick={onEditActivePage}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold text-white bg-white/14 hover:bg-white/24 border border-white/25 rounded-md shadow-xs transition-all whitespace-nowrap"
+              >
+                <Pencil className="w-3 h-3" aria-hidden="true" />
+                Edit This Page
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Thumbnail Strip */}
-      <div className="bg-white border-t border-slate-200 px-3 sm:px-5 py-2.5 sm:py-3 flex items-center gap-2.5 sm:gap-3 overflow-x-auto shrink-0">
+      <div className="bg-white border-t border-slate-200 px-3 sm:px-5 py-2 flex items-center gap-2 sm:gap-2.5 overflow-x-auto shrink-0">
         {sequence.map((page, idx) => {
           const isSelected = idx === safeIndex;
           const front = isFrontSide(page);
@@ -880,7 +936,7 @@ export function ProofCanvas({
               key={`${page.item.id}-${page.pageNumber}`}
               type="button"
               onClick={() => onSelectPageIndex(idx)}
-              className="fp-3d-thumb flex flex-col items-center gap-1 shrink-0 group focus-visible:outline-none rounded-sm"
+              className="fp-3d-thumb flex flex-col items-center gap-0.5 shrink-0 group focus-visible:outline-none rounded-sm"
             >
               <PageSheet
                 page={page}
@@ -894,13 +950,13 @@ export function ProofCanvas({
                   tearOut: false,
                   dimensions: false,
                 }}
-                widthPx={48}
+                widthPx={42}
                 compact
                 sequence={sequence}
                 isSelected={isSelected}
               />
               <span
-                className={`font-mono text-[10px] tabular-nums whitespace-nowrap ${
+                className={`font-mono text-[9.5px] tabular-nums whitespace-nowrap ${
                   isSelected
                     ? 'text-blue-700 font-bold'
                     : front
@@ -917,7 +973,7 @@ export function ProofCanvas({
         <button
           type="button"
           onClick={onTriggerBulkUpload}
-          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-700 hover:bg-blue-50/40 hover:text-blue-800 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
+          className="w-11 h-14 rounded-xs border border-dashed border-slate-300 hover:border-blue-700 hover:bg-blue-50/40 hover:text-blue-800 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
           title="Import images as pages"
         >
           <Upload className="w-3.5 h-3.5" aria-hidden="true" />
@@ -927,13 +983,27 @@ export function ProofCanvas({
         <button
           type="button"
           onClick={onAddEmptyCutoutPage}
-          className="w-12 h-16 rounded-xs border border-dashed border-slate-300 hover:border-blue-700 hover:bg-blue-50/40 hover:text-blue-800 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
+          className="w-11 h-14 rounded-xs border border-dashed border-slate-300 hover:border-blue-700 hover:bg-blue-50/40 hover:text-blue-800 text-slate-500 flex flex-col items-center justify-center gap-1 shrink-0 transition-colors"
           title={isCutoutMode ? 'Add blank cutout page' : 'Add blank text/story page'}
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           <span className="text-[9px] font-semibold">{isCutoutMode ? 'Page' : 'Text'}</span>
         </button>
       </div>
+
+      {/* Full-Screen Swipeable Book Viewer (Mobile / Tablet / Desktop) */}
+      <FullscreenBookViewer
+        open={isFullscreenOpen}
+        config={config}
+        metrics={metrics}
+        sequence={sequence}
+        selectedPageIndex={safeIndex}
+        initialViewMode={viewMode}
+        onSelectPageIndex={onSelectPageIndex}
+        onChangeViewMode={setViewMode}
+        onOpenStoryEditor={onOpenStoryEditor}
+        onClose={() => setIsFullscreenOpen(false)}
+      />
     </div>
   );
 }
