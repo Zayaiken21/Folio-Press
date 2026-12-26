@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ChecklistView } from './components/ChecklistView';
 import { CoverAndSpecsView } from './components/CoverAndSpecsView';
 import { DraftsView } from './components/DraftsView';
+import { ImportPdfModal } from './components/ImportPdfModal';
 import { InspectorSidebar } from './components/InspectorSidebar';
 import { InstallAppBanner } from './components/InstallAppBanner';
 import { NewStoryModal } from './components/NewStoryModal';
@@ -97,6 +98,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<StudioView>('studio');
   const [selectedPageIndex, setSelectedPageIndex] = useState<number>(0);
   const [isNewStoryOpen, setIsNewStoryOpen] = useState(false);
+  const [isImportPdfOpen, setIsImportPdfOpen] = useState(false);
   const [storyEditorPageId, setStoryEditorPageId] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<string | null>(null);
@@ -1024,6 +1026,10 @@ export default function App() {
     });
   };
 
+  const handleStoryTextPageAdded = () => {
+    setSelectedPageIndex(sequence.length);
+  };
+
   const handleAddStoryTextPage = () => {
     const newPage = makeDefaultPage({
       kind: 'story_text',
@@ -1036,7 +1042,141 @@ export default function App() {
       showHeaderText: true,
     });
     updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newPage] }));
-    setSelectedPageIndex(sequence.length);
+    handleStoryTextPageAdded();
+  };
+
+  const handleAddMatchingIllustration = (storyPageId: string) => {
+    if (!activeDraft) return;
+    const sourceIdx = activeDraft.pages.findIndex((p) => p.id === storyPageId);
+    if (sourceIdx < 0) return;
+    const sourcePage = activeDraft.pages[sourceIdx];
+    const hintSource = (sourcePage.title || sourcePage.bodyText || '').trim();
+    const shortHint = hintSource
+      ? `${hintSource.slice(0, 42).trim()}${hintSource.length > 42 ? '…' : ''}`
+      : 'this page';
+    const illustrationPage = makeDefaultPage({
+      kind: 'artwork',
+      role: 'interior',
+      activityType: config.formatType === 'kids_cutout' ? 'coloring' : 'story',
+      title: '',
+      caption: `Illustration for: ${shortHint}`,
+      category: 'Illustration Page',
+      isTearOut: config.formatType === 'kids_cutout',
+      showHeaderText: false,
+      scaleMode: config.hasBleed ? 'cover_bleed' : 'contain',
+    });
+
+    const nextPages = [...activeDraft.pages];
+    nextPages.splice(sourceIdx + 1, 0, illustrationPage);
+    updateActiveDraft((d) => {
+      const idx = d.pages.findIndex((p) => p.id === storyPageId);
+      if (idx < 0) return d;
+      const copy = [...d.pages];
+      copy.splice(idx + 1, 0, illustrationPage);
+      return { ...d, pages: copy };
+    });
+
+    const nextSeq = buildRenderedSequence(
+      nextPages,
+      config.singleSidedTearOut,
+      config.readingDirection,
+      config.defaultBackDesign
+    );
+    const jumpIdx = nextSeq.findIndex((s) => s.item.id === illustrationPage.id);
+    if (jumpIdx >= 0) setSelectedPageIndex(jumpIdx);
+    setActiveView('studio');
+    setSidebarTabOverride((prev) => ({ tab: 'page', seq: (prev?.seq ?? 0) + 1 }));
+    setNotice({
+      kind: 'success',
+      text: 'Added a matching illustration page right next to this text page.',
+    });
+  };
+
+  const handleAddWordsAndIllustrationPair = () => {
+    if (!activeDraft) return;
+    const storyNum = activeDraft.pages.filter((p) => p.kind === 'story_text').length + 1;
+    const wordsPage = makeDefaultPage({
+      kind: 'story_text',
+      role: 'interior',
+      activityType: 'story',
+      title: '',
+      bodyText: 'Write a sentence or paragraph for this spread...',
+      category: 'Text Page',
+      isTearOut: false,
+      showHeaderText: false,
+    });
+    const illustrationPage = makeDefaultPage({
+      kind: 'artwork',
+      role: 'interior',
+      activityType: config.formatType === 'kids_cutout' ? 'coloring' : 'story',
+      title: '',
+      caption: `Illustration for spread ${storyNum}`,
+      category: 'Illustration Page',
+      isTearOut: config.formatType === 'kids_cutout',
+      showHeaderText: false,
+      scaleMode: config.hasBleed ? 'cover_bleed' : 'contain',
+    });
+
+    const nextPages = [...activeDraft.pages, wordsPage, illustrationPage];
+    updateActiveDraft((d) => ({ ...d, pages: [...d.pages, wordsPage, illustrationPage] }));
+
+    const nextSeq = buildRenderedSequence(
+      nextPages,
+      config.singleSidedTearOut,
+      config.readingDirection,
+      config.defaultBackDesign
+    );
+    const jumpIdx = nextSeq.findIndex((s) => s.item.id === wordsPage.id);
+    if (jumpIdx >= 0) setSelectedPageIndex(jumpIdx);
+    setActiveView('studio');
+    setSidebarTabOverride((prev) => ({ tab: 'page', seq: (prev?.seq ?? 0) + 1 }));
+    setNotice({
+      kind: 'success',
+      text: 'Added a paired Words + Picture spread.',
+    });
+  };
+
+  const handleImportPdfPages = (
+    importedPages: BookPageItem[],
+    mode: 'append' | 'replace',
+    fileName: string
+  ) => {
+    if (!activeDraft || importedPages.length === 0) return;
+    const firstImportedId = importedPages[0].id;
+    let nextPages: BookPageItem[];
+
+    if (mode === 'replace') {
+      const frontMatter = activeDraft.pages.filter(
+        (p) => p.kind === 'title' || p.kind === 'index'
+      );
+      nextPages = [...frontMatter, ...importedPages];
+    } else {
+      nextPages = [...activeDraft.pages, ...importedPages];
+    }
+
+    updateActiveDraft((d) => {
+      if (mode === 'replace') {
+        const frontMatter = d.pages.filter((p) => p.kind === 'title' || p.kind === 'index');
+        return { ...d, pages: [...frontMatter, ...importedPages] };
+      }
+      return { ...d, pages: [...d.pages, ...importedPages] };
+    });
+
+    const nextSeq = buildRenderedSequence(
+      nextPages,
+      config.singleSidedTearOut,
+      config.readingDirection,
+      config.defaultBackDesign
+    );
+    const jumpIdx = nextSeq.findIndex((s) => s.item.id === firstImportedId);
+    if (jumpIdx >= 0) setSelectedPageIndex(jumpIdx);
+    setActiveView('studio');
+    setNotice({
+      kind: 'success',
+      text: `Imported ${importedPages.length} KDP-formatted ${
+        importedPages.length === 1 ? 'page' : 'pages'
+      } from "${fileName}".`,
+    });
   };
 
   const handleAddTitlePage = () => {
@@ -1477,7 +1617,10 @@ export default function App() {
                 onUploadBackPageImage={triggerBackPageImageUpload}
                 onClearBackPageImage={handleClearBackPageImage}
                 onUploadStoryImage={triggerStoryImageUpload}
+                onClearStoryImage={handleClearStoryImage}
+                onAddMatchingIllustration={handleAddMatchingIllustration}
                 onOpenStoryEditor={setStoryEditorPageId}
+                onOpenImportPdf={() => setIsImportPdfOpen(true)}
                 onBulkUpload={() => bulkInputRef.current?.click()}
                 onClearPageImage={handleClearPageImage}
                 onDeletePage={handleDeletePage}
@@ -1523,9 +1666,11 @@ export default function App() {
                 renderedPageCount={sequence.length}
                 onTriggerBulkUpload={() => bulkInputRef.current?.click()}
                 onTriggerPageUpload={triggerPageUpload}
+                onOpenImportPdf={() => setIsImportPdfOpen(true)}
                 onAddEmptyCutoutPage={handleAddEmptyCutoutPage}
                 onAddSvgTemplatePage={handleAddSvgTemplatePage}
                 onAddStoryTextPage={handleAddStoryTextPage}
+                onAddWordsAndIllustrationPair={handleAddWordsAndIllustrationPair}
                 onAddTitlePage={handleAddTitlePage}
                 onAddOrOpenIndex={() => {
                   const existing = pages.find((p) => p.kind === 'index');
@@ -1653,6 +1798,14 @@ export default function App() {
         open={isNewStoryOpen}
         onClose={() => setIsNewStoryOpen(false)}
         onCreate={handleCreateNewStory}
+      />
+
+      <ImportPdfModal
+        open={isImportPdfOpen}
+        config={config}
+        metrics={metrics}
+        onClose={() => setIsImportPdfOpen(false)}
+        onImportPages={handleImportPdfPages}
       />
 
       <StoryEditorModal

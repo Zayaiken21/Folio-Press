@@ -449,6 +449,8 @@ export function PageSheet({
         const imgPos = page.item.storyImagePosition ?? 'top';
         const imgWidthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
         const rawBody = page.item.bodyText || '';
+        const isShortWithImage = hasStoryImg && rawBody.trim().length > 0 && rawBody.trim().length < 180;
+        const maxImgRatio = isShortWithImage ? 0.66 : 0.48;
         const paras = rawBody.split(/\n{2,}/);
         const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
         const topText = paras.slice(0, splitIdx).join('\n\n');
@@ -478,7 +480,7 @@ export function PageSheet({
                 alt={page.item.storyImageCaption || page.item.title || 'Story illustration'}
                 decoding="async"
                 referrerPolicy="no-referrer"
-                style={{ maxHeight: Math.max(24, frameHIn * 0.48 * scale) }}
+                style={{ maxHeight: Math.max(24, frameHIn * maxImgRatio * scale) }}
                 className="w-full object-contain bg-white rounded-[2px]"
               />
               {page.item.storyImageCaption?.trim() && !compact && (
@@ -502,7 +504,7 @@ export function PageSheet({
               padding: Math.max(3, 0.1 * scale),
               fontFamily: cssFont,
             }}
-            className="absolute flex flex-col overflow-hidden"
+            className={`absolute flex flex-col overflow-hidden ${isShortWithImage ? 'justify-between' : ''}`}
           >
             {runningChapterHeader && (
               <div
@@ -538,29 +540,52 @@ export function PageSheet({
             )}
 
             {hasStoryImg && imgPos === 'top' && (
-              <>
+              <div
+                className={`flex flex-col overflow-hidden flex-1 ${
+                  isShortWithImage ? 'justify-center gap-2' : ''
+                }`}
+              >
                 {renderStoryImg()}
-                <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
+                <p
+                  style={textStyle}
+                  className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
+                >
                   {rawBody}
-                </p>
-              </>
-            )}
-
-            {hasStoryImg && imgPos === 'middle' && (
-              <div className="flex flex-col overflow-hidden flex-1">
-                <p style={textStyle} className="whitespace-pre-wrap shrink-0">
-                  {topText}
-                </p>
-                {renderStoryImg()}
-                <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
-                  {bottomText}
                 </p>
               </div>
             )}
 
+            {hasStoryImg && imgPos === 'middle' && (
+              <div
+                className={`flex flex-col overflow-hidden flex-1 ${
+                  isShortWithImage ? 'justify-center gap-2' : ''
+                }`}
+              >
+                <p style={textStyle} className="whitespace-pre-wrap shrink-0">
+                  {topText}
+                </p>
+                {renderStoryImg()}
+                {bottomText ? (
+                  <p
+                    style={textStyle}
+                    className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
+                  >
+                    {bottomText}
+                  </p>
+                ) : null}
+              </div>
+            )}
+
             {hasStoryImg && imgPos === 'bottom' && (
-              <div className="flex flex-col overflow-hidden flex-1">
-                <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
+              <div
+                className={`flex flex-col overflow-hidden flex-1 ${
+                  isShortWithImage ? 'justify-center gap-2' : ''
+                }`}
+              >
+                <p
+                  style={textStyle}
+                  className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
+                >
                   {rawBody}
                 </p>
                 {renderStoryImg()}

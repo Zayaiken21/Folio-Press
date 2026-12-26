@@ -918,12 +918,17 @@ export async function exportKdpPdf(
         cursorY += 0.18 * scale;
       }
 
+      const rawBody = page.item.bodyText || '';
+      const hasStoryImg = Boolean(page.item.storyImageUrl);
+      const isShortWithImage = hasStoryImg && rawBody.trim().length > 0 && rawBody.trim().length < 180;
+      const maxImgRatio = isShortWithImage ? 0.66 : 0.48;
+
       const drawStoryImage = async (availPxH: number) => {
         if (!page.item.storyImageUrl) return;
         const widthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
         const imgMaxW = contentW * (widthPct / 100);
         const capPxH = page.item.storyImageCaption?.trim() ? 0.24 * scale : 0;
-        const imgMaxH = Math.min(availPxH - capPxH - 0.12 * scale, heightPx * 0.5);
+        const imgMaxH = Math.min(availPxH - capPxH - 0.12 * scale, heightPx * maxImgRatio);
         if (imgMaxH < 0.35 * scale) return;
         try {
           const img = await loadImageElement(page.item.storyImageUrl);
@@ -975,11 +980,45 @@ export async function exportKdpPdf(
         }
       };
 
-      const rawBody = page.item.bodyText || '';
-      const hasStoryImg = Boolean(page.item.storyImageUrl);
       const imgPos = page.item.storyImagePosition ?? 'top';
+      const measureTextHeight = (text: string) => {
+        if (!text.trim()) return 0;
+        ctx.font = `${bodyItalic} ${bodyWeight} ${bodyPx}px ${cssFont}`;
+        const lines = wrapCanvasText(ctx, text, contentW);
+        return lines.reduce((sum, l) => sum + (l === '' ? bodyLineH * 0.65 : bodyLineH), 0);
+      };
 
-      if (hasStoryImg && imgPos === 'top') {
+      if (hasStoryImg && isShortWithImage) {
+        // Vertically balance short (e.g. 1-sentence) story text + image cleanly inside the safe area
+        const textH = measureTextHeight(rawBody);
+        const capPxH = page.item.storyImageCaption?.trim() ? 0.24 * scale : 0;
+        const gapH = 0.16 * scale;
+        const availForImg = Math.max(0.6 * scale, maxBottomPx - cursorY - textH - capPxH - gapH);
+        let imgH = 0;
+        try {
+          const img = await loadImageElement(page.item.storyImageUrl!);
+          const ratio = (img.naturalWidth || 4) / (img.naturalHeight || 3);
+          const widthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
+          const maxW = contentW * (widthPct / 100);
+          const maxH = Math.min(availForImg, heightPx * maxImgRatio);
+          imgH = Math.min(maxH, maxW / ratio);
+        } catch {
+          imgH = 0;
+        }
+        const totalBlockH = imgH + capPxH + textH + gapH;
+        const extraY = Math.max(0, (maxBottomPx - cursorY - totalBlockH) / 2);
+        cursorY += extraY;
+
+        if (imgPos === 'top' || imgPos === 'middle') {
+          await drawStoryImage(availForImg + capPxH + 0.12 * scale);
+          cursorY += 0.04 * scale;
+          drawTextBlock(rawBody);
+        } else {
+          drawTextBlock(rawBody);
+          cursorY += gapH;
+          await drawStoryImage(availForImg + capPxH + 0.12 * scale);
+        }
+      } else if (hasStoryImg && imgPos === 'top') {
         await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.8 * scale));
         drawTextBlock(rawBody);
       } else if (hasStoryImg && imgPos === 'middle') {

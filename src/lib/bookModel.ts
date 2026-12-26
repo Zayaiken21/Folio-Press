@@ -189,10 +189,9 @@ export interface ComputedIndexEntry {
   isCustom?: boolean;
 }
 
-export function formatPageRangeLabel(startPage: number, endPage: number): string {
+export function formatPageRangeLabel(startPage: number, _endPage?: number): string {
   const s = Math.max(1, Math.round(startPage));
-  const e = Math.max(s, Math.round(endPage));
-  return s === e ? `pg ${s}` : `pg ${s}–${e}`;
+  return `pg ${s}`;
 }
 
 export function getBookFormatGuidance(formatType: BookConfig['formatType']): string {

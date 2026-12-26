@@ -39,9 +39,11 @@ interface TearOutGalleryProps {
   renderedPageCount: number;
   onTriggerBulkUpload: () => void;
   onTriggerPageUpload: (pageId: string) => void;
+  onOpenImportPdf?: () => void;
   onAddEmptyCutoutPage: (activityType?: ActivityType) => void;
   onAddSvgTemplatePage: (templateId: ActivityTemplateId) => void;
   onAddStoryTextPage: () => void;
+  onAddWordsAndIllustrationPair?: () => void;
   onAddTitlePage: () => void;
   onAddOrOpenIndex?: () => void;
   onUpdatePage: (id: string, patch: Partial<BookPageItem>) => void;
@@ -67,9 +69,11 @@ export function TearOutGallery({
   renderedPageCount,
   onTriggerBulkUpload,
   onTriggerPageUpload,
+  onOpenImportPdf,
   onAddEmptyCutoutPage,
   onAddSvgTemplatePage,
   onAddStoryTextPage,
+  onAddWordsAndIllustrationPair,
   onAddTitlePage,
   onAddOrOpenIndex,
   onUpdatePage,
@@ -154,6 +158,17 @@ export function TearOutGallery({
             Import Images
           </button>
 
+          {onOpenImportPdf && (
+            <button
+              type="button"
+              onClick={onOpenImportPdf}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md whitespace-nowrap transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+              Import PDF
+            </button>
+          )}
+
           {isCutoutMode && (
             <>
               <button
@@ -205,6 +220,18 @@ export function TearOutGallery({
             <FileText className="w-3.5 h-3.5" aria-hidden="true" />
             {config.formatType === 'kids_story' ? 'Story Page' : config.formatType === 'regular' ? 'Chapter / Text' : 'Text'}
           </button>
+
+          {onAddWordsAndIllustrationPair && (
+            <button
+              type="button"
+              onClick={onAddWordsAndIllustrationPair}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-50 rounded-md whitespace-nowrap"
+              title="Adds a text page followed by a matching illustration page"
+            >
+              <ImagePlus className="w-3.5 h-3.5 text-blue-700" aria-hidden="true" />
+              Words + Picture
+            </button>
+          )}
 
           <button
             type="button"
@@ -357,6 +384,16 @@ export function TearOutGallery({
                 <Upload className="w-3.5 h-3.5" />
                 Import Images
               </button>
+              {onOpenImportPdf && (
+                <button
+                  type="button"
+                  onClick={onOpenImportPdf}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  Import PDF
+                </button>
+              )}
               {isCutoutMode ? (
                 <button
                   type="button"

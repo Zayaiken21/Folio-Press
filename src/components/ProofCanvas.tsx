@@ -323,7 +323,7 @@ export function ProofCanvas({
           : page.item.indexStyle === 'index'
           ? 'Index'
           : 'Contents';
-      return `PDF p. ${page.pageNumber} · ${styleName} (live page ranges)`;
+      return `PDF p. ${page.pageNumber} · ${styleName} (live page numbers)`;
     }
     if (!isCutout) {
       const ch = resolveActiveChapterForPage(page, sequence);
@@ -331,7 +331,7 @@ export function ProofCanvas({
       if (ch) {
         const shortTitle =
           ch.entry.title.length > 26 ? `${ch.entry.title.slice(0, 25)}…` : ch.entry.title;
-        return `PDF p. ${page.pageNumber} · ${sideText} · ${ch.isStartPage ? 'Start of' : 'In'} “${shortTitle}” (${ch.entry.rangeLabel})`;
+        return `PDF p. ${page.pageNumber} · ${sideText} · ${ch.isStartPage ? 'Start of' : 'In'} “${shortTitle}”`;
       }
       return `PDF p. ${page.pageNumber} · ${sideText}`;
     }
