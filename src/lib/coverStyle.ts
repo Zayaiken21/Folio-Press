@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import type { BookConfig, CoverSpineState, CoverTextBackdropStyle, FontFamilyId } from './kdpSpecs';
+import type { BookConfig, CoverSpineState, CoverSpineStyle, CoverTextBackdropStyle, FontFamilyId } from './kdpSpecs';
 
 export interface CoverBackdropOption {
   id: CoverTextBackdropStyle;
@@ -150,57 +150,243 @@ export function getCoverTextPlateCss(
   }
 }
 
+
+export interface SpineStyleOption {
+  id: CoverSpineStyle;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const SPINE_STYLE_OPTIONS: SpineStyleOption[] = [
+  {
+    id: 'solid',
+    label: 'Solid Cloth',
+    shortLabel: 'Solid',
+    description: 'Clean flat bookcloth edge-to-edge across spine and hinges.',
+  },
+  {
+    id: 'gradient',
+    label: 'Smooth Blend',
+    shortLabel: 'Blend',
+    description: 'Seamless vertical gradient from top color to bottom color to match cover art.',
+  },
+  {
+    id: 'silk',
+    label: 'Bookcloth Sheen',
+    shortLabel: 'Silk',
+    description: 'Vertical blend with subtle 3D crease shading along the spine edges.',
+  },
+  {
+    id: 'foil_banded',
+    label: 'Foil Bands',
+    shortLabel: 'Foil',
+    description: 'Rich cloth blend framed by refined top & bottom metallic foil hairline bands.',
+  },
+];
+
+export interface SpinePreset {
+  id: string;
+  label: string;
+  style: CoverSpineStyle;
+  bgColor: string;
+  bgColorEnd: string;
+  accentColor: string;
+  textColor: string;
+}
+
+export const SPINE_LUXURY_PRESETS: SpinePreset[] = [
+  {
+    id: 'aurora-cobalt',
+    label: 'Sky → Cobalt',
+    style: 'foil_banded',
+    bgColor: '#22b8cf',
+    bgColorEnd: '#1e3a8a',
+    accentColor: '#f5e6c8',
+    textColor: '#ffffff',
+  },
+  {
+    id: 'midnight-gold',
+    label: 'Midnight Gold',
+    style: 'foil_banded',
+    bgColor: '#0f172a',
+    bgColorEnd: '#1e1b4b',
+    accentColor: '#e2c891',
+    textColor: '#f5e6c8',
+  },
+  {
+    id: 'iris-rose',
+    label: 'Iris → Rose',
+    style: 'silk',
+    bgColor: '#3730a3',
+    bgColorEnd: '#9d174d',
+    accentColor: '#fbcfe8',
+    textColor: '#ffffff',
+  },
+  {
+    id: 'forest-brass',
+    label: 'Forest Brass',
+    style: 'foil_banded',
+    bgColor: '#064e3b',
+    bgColorEnd: '#022c22',
+    accentColor: '#e2c891',
+    textColor: '#f5e6c8',
+  },
+  {
+    id: 'burgundy-ivory',
+    label: 'Burgundy',
+    style: 'foil_banded',
+    bgColor: '#7f1d1d',
+    bgColorEnd: '#450a0a',
+    accentColor: '#f5e6c8',
+    textColor: '#fffbeb',
+  },
+  {
+    id: 'pearl-slate',
+    label: 'Pearl Ink',
+    style: 'silk',
+    bgColor: '#f8fafc',
+    bgColorEnd: '#e2e8f0',
+    accentColor: '#94a3b8',
+    textColor: '#0f172a',
+  },
+];
+
 export const SPINE_BG_SWATCHES: Array<{ hex: string; label: string }> = [
   { hex: '#ffffff', label: 'Pure White' },
   { hex: '#faf7f0', label: 'Warm Ivory' },
-  { hex: '#0f172a', label: 'Midnight Navy' },
+  { hex: '#22b8cf', label: 'Cerulean Sky' },
   { hex: '#1e3a8a', label: 'Royal Blue' },
-  { hex: '#7c2d12', label: 'Leather Sepia' },
-  { hex: '#064e3b', label: 'Forest Cloth' },
+  { hex: '#0f172a', label: 'Midnight Navy' },
   { hex: '#4c1d95', label: 'Royal Plum' },
   { hex: '#881337', label: 'Burgundy' },
+  { hex: '#064e3b', label: 'Forest Cloth' },
+  { hex: '#7c2d12', label: 'Leather Sepia' },
 ];
 
 export const SPINE_TEXT_SWATCHES: Array<{ hex: string; label: string }> = [
-  { hex: '#0f172a', label: 'Ink Black' },
   { hex: '#ffffff', label: 'Crisp White' },
   { hex: '#f5e6c8', label: 'Champagne Gold' },
   { hex: '#e2e8f0', label: 'Silver Mist' },
+  { hex: '#0f172a', label: 'Ink Black' },
   { hex: '#7c2d12', label: 'Sepia' },
 ];
 
+export function isDarkHex(hex: string): boolean {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length !== 6) return false;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
+  return r * 0.299 + g * 0.587 + b * 0.114 < 145;
+}
+
 export function resolveSpineConfig(config: BookConfig): Required<CoverSpineState> {
   const s = config.coverDesigner?.spine ?? {};
-  const bg = (s.bgColor || '#ffffff').trim();
-  const isDarkBg = (() => {
-    const clean = bg.replace('#', '');
-    if (clean.length !== 6) return false;
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return false;
-    return r * 0.299 + g * 0.587 + b * 0.114 < 145;
-  })();
-  const defaultInk = isDarkBg ? '#f8fafc' : '#0f172a';
+  const style: CoverSpineStyle =
+    s.style === 'solid' || s.style === 'gradient' || s.style === 'silk' || s.style === 'foil_banded'
+      ? s.style
+      : s.bgColorEnd
+      ? 'gradient'
+      : 'solid';
+  const bg = (s.bgColor || '#0f172a').trim();
+  const bgEnd = (s.bgColorEnd || bg).trim();
+  const defaultInk = isDarkHex(bg) || isDarkHex(bgEnd) ? '#f8fafc' : '#0f172a';
   const font: FontFamilyId = s.fontFamily ?? config.coverFontFamily ?? 'serif';
   return {
+    style,
     bgColor: bg,
+    bgColorEnd: bgEnd,
+    accentColor: (s.accentColor || '#e2c891').trim(),
     textColor: (s.textColor || defaultInk).trim(),
     customTitle: s.customTitle ?? '',
     showAuthor: s.showAuthor ?? true,
+    showText: s.showText ?? true,
     fontFamily: font,
     textScale: Math.min(1.35, Math.max(0.6, s.textScale ?? 1)),
   };
 }
 
-export function getSpineDisplayLabel(config: BookConfig): string {
-  const sp = resolveSpineConfig(config);
-  const baseTitle = (sp.customTitle.trim() || config.title || 'My Book').trim();
-  const author = (config.author || '').trim();
-  if (sp.showAuthor && author) {
-    return `${baseTitle}  —  ${author}`;
+export function buildSpineBackgroundCss(spine: Required<CoverSpineState>): string {
+  const top = spine.bgColor;
+  const bot = spine.style === 'solid' ? spine.bgColor : spine.bgColorEnd;
+  if (spine.style === 'silk' || spine.style === 'foil_banded') {
+    return [
+      'linear-gradient(90deg, rgba(2,6,23,0.22) 0%, rgba(255,255,255,0.08) 18%, rgba(255,255,255,0.02) 50%, rgba(255,255,255,0.08) 82%, rgba(2,6,23,0.22) 100%)',
+      `linear-gradient(180deg, ${top} 0%, ${bot} 100%)`,
+    ].join(', ');
   }
-  return baseTitle;
+  if (spine.style === 'gradient') {
+    return `linear-gradient(180deg, ${top} 0%, ${bot} 100%)`;
+  }
+  return top;
+}
+
+export function getSpineDisplayParts(config: BookConfig): { title: string; author: string } {
+  const sp = resolveSpineConfig(config);
+  const title = (sp.customTitle.trim() || config.title || 'My Book').trim();
+  const author = sp.showAuthor ? (config.author || '').trim() : '';
+  return { title, author };
+}
+
+export function getSpineDisplayLabel(config: BookConfig): string {
+  const { title, author } = getSpineDisplayParts(config);
+  return author ? `${title}  —  ${author}` : title;
+}
+
+/**
+ * Samples average top-edge & bottom-edge RGB colors from a cover image so the spine
+ * gradient can blend seamlessly into the artwork with one click.
+ */
+export async function sampleCoverEdgeGradient(
+  imageUrl: string,
+  side: 'left' | 'right' = 'left'
+): Promise<{ top: string; bottom: string; textColor: string } | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = 64;
+        const h = 96;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        if (!ctx) return resolve(null);
+        ctx.drawImage(img, 0, 0, w, h);
+        const stripW = 8;
+        const sx = side === 'left' ? 1 : w - stripW - 1;
+        const avgSlice = (sy: number, sh: number) => {
+          const data = ctx.getImageData(sx, sy, stripW, sh).data;
+          let r = 0;
+          let g = 0;
+          let b = 0;
+          let count = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            r += data[i];
+            g += data[i + 1];
+            b += data[i + 2];
+            count++;
+          }
+          const toHex = (n: number) =>
+            Math.max(0, Math.min(255, Math.round(n / Math.max(1, count))))
+              .toString(16)
+              .padStart(2, '0');
+          return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+        };
+        const top = avgSlice(2, 16);
+        const bottom = avgSlice(h - 18, 16);
+        const textColor = isDarkHex(top) || isDarkHex(bottom) ? '#f8fafc' : '#0f172a';
+        resolve({ top, bottom, textColor });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = imageUrl;
+  });
 }
 
 /**

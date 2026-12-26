@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { ChecklistView } from './components/ChecklistView';
 import { CoverAndSpecsView } from './components/CoverAndSpecsView';
 import { DraftsView } from './components/DraftsView';
-import { ImportPdfModal } from './components/ImportPdfModal';
+import { ImportPdfModal, type PdfImportDestination } from './components/ImportPdfModal';
 import { InspectorSidebar } from './components/InspectorSidebar';
 import { InstallAppBanner } from './components/InstallAppBanner';
 import { JournalView } from './components/JournalView';
@@ -28,6 +28,7 @@ import {
   type ComplianceCheck,
   type CoverDesignerState,
   type IndexStyle,
+  type OverlayImageItem,
 } from './lib/kdpSpecs';
 import {
   SVG_ACTIVITY_LIBRARY,
@@ -58,6 +59,7 @@ import {
   setSavedActiveDraftId,
 } from './lib/deviceStorage';
 import { exportKdpCoverWrapPdf, exportKdpPdf } from './lib/pdfExport';
+import { enhanceImageFileForPrint } from './lib/imageEnhancer';
 import { sliceStyleRanges } from './lib/inlineText';
 import type { PromptPackResult } from './lib/promptGenerator';
 
@@ -77,22 +79,19 @@ async function readImageFile(file: File): Promise<{
   width: number;
   height: number;
   cleanName: string;
+  wasUpscaled?: boolean;
+  enhanced?: boolean;
 } | null> {
-  if (!file.type.startsWith('image/')) return null;
-  const dataUrl = await new Promise<string>((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.readAsDataURL(file);
-  });
-  if (!dataUrl) return null;
-  const dims = await new Promise<{ width: number; height: number }>((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
-    img.onerror = () => resolve({ width: 0, height: 0 });
-    img.src = dataUrl;
-  });
-  const cleanName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ').trim();
-  return { dataUrl, width: dims.width, height: dims.height, cleanName };
+  const result = await enhanceImageFileForPrint(file);
+  if (!result) return null;
+  return {
+    dataUrl: result.dataUrl,
+    width: result.width,
+    height: result.height,
+    cleanName: result.cleanName,
+    wasUpscaled: result.wasUpscaled,
+    enhanced: result.enhanced,
+  };
 }
 
 export default function App() {
@@ -125,9 +124,13 @@ export default function App() {
   const backCoverInputRef = useRef<HTMLInputElement>(null);
   const backPageImageInputRef = useRef<HTMLInputElement>(null);
   const storyImageInputRef = useRef<HTMLInputElement>(null);
+  const extraPageImageInputRef = useRef<HTMLInputElement>(null);
+  const extraCoverImageInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetPageIdRef = useRef<string | null>(null);
   const backPageTargetIdRef = useRef<string | null>(null);
   const storyImageTargetIdRef = useRef<string | null>(null);
+  const extraPageTargetIdRef = useRef<string | null>(null);
+  const extraCoverSideRef = useRef<'front' | 'back'>('front');
   const persistedMetaRef = useRef<Map<string, number>>(new Map());
   const latestDraftsRef = useRef<BookDraft[]>([]);
   const saveTimerRef = useRef<number | null>(null);
@@ -771,6 +774,122 @@ export default function App() {
     setNotice({ kind: 'success', text: 'Removed inline story image.' });
   };
 
+  const triggerExtraPageImageUpload = (pageId: string) => {
+    extraPageTargetIdRef.current = pageId;
+    extraPageImageInputRef.current?.click();
+  };
+
+  const handleExtraPageImageChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    const targetId = extraPageTargetIdRef.current;
+    e.target.value = '';
+    if (files.length === 0 || !targetId) return;
+    const newItems: OverlayImageItem[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const parsed = await readImageFile(files[i]);
+      if (!parsed) continue;
+      newItems.push({
+        id: `ov-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        url: parsed.dataUrl,
+        alt: parsed.cleanName || 'Extra image',
+        x: 50 + (i % 3) * 8 - 8,
+        y: 50 + (i % 3) * 6 - 6,
+        widthPct: 30,
+        rotation: 0,
+        opacity: 1,
+        radiusPct: 6,
+        borderStyle: 'none',
+        shadow: true,
+        naturalWidth: parsed.width,
+        naturalHeight: parsed.height,
+      });
+    }
+    if (newItems.length === 0) return;
+    updateActiveDraft((d) => ({
+      ...d,
+      pages: d.pages.map((p) =>
+        p.id === targetId
+          ? { ...p, extraImages: [...(p.extraImages ?? []), ...newItems] }
+          : p
+      ),
+    }));
+    setNotice({
+      kind: 'success',
+      text: `Added ${newItems.length} print-enhanced ${newItems.length === 1 ? 'image' : 'images'} to this page.`,
+    });
+  };
+
+  const handleUpdatePageExtraImage = (
+    pageId: string,
+    imageId: string,
+    patch: Partial<OverlayImageItem>
+  ) => {
+    updateActiveDraft((d) => ({
+      ...d,
+      pages: d.pages.map((p) =>
+        p.id === pageId
+          ? {
+              ...p,
+              extraImages: (p.extraImages ?? []).map((img) =>
+                img.id === imageId ? { ...img, ...patch } : img
+              ),
+            }
+          : p
+      ),
+    }));
+  };
+
+  const triggerExtraCoverImageUpload = (side: 'front' | 'back') => {
+    extraCoverSideRef.current = side;
+    extraCoverImageInputRef.current?.click();
+  };
+
+  const handleExtraCoverImageChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    const side = extraCoverSideRef.current;
+    e.target.value = '';
+    if (files.length === 0) return;
+    const newItems: OverlayImageItem[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const parsed = await readImageFile(files[i]);
+      if (!parsed) continue;
+      newItems.push({
+        id: `cov-ov-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+        url: parsed.dataUrl,
+        alt: parsed.cleanName || 'Cover accent',
+        x: 50 + (i % 3) * 10 - 10,
+        y: side === 'front' ? 56 : 64,
+        widthPct: 28,
+        rotation: 0,
+        opacity: 1,
+        radiusPct: 8,
+        borderStyle: 'white',
+        shadow: true,
+        naturalWidth: parsed.width,
+        naturalHeight: parsed.height,
+      });
+    }
+    if (newItems.length === 0) return;
+    updateActiveDraft((d) => {
+      const prevDesign = d.config.coverDesigner ?? {};
+      const key = side === 'front' ? 'frontExtraImages' : 'backExtraImages';
+      return {
+        ...d,
+        config: {
+          ...d.config,
+          coverDesigner: {
+            ...prevDesign,
+            [key]: [...(prevDesign[key] ?? []), ...newItems],
+          },
+        },
+      };
+    });
+    setNotice({
+      kind: 'success',
+      text: `Added ${newItems.length} print-enhanced accent ${newItems.length === 1 ? 'image' : 'images'} to the ${side === 'front' ? 'Front' : 'Back'} Cover.`,
+    });
+  };
+
   const handleSplitStoryPage = (pageId: string) => {
     const target = pages.find((p) => p.id === pageId);
     if (!target) return;
@@ -1073,29 +1192,32 @@ export default function App() {
 
   const handleImportPdfPages = (
     importedPages: BookPageItem[],
-    mode: 'append' | 'replace',
-    fileName: string
+    mode: PdfImportDestination,
+    fileName: string,
+    meta?: { resumeAfterPageId?: string | null; skippedDuplicates?: number }
   ) => {
     if (!activeDraft || importedPages.length === 0) return;
     const firstImportedId = importedPages[0].id;
     let nextPages: BookPageItem[];
 
-    if (mode === 'replace') {
-      const frontMatter = activeDraft.pages.filter(
-        (p) => p.kind === 'title' || p.kind === 'index'
-      );
-      nextPages = [...frontMatter, ...importedPages];
-    } else {
-      nextPages = [...activeDraft.pages, ...importedPages];
-    }
-
-    updateActiveDraft((d) => {
+    const computeMerged = (existing: BookPageItem[]): BookPageItem[] => {
       if (mode === 'replace') {
-        const frontMatter = d.pages.filter((p) => p.kind === 'title' || p.kind === 'index');
-        return { ...d, pages: [...frontMatter, ...importedPages] };
+        const frontMatter = existing.filter((p) => p.kind === 'title' || p.kind === 'index');
+        return [...frontMatter, ...importedPages];
       }
-      return { ...d, pages: [...d.pages, ...importedPages] };
-    });
+      if (mode === 'resume' && meta?.resumeAfterPageId) {
+        const anchorIdx = existing.findIndex((p) => p.id === meta.resumeAfterPageId);
+        if (anchorIdx >= 0) {
+          const copy = [...existing];
+          copy.splice(anchorIdx + 1, 0, ...importedPages);
+          return copy;
+        }
+      }
+      return [...existing, ...importedPages];
+    };
+
+    nextPages = computeMerged(activeDraft.pages);
+    updateActiveDraft((d) => ({ ...d, pages: computeMerged(d.pages) }));
 
     const nextSeq = buildRenderedSequence(
       nextPages,
@@ -1106,11 +1228,17 @@ export default function App() {
     const jumpIdx = nextSeq.findIndex((s) => s.item.id === firstImportedId);
     if (jumpIdx >= 0) setSelectedPageIndex(jumpIdx);
     setActiveView('studio');
+    const skippedNote =
+      meta?.skippedDuplicates && meta.skippedDuplicates > 0
+        ? ` (skipped ${meta.skippedDuplicates} duplicate ${
+            meta.skippedDuplicates === 1 ? 'page' : 'pages'
+          })`
+        : '';
     setNotice({
       kind: 'success',
-      text: `Imported ${importedPages.length} KDP-formatted ${
+      text: `${mode === 'resume' ? 'Resumed with' : 'Imported'} ${importedPages.length} KDP-formatted ${
         importedPages.length === 1 ? 'page' : 'pages'
-      } from "${fileName}".`,
+      } from "${fileName}"${skippedNote}.`,
     });
   };
 
@@ -1475,6 +1603,22 @@ export default function App() {
         onChange={handleStoryImageInputChange}
         className="sr-only"
       />
+      <input
+        ref={extraPageImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        onChange={handleExtraPageImageChange}
+        className="sr-only"
+      />
+      <input
+        ref={extraCoverImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        multiple
+        onChange={handleExtraCoverImageChange}
+        className="sr-only"
+      />
 
       <div className="relative z-10 flex-1 flex flex-col w-full max-w-full">
       <InstallAppBanner />
@@ -1563,6 +1707,7 @@ export default function App() {
                   onClearBackPageImage={handleClearBackPageImage}
                   onUploadStoryImage={triggerStoryImageUpload}
                   onClearStoryImage={handleClearStoryImage}
+                  onUploadExtraPageImage={triggerExtraPageImageUpload}
                   onAddMatchingIllustration={handleAddMatchingIllustration}
                   onOpenStoryEditor={setStoryEditorPageId}
                   onOpenImportPdf={() => setIsImportPdfOpen(true)}
@@ -1594,6 +1739,7 @@ export default function App() {
                 }
                 onOpenStoryEditor={setStoryEditorPageId}
                 onEditActivePage={openPageEditorPanel}
+                onUpdateExtraImage={handleUpdatePageExtraImage}
                 isSidebarOpen={isSidebarOpen}
                 onToggleSidebar={() => setIsSidebarOpen((v) => !v)}
                 canUndo={historyMeta.canUndo}
@@ -1743,6 +1889,7 @@ export default function App() {
                     isExporting={isExporting}
                     onUploadCoverImage={() => coverInputRef.current?.click()}
                     onUploadBackCoverImage={() => backCoverInputRef.current?.click()}
+                    onUploadExtraCoverImage={triggerExtraCoverImageUpload}
                     onDropCoverImageFile={applyCoverImageFile}
                     onRemoveCoverImage={handleRemoveCoverImage}
                     onUpdateCoverDesigner={handleUpdateCoverDesigner}
@@ -1807,6 +1954,7 @@ export default function App() {
         open={isImportPdfOpen}
         config={config}
         metrics={metrics}
+        existingPages={pages}
         onClose={() => setIsImportPdfOpen(false)}
         onImportPages={handleImportPdfPages}
       />

@@ -7,6 +7,7 @@ import {
   type CutLineStyle,
   type CutLineWeight,
   type KdpMetrics,
+  type OverlayImageItem,
 } from './kdpSpecs';
 import {
   buildActivitySvgMarkup,
@@ -28,7 +29,7 @@ import {
 import {
   formatTocPageLabel,
   getCoverBackdropMeta,
-  getSpineDisplayLabel,
+  getSpineDisplayParts,
   parseChapterEyebrow,
   resolveCoverBackdrop,
   resolveSpineConfig,
@@ -118,6 +119,137 @@ function getDashPattern(style: CutLineStyle, weight: CutLineWeight): number[] {
  * Draws a crisp, resolution-independent vector scissor glyph centered strictly ON (cx, cy)
  * with slim white-outlined blades aligned along the continuous cut line so zero uncut gap remains.
  */
+/**
+ * Renders secondary/companion overlay images (logos, badges, stickers, accent photos)
+ * at 300 DPI with exact corner rounding, border frame, soft shadow, opacity, and rotation
+ * matching PageSheet and CoverAndSpecsView 1:1.
+ */
+async function drawOverlayImagesToPdf(
+  pdf: jsPDF,
+  items: OverlayImageItem[] | undefined,
+  areaX: number,
+  areaY: number,
+  areaW: number,
+  areaH: number,
+  dpi = 300
+): Promise<void> {
+  if (!items || items.length === 0) return;
+
+  for (const ov of items) {
+    if (!ov?.url) continue;
+    let img: HTMLImageElement | null = null;
+    try {
+      img = await loadImageElement(ov.url);
+    } catch {
+      img = null;
+    }
+    if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) continue;
+
+    const aspect = img.naturalHeight / img.naturalWidth;
+    const baseWIn = (Math.max(4, Math.min(95, ov.widthPct || 28)) / 100) * areaW;
+    const baseHIn = baseWIn * aspect;
+    const cxIn = areaX + (ov.x / 100) * areaW;
+    const cyIn = areaY + (ov.y / 100) * areaH;
+
+    const borderPx =
+      ov.borderStyle === 'white'
+        ? Math.max(3, Math.round(areaW * dpi * 0.008))
+        : ov.borderStyle === 'gold'
+        ? Math.max(2, Math.round(areaW * dpi * 0.006))
+        : ov.borderStyle === 'ink'
+        ? Math.max(2, Math.round(areaW * dpi * 0.005))
+        : 0;
+
+    const shadowBlurPx = ov.shadow ? Math.max(8, Math.round(areaW * dpi * 0.028)) : 0;
+    const shadowOffYPx = ov.shadow ? Math.max(3, Math.round(areaW * dpi * 0.01)) : 0;
+    const padPx = Math.max(6, shadowBlurPx + shadowOffYPx + borderPx + 4);
+
+    const wPx = Math.max(12, Math.round(baseWIn * dpi));
+    const hPx = Math.max(12, Math.round(baseHIn * dpi));
+    const rad = ((ov.rotation || 0) * Math.PI) / 180;
+    const cos = Math.abs(Math.cos(rad));
+    const sin = Math.abs(Math.sin(rad));
+
+    const rawCanvasW = Math.ceil((wPx + padPx * 2) * cos + (hPx + padPx * 2) * sin);
+    const rawCanvasH = Math.ceil((wPx + padPx * 2) * sin + (hPx + padPx * 2) * cos);
+    const fitScale = Math.min(1, 2600 / Math.max(1, rawCanvasW, rawCanvasH));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(16, Math.round(rawCanvasW * fitScale));
+    canvas.height = Math.max(16, Math.round(rawCanvasH * fitScale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) continue;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.save();
+    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.scale(fitScale, fitScale);
+    ctx.rotate(rad);
+    ctx.globalAlpha = Math.max(0.1, Math.min(1, ov.opacity ?? 1));
+
+    const rx = -wPx / 2;
+    const ry = -hPx / 2;
+    const radiusPx = Math.min(wPx, hPx) * (Math.max(0, Math.min(50, ov.radiusPct ?? 0)) / 100);
+
+    const traceRoundedRect = (x: number, y: number, w: number, h: number, r: number) => {
+      const rr = Math.min(r, w / 2, h / 2);
+      ctx.beginPath();
+      ctx.moveTo(x + rr, y);
+      ctx.arcTo(x + w, y, x + w, y + h, rr);
+      ctx.arcTo(x + w, y + h, x, y + h, rr);
+      ctx.arcTo(x, y + h, x, y, rr);
+      ctx.arcTo(x, y, x + w, y, rr);
+      ctx.closePath();
+    };
+
+    if (ov.shadow) {
+      ctx.save();
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+      ctx.shadowBlur = shadowBlurPx;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = shadowOffYPx;
+      ctx.fillStyle = '#ffffff';
+      traceRoundedRect(rx, ry, wPx, hPx, radiusPx);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    traceRoundedRect(rx, ry, wPx, hPx, radiusPx);
+    ctx.clip();
+    ctx.drawImage(img, rx, ry, wPx, hPx);
+    ctx.restore();
+
+    if (borderPx > 0) {
+      ctx.strokeStyle =
+        ov.borderStyle === 'gold'
+          ? '#d4af37'
+          : ov.borderStyle === 'ink'
+          ? '#0f172a'
+          : '#ffffff';
+      ctx.lineWidth = borderPx;
+      traceRoundedRect(rx, ry, wPx, hPx, radiusPx);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const drawWIn = rawCanvasW / dpi;
+    const drawHIn = rawCanvasH / dpi;
+    const dataUrl = canvas.toDataURL('image/png');
+    pdf.addImage(
+      dataUrl,
+      'PNG',
+      cxIn - drawWIn / 2,
+      cyIn - drawHIn / 2,
+      drawWIn,
+      drawHIn,
+      undefined,
+      'FAST'
+    );
+  }
+}
+
 function drawVectorScissors(
   pdf: jsPDF,
   cx: number,
@@ -596,29 +728,125 @@ function renderCoverTextBoxPng(opts: {
   };
 }
 
+function renderLuxurySpineStripPng(opts: {
+  stripWIn: number;
+  stripHIn: number;
+  spineOffsetXIn: number;
+  spineWIn: number;
+  contentYIn: number;
+  contentHIn: number;
+  style: 'solid' | 'gradient' | 'silk' | 'foil_banded';
+  bgColor: string;
+  bgColorEnd: string;
+  accentColor: string;
+  dpi?: number;
+}): { dataUrl: string; wIn: number; hIn: number } | null {
+  const dpi = opts.dpi ?? 300;
+  const wPx = Math.max(24, Math.round(opts.stripWIn * dpi));
+  const hPx = Math.max(64, Math.round(opts.stripHIn * dpi));
+  const canvas = document.createElement('canvas');
+  canvas.width = wPx;
+  canvas.height = hPx;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Base vertical gradient (seamless top-to-bottom across full bleed + hinges)
+  if (opts.style === 'solid') {
+    ctx.fillStyle = opts.bgColor;
+    ctx.fillRect(0, 0, wPx, hPx);
+  } else {
+    const vg = ctx.createLinearGradient(0, 0, 0, hPx);
+    vg.addColorStop(0, opts.bgColor);
+    vg.addColorStop(1, opts.bgColorEnd || opts.bgColor);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, wPx, hPx);
+  }
+
+  // Bookcloth crease sheen shading for 'silk' and 'foil_banded'
+  if (opts.style === 'silk' || opts.style === 'foil_banded') {
+    const hg = ctx.createLinearGradient(0, 0, wPx, 0);
+    hg.addColorStop(0, 'rgba(2, 6, 23, 0.24)');
+    hg.addColorStop(0.18, 'rgba(255, 255, 255, 0.09)');
+    hg.addColorStop(0.5, 'rgba(255, 255, 255, 0.03)');
+    hg.addColorStop(0.82, 'rgba(255, 255, 255, 0.09)');
+    hg.addColorStop(1, 'rgba(2, 6, 23, 0.24)');
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, 0, wPx, hPx);
+  }
+
+  // Refined metallic foil hairline bands top & bottom on the actual spine panel
+  if (opts.style === 'foil_banded') {
+    const spLeft = Math.round(opts.spineOffsetXIn * dpi);
+    const spRight = Math.round((opts.spineOffsetXIn + opts.spineWIn) * dpi);
+    const spWidth = Math.max(8, spRight - spLeft);
+    const padX = Math.max(2, Math.round(spWidth * 0.14));
+    const bandLineW = Math.max(2, Math.round(0.012 * dpi));
+    const topBandY = Math.round((opts.contentYIn + 0.55) * dpi);
+    const botBandY = Math.round((opts.contentYIn + opts.contentHIn - 0.55) * dpi);
+    const gap = Math.max(4, Math.round(0.055 * dpi));
+
+    ctx.save();
+    ctx.fillStyle = opts.accentColor;
+    // Upper double band
+    ctx.globalAlpha = 0.88;
+    ctx.fillRect(spLeft + padX, topBandY, spWidth - padX * 2, bandLineW);
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(spLeft + padX, topBandY + gap, spWidth - padX * 2, Math.max(1, Math.round(bandLineW * 0.6)));
+    // Lower double band
+    ctx.globalAlpha = 0.45;
+    ctx.fillRect(spLeft + padX, botBandY - gap, spWidth - padX * 2, Math.max(1, Math.round(bandLineW * 0.6)));
+    ctx.globalAlpha = 0.88;
+    ctx.fillRect(spLeft + padX, botBandY, spWidth - padX * 2, bandLineW);
+    ctx.restore();
+  }
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    wIn: opts.stripWIn,
+    hIn: opts.stripHIn,
+  };
+}
+
 /**
- * Renders transparent rotated 300 DPI spine typography so it overlays cleanly
- * on ANY custom spine background color with zero white box seams.
+ * Renders transparent rotated 300 DPI spine typography with separate Title & Author
+ * hierarchy so it prints razor-sharp over any spine finish with zero box seams.
  */
 function renderVerticalSpineTextPng(
-  label: string,
+  title: string,
+  author: string,
   fontCss: string,
   textColor: string,
+  accentColor: string,
   textScale = 1,
+  maxLengthIn = 7.2,
   dpi = 300
 ): { dataUrl: string; wIn: number; hIn: number } | null {
-  const clean = label.trim();
-  if (!clean) return null;
-  const fontSizePx = ((11 * Math.min(1.4, Math.max(0.6, textScale))) / 72) * dpi;
+  const cleanTitle = title.trim();
+  const cleanAuthor = author.trim();
+  if (!cleanTitle && !cleanAuthor) return null;
+
+  const titlePt = 11.5 * Math.min(1.35, Math.max(0.6, textScale));
+  const authorPt = titlePt * 0.78;
+  const titlePx = (titlePt / 72) * dpi;
+  const authorPx = (authorPt / 72) * dpi;
+  const gapPx = cleanAuthor ? Math.round(0.28 * dpi) : 0;
+  const sepPx = cleanAuthor ? Math.round(0.18 * dpi) : 0;
+  const padAlong = Math.round(0.2 * dpi);
+
   const measure = document.createElement('canvas');
   const mctx = measure.getContext('2d');
   if (!mctx) return null;
-  const fontSpec = `600 ${fontSizePx}px ${fontCss}`;
-  mctx.font = fontSpec;
-  const textW = Math.ceil(mctx.measureText(clean).width);
-  const padAlong = Math.round(0.16 * dpi);
-  const thickness = Math.max(40, Math.round(fontSizePx * 1.9));
-  const length = textW + padAlong * 2;
+  const titleFont = `700 ${titlePx}px ${fontCss}`;
+  const authorFont = `500 ${authorPx}px ${fontCss}`;
+
+  mctx.font = titleFont;
+  const titleW = cleanTitle ? Math.ceil(mctx.measureText(cleanTitle).width) : 0;
+  mctx.font = authorFont;
+  const authorW = cleanAuthor ? Math.ceil(mctx.measureText(cleanAuthor.toUpperCase()).width * 1.08) : 0;
+
+  const contentLen = titleW + (cleanAuthor ? gapPx + sepPx + authorW : 0);
+  const length = Math.min(Math.round(maxLengthIn * dpi), Math.max(contentLen + padAlong * 2, Math.round(1.6 * dpi)));
+  const thickness = Math.max(48, Math.round(titlePx * 2.05));
 
   const canvas = document.createElement('canvas');
   canvas.width = thickness;
@@ -629,11 +857,41 @@ function renderVerticalSpineTextPng(
   ctx.save();
   ctx.translate(thickness / 2, length / 2);
   ctx.rotate(Math.PI / 2);
-  ctx.font = fontSpec;
-  ctx.fillStyle = textColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(clean, 0, 0);
+
+  // Draw crisp vertical lockup centered inside the spine
+  const totalW = Math.min(length - padAlong * 2, contentLen);
+  const scaleX = contentLen > totalW && contentLen > 0 ? totalW / contentLen : 1;
+  ctx.scale(scaleX, scaleX);
+
+  const startX = -contentLen / 2;
+  if (cleanTitle) {
+    ctx.font = titleFont;
+    ctx.fillStyle = textColor;
+    ctx.fillText(cleanTitle, startX + titleW / 2, 0);
+  }
+
+  if (cleanAuthor) {
+    const diamondX = startX + titleW + gapPx / 2 + sepPx / 2;
+    ctx.save();
+    ctx.fillStyle = accentColor || textColor;
+    ctx.globalAlpha = 0.85;
+    const d = Math.max(3, titlePx * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(diamondX, -d);
+    ctx.lineTo(diamondX + d, 0);
+    ctx.lineTo(diamondX, d);
+    ctx.lineTo(diamondX - d, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.font = authorFont;
+    ctx.fillStyle = textColor;
+    ctx.globalAlpha = 0.9;
+    ctx.fillText(cleanAuthor.toUpperCase(), startX + titleW + gapPx + sepPx + authorW / 2, 0);
+  }
   ctx.restore();
 
   return {
@@ -2246,6 +2504,19 @@ export async function exportKdpPdf(
       }
     }
 
+    // Secondary / companion extra overlay images (1:1 parity with PageSheet preview)
+    if (page.item.extraImages && page.item.extraImages.length > 0 && !page.isAutoInsertedBacking) {
+      await drawOverlayImagesToPdf(
+        pdf,
+        page.item.extraImages,
+        0,
+        0,
+        metrics.pdfWidth,
+        metrics.pdfHeight,
+        300
+      );
+    }
+
     // Printed page number baked cleanly at 300 DPI inside safe margins (zero live PDF fonts, synced 1:1 with PageSheet)
     if (
       config.showPageNumbers &&
@@ -2459,6 +2730,10 @@ export async function exportKdpCoverWrapPdf(
     backImgLayer.url === '' ? undefined : backImgLayer.url ?? options.backImageUrl;
   const hasBackImg = await drawPanelImage('back', resolvedBackUrl, backImgLayer);
 
+  if (design.backExtraImages && design.backExtraImages.length > 0) {
+    await drawOverlayImagesToPdf(pdf, design.backExtraImages, backX, contentY, panelW, contentH, 300);
+  }
+
   // Subtle blended frame on Back Cover ONLY if no background image
   if (!hasBackImg) {
     pdf.setDrawColor(226, 232, 240);
@@ -2552,29 +2827,67 @@ export async function exportKdpCoverWrapPdf(
     );
   }
 
-  // --- SPINE + HARDCOVER HINGES (fill full-bleed seam seamlessly edge-to-edge; text when 80+ pp!) ---
-  const [spR, spG, spB] = hexToRgb(spineCfg.bgColor);
-  if (!(spR === 255 && spG === 255 && spB === 255)) {
-    const seamStartX = Math.max(0, backX + panelW - 0.01);
-    const seamEndX = Math.min(wrapW, frontX + 0.01);
-    pdf.setFillColor(spR, spG, spB);
-    pdf.rect(seamStartX, 0, Math.max(spineW, seamEndX - seamStartX), wrapH, 'F');
+  // --- SPINE + HARDCOVER HINGES (full-bleed seamless cloth/gradient/silk/foil finish + crisp title/author) ---
+  const seamStartX = Math.max(0, backX + panelW - 0.012);
+  const seamEndX = Math.min(wrapW, frontX + 0.012);
+  const stripWIn = Math.max(spineW, seamEndX - seamStartX);
+  const isPlainWhiteSpine =
+    spineCfg.style === 'solid' && spineCfg.bgColor.trim().toLowerCase() === '#ffffff';
+
+  if (!isPlainWhiteSpine) {
+    const spineStripPng = renderLuxurySpineStripPng({
+      stripWIn,
+      stripHIn: wrapH,
+      spineOffsetXIn: spineX - seamStartX,
+      spineWIn: spineW,
+      contentYIn: contentY,
+      contentHIn: contentH,
+      style: spineCfg.style,
+      bgColor: spineCfg.bgColor,
+      bgColorEnd: spineCfg.bgColorEnd,
+      accentColor: spineCfg.accentColor,
+      dpi: 300,
+    });
+    if (spineStripPng) {
+      pdf.addImage(
+        spineStripPng.dataUrl,
+        'PNG',
+        seamStartX,
+        0,
+        stripWIn,
+        wrapH,
+        undefined,
+        'FAST'
+      );
+    } else {
+      const [spR, spG, spB] = hexToRgb(spineCfg.bgColor);
+      pdf.setFillColor(spR, spG, spB);
+      pdf.rect(seamStartX, 0, stripWIn, wrapH, 'F');
+    }
   }
 
   const effectivePages = options.pageCountOverride ?? metrics.evenSpinePageCount;
-  if (effectivePages >= 80 && spineW >= 0.28) {
-    const spineLabel = getSpineDisplayLabel(config);
+  const allowSpineText =
+    spineCfg.showText !== false &&
+    spineW >= 0.24 &&
+    (effectivePages >= 79 || (config.binding === 'hardcover' && spineW >= 0.3));
+
+  if (allowSpineText) {
+    const parts = getSpineDisplayParts(config);
     const spineFontCss = getCssFontFamily(spineCfg.fontFamily);
+    const maxSpineTextH = Math.max(1.2, contentH - (spineCfg.style === 'foil_banded' ? 1.55 : 1.05));
     const spinePng = renderVerticalSpineTextPng(
-      spineLabel,
+      parts.title,
+      parts.author,
       spineFontCss,
       spineCfg.textColor,
+      spineCfg.accentColor,
       spineCfg.textScale,
+      maxSpineTextH,
       300
     );
     if (spinePng) {
-      const maxSpineTextH = Math.max(1.0, contentH - 1.2);
-      const scaleK = Math.min(1, maxSpineTextH / spinePng.hIn, (spineW * 0.78) / spinePng.wIn);
+      const scaleK = Math.min(1, maxSpineTextH / spinePng.hIn, (spineW * 0.82) / spinePng.wIn);
       const drawW = spinePng.wIn * scaleK;
       const drawH = spinePng.hIn * scaleK;
       pdf.addImage(
@@ -2595,6 +2908,10 @@ export async function exportKdpCoverWrapPdf(
   const resolvedFrontUrl =
     frontImgLayer.url === '' ? undefined : frontImgLayer.url ?? options.frontImageUrl;
   const hasFrontImg = await drawPanelImage('front', resolvedFrontUrl, frontImgLayer);
+
+  if (design.frontExtraImages && design.frontExtraImages.length > 0) {
+    await drawOverlayImagesToPdf(pdf, design.frontExtraImages, frontX, contentY, panelW, contentH, 300);
+  }
 
   if (!hasFrontImg) {
     pdf.setDrawColor(226, 232, 240);

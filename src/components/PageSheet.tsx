@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { ImagePlus } from 'lucide-react';
-import type { BookConfig, CutLineWeight, KdpMetrics } from '../lib/kdpSpecs';
+import type { BookConfig, CutLineWeight, KdpMetrics, OverlayImageItem } from '../lib/kdpSpecs';
 import {
   buildActivitySvgMarkup,
   buildBackDesignSvgMarkup,
@@ -54,6 +54,7 @@ interface PageSheetProps {
   isLastPage?: boolean;
   onClick?: () => void;
   onRequestUpload?: () => void;
+  onUpdateExtraImage?: (pageId: string, imageId: string, patch: Partial<OverlayImageItem>) => void;
   compact?: boolean;
   sequence?: RenderedSpreadPage[];
 }
@@ -99,10 +100,53 @@ export function PageSheet({
   isLastPage = false,
   onClick,
   onRequestUpload,
+  onUpdateExtraImage,
   compact = false,
   sequence = [],
 }: PageSheetProps) {
   const [imgError, setImgError] = useState(false);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const dragOverlayRef = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  const handleOverlayPointerDown = (e: ReactPointerEvent, item: OverlayImageItem) => {
+    if (compact || !onUpdateExtraImage) return;
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragOverlayRef.current = {
+      id: item.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: item.x,
+      startY: item.y,
+    };
+  };
+
+  const handleOverlayPointerMove = (e: ReactPointerEvent) => {
+    const drag = dragOverlayRef.current;
+    const rect = sheetRef.current?.getBoundingClientRect();
+    if (!drag || !rect || !onUpdateExtraImage) return;
+    e.stopPropagation();
+    const dxPct = ((e.clientX - drag.startClientX) / rect.width) * 100;
+    const dyPct = ((e.clientY - drag.startClientY) / rect.height) * 100;
+    const nextX = Math.max(4, Math.min(96, drag.startX + dxPct));
+    const nextY = Math.max(4, Math.min(96, drag.startY + dyPct));
+    onUpdateExtraImage(page.item.id, drag.id, {
+      x: Math.round(nextX * 10) / 10,
+      y: Math.round(nextY * 10) / 10,
+    });
+  };
+
+  const handleOverlayPointerUp = (e: ReactPointerEvent) => {
+    if (!dragOverlayRef.current) return;
+    e.stopPropagation();
+    dragOverlayRef.current = null;
+  };
 
   const isCutoutMode = config.formatType === 'kids_cutout';
   const cutLineMode = config.cutLineMode ?? 'single_edge';
@@ -219,6 +263,7 @@ export function PageSheet({
 
   return (
     <div
+      ref={sheetRef}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onClick={onClick}
@@ -1445,6 +1490,62 @@ export function PageSheet({
           >
             {runningChapterHeader}
           </span>
+        </div>
+      )}
+
+      {/* Secondary / Companion Extra Overlay Images (draggable in Proof Studio, synced 1:1 with PDF) */}
+      {page.item.extraImages && page.item.extraImages.length > 0 && !page.isAutoInsertedBacking && (
+        <div className="absolute inset-0 z-[15] pointer-events-none">
+          {page.item.extraImages.map((ov) => {
+            const borderCss =
+              ov.borderStyle === 'white'
+                ? `${Math.max(1.5, widthPx * 0.008)}px solid #ffffff`
+                : ov.borderStyle === 'gold'
+                ? `${Math.max(1.2, widthPx * 0.006)}px solid #d4af37`
+                : ov.borderStyle === 'ink'
+                ? `${Math.max(1.2, widthPx * 0.005)}px solid #0f172a`
+                : undefined;
+            return (
+              <div
+                key={ov.id}
+                onPointerDown={(e) => handleOverlayPointerDown(e, ov)}
+                onPointerMove={handleOverlayPointerMove}
+                onPointerUp={handleOverlayPointerUp}
+                onPointerCancel={handleOverlayPointerUp}
+                onClick={(e) => {
+                  if (!compact && onUpdateExtraImage) e.stopPropagation();
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${ov.x}%`,
+                  top: `${ov.y}%`,
+                  width: `${ov.widthPct}%`,
+                  transform: `translate(-50%, -50%) rotate(${ov.rotation || 0}deg)`,
+                  opacity: ov.opacity ?? 1,
+                  pointerEvents: !compact && onUpdateExtraImage ? 'auto' : 'none',
+                }}
+                className={!compact && onUpdateExtraImage ? 'cursor-grab active:cursor-grabbing touch-none hover:ring-2 hover:ring-indigo-500/70 rounded' : ''}
+              >
+                <img
+                  src={ov.url}
+                  alt={ov.alt || 'Accent image'}
+                  draggable={false}
+                  decoding="async"
+                  style={{
+                    width: '100%',
+                    height: 'auto',
+                    display: 'block',
+                    borderRadius: `${ov.radiusPct ?? 0}%`,
+                    border: borderCss,
+                    boxShadow: ov.shadow
+                      ? `0 ${Math.max(2, widthPx * 0.012)}px ${Math.max(6, widthPx * 0.032)}px rgba(15,23,42,0.28)`
+                      : undefined,
+                    objectFit: 'cover',
+                  }}
+                />
+              </div>
+            );
+          })}
         </div>
       )}
 

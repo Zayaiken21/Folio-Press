@@ -5,12 +5,17 @@ import {
   PAGE_NUMBER_RESERVE_IN,
   type BookPageItem,
 } from './bookModel';
+import type { TextStyleRange } from './inlineText';
 
 export interface ImportedTextBlock {
-  kind: 'heading' | 'paragraph';
+  kind: 'heading' | 'subheading' | 'paragraph' | 'bullet';
   text: string;
   isBold: boolean;
   fontSize?: number;
+  /** Optional inline bold lead-in character length (keeps bold sentence starters styled without creating chapters). */
+  boldLeadInLen?: number;
+  /** Source PDF page index (1-based) for duplicate tracing & diagnostics. */
+  sourcePage?: number;
 }
 
 export interface PdfImportParseResult {
@@ -18,10 +23,30 @@ export interface PdfImportParseResult {
   sourcePageCount: number;
   totalWords: number;
   boldHeadings: string[];
+  subheadings: string[];
   blocks: ImportedTextBlock[];
+  /** Number of source PDF pages skipped because they were blank or template/notes scaffolds. */
+  templatePagesRemoved: number;
+  /** Number of repeated running header/footer lines automatically stripped. */
+  runningHeadersRemoved: number;
+  /** Number of inline bold lead-ins kept safely inside paragraphs instead of split into chapters. */
+  inlineBoldLeadInsKept: number;
 }
 
 export type PdfImportLayoutMode = 'standard' | 'words_and_illustration';
+
+export interface DuplicateAnalysisResult {
+  /** Pages that contain fresh, non-duplicate content ready to import. */
+  uniquePages: BookPageItem[];
+  /** Pages skipped because matching content already exists in the book. */
+  duplicateCount: number;
+  /** Titles/snippets of the matched duplicate pages for user clarity. */
+  duplicatePreviews: string[];
+  /** Best existing page ID right after which "Resume where I left off" should insert new pages. */
+  resumeAfterPageId: string | null;
+  /** Existing 1-based page number of the last matched duplicate (if any). */
+  resumeAfterPageIndex: number;
+}
 
 const ABBREVIATIONS = new Set([
   'mr',
@@ -43,6 +68,114 @@ const ABBREVIATIONS = new Set([
   'vol',
 ]);
 
+const STRONG_CHAPTER_REGEX =
+  /^(chapter|ch\.?|part|act|unit|lesson|book|prologue|epilogue|introduction|intro|foreword|preface|conclusion|appendix|afterword|acknowledgments|acknowledgements)(\s+([0-9]+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten)\b|\s*[:.\-–—]|$)/i;
+
+const TEMPLATE_NOISE_PATTERNS: RegExp[] = [
+  /^notes?$/i,
+  /^date\s*[:_.\-–—]*\s*topic\s*[:_.\-–—]*$/i,
+  /^date\s*[:_.\-–—]*$/i,
+  /^topic\s*[:_.\-–—]*$/i,
+  /^name\s*[:_.\-–—]*$/i,
+  /^title\s*[:_.\-–—]*$/i,
+  /^page\s+\d+(\s+of\s+\d+)?$/i,
+  /^table\s+of\s+contents$/i,
+  /^contents$/i,
+  /^this\s+book\s+belongs\s+to\b/i,
+  /^start\s+typing\s+your\s+chapter\s+text\s+here\b/i,
+  /^once\s+upon\s+a\s+time,\s+a\s+bright\s+new\s+adventure\s+began\b/i,
+  /^empty\s+chapter\s+page\b/i,
+  /^created\s+by\b.*date\b/i,
+  /^color\s+front\s*[·•]\s*cut\s+out\b/i,
+  /^doodle\s*&\s*note\s*grid$/i,
+  /^[_.\-–—=\s]{4,}$/,
+];
+
+/**
+ * Detects whether a single extracted line is template scaffolding / placeholder chrome
+ * rather than genuine story or book prose.
+ */
+export function isTemplateNoiseLine(raw: string): boolean {
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return true;
+  // Pure punctuation, underlines, or fill lines
+  if (!/[a-z0-9]/i.test(cleaned)) return true;
+  if (TEMPLATE_NOISE_PATTERNS.some((re) => re.test(cleaned))) return true;
+  return false;
+}
+
+/**
+ * Normalizes prose for reliable duplicate comparison regardless of punctuation,
+ * smart quotes, extra spaces, or line-wrap hyphens.
+ */
+export function normalizeForComparison(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\u2018\u2019']/g, "'")
+    .replace(/[\u201C\u201D"]/g, '"')
+    .replace(/-\s+/g, '')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildWordShingles(normText: string, k = 3): Set<string> {
+  const words = normText.split(' ').filter((w) => w.length > 0);
+  const shingles = new Set<string>();
+  if (words.length === 0) return shingles;
+  if (words.length < k) {
+    shingles.add(words.join(' '));
+    return shingles;
+  }
+  for (let i = 0; i <= words.length - k; i++) {
+    shingles.add(words.slice(i, i + k).join(' '));
+  }
+  return shingles;
+}
+
+/**
+ * Computes how strongly an imported page matches existing book text (0..1).
+ * Uses both 3-word shingle containment and normalized sentence overlap so
+ * re-wrapped pages from PDF exports match manually typed pages cleanly.
+ */
+function computeOverlapScore(
+  candNorm: string,
+  candShingles: Set<string>,
+  existingCombinedShingles: Set<string>,
+  existingPagesMeta: Array<{ norm: string; shingles: Set<string>; titleNorm: string }>,
+  candTitleNorm: string
+): number {
+  if (!candNorm && !candTitleNorm) return 0;
+
+  // Empty-body chapter opener matches by exact chapter title
+  if (!candNorm && candTitleNorm) {
+    return existingPagesMeta.some((e) => e.titleNorm && e.titleNorm === candTitleNorm) ? 0.95 : 0;
+  }
+
+  let best = 0;
+
+  // Direct containment check against full combined manuscript shingles
+  if (candShingles.size > 0) {
+    let hits = 0;
+    for (const sh of candShingles) {
+      if (existingCombinedShingles.has(sh)) hits++;
+    }
+    const containment = hits / candShingles.size;
+    best = Math.max(best, containment);
+  }
+
+  // Exact or near-exact single-page match
+  for (const e of existingPagesMeta) {
+    if (!e.norm) continue;
+    if (e.norm === candNorm) return 1.0;
+    if (candNorm.length >= 40 && (e.norm.includes(candNorm) || candNorm.includes(e.norm))) {
+      best = Math.max(best, 0.92);
+    }
+  }
+
+  return best;
+}
+
 /**
  * Splits a paragraph into complete sentences without breaking common abbreviations,
  * decimals, ellipses, or closing quotes.
@@ -58,14 +191,15 @@ export function splitIntoSentences(rawText: string): string[] {
     const ch = text[i];
     if (ch !== '.' && ch !== '!' && ch !== '?') continue;
 
-    // Group ellipses or repeated punctuation (e.g. "...", "?!", "!!")
     let end = i;
-    while (end + 1 < text.length && (text[end + 1] === '.' || text[end + 1] === '!' || text[end + 1] === '?')) {
+    while (
+      end + 1 < text.length &&
+      (text[end + 1] === '.' || text[end + 1] === '!' || text[end + 1] === '?')
+    ) {
       end++;
     }
     const punct = text.slice(i, end + 1);
 
-    // Skip decimal numbers like 3.5
     if (
       punct === '.' &&
       i > 0 &&
@@ -77,19 +211,16 @@ export function splitIntoSentences(rawText: string): string[] {
       continue;
     }
 
-    // Consume trailing closing quotes / brackets
     let after = end + 1;
     while (after < text.length && /["'”’)\]]/.test(text[after])) {
       after++;
     }
 
-    // Must be followed by whitespace or end-of-text to end a sentence
     if (after < text.length && !/\s/.test(text[after])) {
       i = end;
       continue;
     }
 
-    // Keep dialogue tags together: e.g. '"Yes..." he whispered.' or '"Wait!" she cried.'
     const hadClosingQuote = after > end + 1;
     if (hadClosingQuote && after < text.length) {
       let nextIdx = after;
@@ -100,7 +231,6 @@ export function splitIntoSentences(rawText: string): string[] {
       }
     }
 
-    // Skip common abbreviations like "Mr.", "Dr.", or single-letter initials "J."
     if (punct === '.') {
       const before = text.slice(start, i);
       const wordMatch = before.match(/([A-Za-z]+)$/);
@@ -152,6 +282,12 @@ interface PdfVisualLine {
   text: string;
   fontSize: number;
   isBold: boolean;
+  /** True when the line starts with bold run(s) followed by regular non-bold body prose. */
+  hasLeadingBoldRun: boolean;
+  /** Exact character length of the bold prefix inside `text` when `hasLeadingBoldRun` is true. */
+  leadingBoldLen: number;
+  sourcePage: number;
+  pageHeight: number;
 }
 
 function estimateLinesForText(
@@ -179,7 +315,6 @@ function estimateLinesForText(
     return lines;
   }
 
-  // Deterministic fallback for non-DOM tests: conservative average glyph width (~0.52em)
   const charsPerIn = 72 / (fontSizePt * 0.52);
   const maxChars = Math.max(12, Math.floor(contentWidthIn * charsPerIn));
   const words = clean.split(/\s+/);
@@ -206,7 +341,6 @@ function makeCanvasMeasurer(
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
     if (!ctx) return undefined;
-    // Measure at 72 px/in so fontSizePt maps 1:1 to px and width px == width in pt (/72 for inches)
     ctx.font = `400 ${fontSizePt}px ${fontCss}`;
     return (s: string) => ctx.measureText(s).width / 72;
   } catch {
@@ -220,26 +354,23 @@ export interface PaginateOptions {
   fontSizePt?: number;
   lineHeight?: number;
   fontCss?: string;
-  /** Fraction of safe height to comfortably fill (leaves clean breathing room). Default 0.78. */
   fillRatio?: number;
-  /** Extra space reserved for bottom printed page number (in inches). */
   bottomReserveIn?: number;
 }
 
 export interface PaginatedDraftPage {
-  /** Exact bold heading from PDF, OR '' if continuation / non-bold text. */
   title: string;
   bodyText: string;
-  /** True ONLY when the page opens with a bold heading/chapter from the PDF. */
+  styleRanges: TextStyleRange[];
   isChapterStart: boolean;
 }
 
 /**
  * Flows imported blocks into balanced KDP pages:
- * - Never fills a page wall-to-wall (uses fillRatio breathing room, default 0.78).
- * - Stops cleanly at the last complete sentence that fits on the page.
- * - Carries overflow seamlessly to the next page with title: '' (empty).
- * - Only fills title when the PDF actually had a bold heading.
+ * - Only starts a fresh chapter page for TRUE chapter headings (not bold sentence starts!).
+ * - Keeps inline subheadings & bullets right inside the page flow cleanly.
+ * - Preserves bold lead-in character ranges via `bodyStyleRanges`.
+ * - Stops cleanly at complete sentences with generous breathing room.
  */
 export function paginateTextBlocks(
   blocks: ImportedTextBlock[],
@@ -255,8 +386,9 @@ export function paginateTextBlocks(
   const pageBudgetIn = rawUsableHeightIn * fillRatio;
 
   const lineHeightIn = (fontSizePt * lineHeight) / 72;
-  const paraGapIn = lineHeightIn * 0.58;
-  const headingReserveIn = 0.52;
+  const paraGapIn = lineHeightIn * 0.54;
+  const headingReserveIn = 0.62;
+  const subheadingReserveIn = lineHeightIn * 1.45;
 
   const measureFn = options.fontCss
     ? makeCanvasMeasurer(options.fontCss, fontSizePt)
@@ -265,20 +397,48 @@ export function paginateTextBlocks(
   const pages: PaginatedDraftPage[] = [];
   let curTitle = '';
   let curIsChapter = false;
-  let curParagraphs: string[] = [];
+  let curEntries: Array<{ text: string; boldLen?: number; isSubheading?: boolean; isBullet?: boolean }> = [];
   let curHeightIn = 0;
 
   const flushPage = () => {
-    const body = curParagraphs.join('\n\n').trim();
-    if (!body && !curTitle) return;
+    if (curEntries.length === 0 && !curTitle) return;
+    let bodyText = '';
+    const styleRanges: TextStyleRange[] = [];
+
+    curEntries.forEach((entry, i) => {
+      if (i > 0) {
+        const prev = curEntries[i - 1];
+        // Tight single newline between consecutive bullet lines, blank line between paragraphs/headings
+        bodyText += prev.isBullet && entry.isBullet ? '\n' : '\n\n';
+      }
+      const startOffset = bodyText.length;
+      bodyText += entry.text;
+      if (entry.isSubheading && entry.text.length > 0) {
+        styleRanges.push({
+          start: startOffset,
+          end: startOffset + entry.text.length,
+          style: { isBold: true },
+        });
+      } else if (entry.boldLen && entry.boldLen > 0) {
+        styleRanges.push({
+          start: startOffset,
+          end: startOffset + Math.min(entry.boldLen, entry.text.length),
+          style: { isBold: true },
+        });
+      }
+    });
+
+    const trimmed = bodyText.trim();
+    if (!trimmed && !curTitle) return;
     pages.push({
       title: curTitle,
-      bodyText: body,
+      bodyText: trimmed,
+      styleRanges,
       isChapterStart: curIsChapter,
     });
     curTitle = '';
     curIsChapter = false;
-    curParagraphs = [];
+    curEntries = [];
     curHeightIn = 0;
   };
 
@@ -286,8 +446,8 @@ export function paginateTextBlocks(
     const clean = block.text.replace(/\s+/g, ' ').trim();
     if (!clean) continue;
 
+    // TRUE CHAPTER OPENER ONLY -> start fresh page with chapter title
     if (block.kind === 'heading' && block.isBold) {
-      // Only treat real bold headings as page/chapter titles
       flushPage();
       curTitle = clean;
       curIsChapter = true;
@@ -295,14 +455,45 @@ export function paginateTextBlocks(
       continue;
     }
 
+    // SUBHEADING -> stay on SAME page (avoid orphan at very bottom of page)
+    if (block.kind === 'subheading') {
+      const needed = subheadingReserveIn + lineHeightIn * 2.2;
+      if (curEntries.length > 0 && curHeightIn + needed > pageBudgetIn) {
+        flushPage();
+      }
+      curEntries.push({ text: clean, isSubheading: true });
+      curHeightIn += subheadingReserveIn + (curEntries.length > 1 ? paraGapIn : 0);
+      continue;
+    }
+
+    // BULLET LINE -> keep bullet marker clean on its own line
+    if (block.kind === 'bullet') {
+      const bulletText = clean.startsWith('•') ? clean : `• ${clean.replace(/^[-–▪◦*]\s*/, '')}`;
+      const lines = estimateLinesForText(bulletText, contentWidthIn - 0.14, fontSizePt, measureFn);
+      const prevWasBullet = curEntries[curEntries.length - 1]?.isBullet;
+      const addedHeight = lines * lineHeightIn + (!prevWasBullet && curEntries.length > 0 ? paraGapIn : lineHeightIn * 0.15);
+      if (curEntries.length > 0 && curHeightIn + addedHeight > pageBudgetIn) {
+        flushPage();
+      }
+      curEntries.push({ text: bulletText, isBullet: true });
+      curHeightIn += addedHeight;
+      continue;
+    }
+
+    // REGULAR PARAGRAPH (may carry an inline bold lead-in phrase!)
     const sentences = splitIntoSentences(clean);
     if (sentences.length === 0) continue;
 
+    const leadInLen = block.boldLeadInLen && block.boldLeadInLen > 0 ? block.boldLeadInLen : 0;
+    let remainingLeadIn = leadInLen;
     let activePara = '';
+    let activeBoldLen = 0;
+
     const commitActivePara = () => {
       if (activePara) {
-        curParagraphs.push(activePara);
+        curEntries.push({ text: activePara, boldLen: activeBoldLen > 0 ? activeBoldLen : undefined });
         activePara = '';
+        activeBoldLen = 0;
       }
     };
 
@@ -313,20 +504,25 @@ export function paginateTextBlocks(
         ? estimateLinesForText(activePara, contentWidthIn, fontSizePt, measureFn)
         : 0;
       const nextLines = estimateLinesForText(candidatePara, contentWidthIn, fontSizePt, measureFn);
-      const addedGap = activePara === '' && curParagraphs.length > 0 ? paraGapIn : 0;
+      const addedGap = activePara === '' && curEntries.length > 0 ? paraGapIn : 0;
       const addedHeight = (nextLines - prevLines) * lineHeightIn + addedGap;
 
-      const hasContentOnPage = curParagraphs.length > 0 || activePara.length > 0;
+      const hasContentOnPage = curEntries.length > 0 || activePara.length > 0;
       if (hasContentOnPage && curHeightIn + addedHeight > pageBudgetIn) {
-        // Stop cleanly at the last complete sentence that fits, carry remainder to next page with EMPTY title!
         commitActivePara();
         flushPage();
-
-        // Start continuation page cleanly with no title (not bold in PDF)
         activePara = sentence;
+        if (sIdx === 0 && remainingLeadIn > 0) {
+          activeBoldLen = Math.min(remainingLeadIn, sentence.length);
+          remainingLeadIn = 0;
+        }
         const freshLines = estimateLinesForText(activePara, contentWidthIn, fontSizePt, measureFn);
         curHeightIn = freshLines * lineHeightIn;
       } else {
+        if (!activePara && remainingLeadIn > 0) {
+          activeBoldLen = Math.min(remainingLeadIn, sentence.length);
+          remainingLeadIn = Math.max(0, remainingLeadIn - sentence.length - 1);
+        }
         activePara = candidatePara;
         curHeightIn += addedHeight;
       }
@@ -340,10 +536,15 @@ export function paginateTextBlocks(
 }
 
 /**
- * Extracts real words, paragraph breaks, and bold headings from an uploaded PDF file
- * completely client-side inside the browser (zero server uploads).
+ * Extracts real words, true chapters, subheadings, inline bold lead-ins, and bullets
+ * from an uploaded PDF completely client-side while stripping template/notes pages
+ * and repeated running headers automatically.
  */
-export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
+export async function parsePdfFile(
+  file: File,
+  options?: { stripTemplates?: boolean }
+): Promise<PdfImportParseResult> {
+  const stripTemplates = options?.stripTemplates !== false;
   const pdfjsLib = await import('pdfjs-dist');
   const workerModule = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
@@ -357,6 +558,7 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
 
   for (let p = 1; p <= pdfDoc.numPages; p++) {
     const page = await pdfDoc.getPage(p);
+    const pageHeight = page.view?.[3] ?? 792;
     const content = await page.getTextContent();
     const positionedRuns: Array<PdfLineRun & { y: number }> = [];
 
@@ -399,9 +601,7 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
       allFontSamples.push({ size: Math.round(fontSize * 2) / 2, weight: str.trim().length });
     }
 
-    // Group runs into horizontal visual lines (top of PDF page has higher Y)
     const lineBuckets: Array<{ y: number; avgSize: number; runs: PdfLineRun[] }> = [];
-
     positionedRuns.sort((a, b) => {
       if (Math.abs(b.y - a.y) > 3) return b.y - a.y;
       return a.x - b.x;
@@ -424,14 +624,29 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
       let boldChars = 0;
       let totalChars = 0;
       let weightedSize = 0;
+      let sawNonBoldAfterBold = false;
+      let leadingBoldCharsRaw = 0;
+      let firstRunIsBold = false;
 
       for (let i = 0; i < bucket.runs.length; i++) {
         const cur = bucket.runs[i];
         const prev = bucket.runs[i - 1];
+        if (i === 0) firstRunIsBold = cur.isBold;
         if (prev) {
           const gap = cur.x - (prev.x + prev.width);
-          if (gap > Math.max(1.2, cur.fontSize * 0.18) && !text.endsWith(' ') && !cur.text.startsWith(' ')) {
+          if (
+            gap > Math.max(1.2, cur.fontSize * 0.18) &&
+            !text.endsWith(' ') &&
+            !cur.text.startsWith(' ')
+          ) {
             text += ' ';
+          }
+        }
+        if (firstRunIsBold && !sawNonBoldAfterBold) {
+          if (cur.isBold) {
+            leadingBoldCharsRaw = text.length + cur.text.length;
+          } else if (cur.text.trim().length > 0) {
+            sawNonBoldAfterBold = true;
           }
         }
         text += cur.text;
@@ -444,22 +659,55 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
       const cleaned = text.replace(/\s+/g, ' ').trim();
       if (!cleaned) continue;
 
-      // Drop lone running page-number-only lines at top/bottom corners of source PDF
+      // Drop lone running page-number-only lines at top/bottom margins
       const isLonePageNumber = /^\d{1,4}$/.test(cleaned) || /^page\s+\d{1,4}$/i.test(cleaned);
-      if (isLonePageNumber && (bucket.y < 60 || bucket.y > (page.view?.[3] ?? 792) - 48)) {
+      if (isLonePageNumber && (bucket.y < 64 || bucket.y > pageHeight - 52)) {
         continue;
       }
+
+      const boldRatio = totalChars > 0 ? boldChars / totalChars : 0;
+      const hasLeadingBoldRun =
+        firstRunIsBold &&
+        sawNonBoldAfterBold &&
+        leadingBoldCharsRaw > 0 &&
+        boldRatio < 0.72;
 
       visualLines.push({
         y: bucket.y,
         x: bucket.runs[0].x,
         text: cleaned,
         fontSize: totalChars > 0 ? weightedSize / totalChars : bucket.avgSize,
-        isBold: totalChars > 0 && boldChars / totalChars >= 0.72,
+        isBold: boldRatio >= 0.78,
+        hasLeadingBoldRun,
+        leadingBoldLen: hasLeadingBoldRun ? Math.min(cleaned.length, leadingBoldCharsRaw) : 0,
+        sourcePage: p,
+        pageHeight,
       });
     }
 
     rawLinesByPage.push(visualLines);
+  }
+
+  // Detect repeated running headers/footers appearing across 3+ PDF pages near top/bottom edges
+  const repeatedEdgeCounts = new Map<string, Set<number>>();
+  for (let idx = 0; idx < rawLinesByPage.length; idx++) {
+    const lines = rawLinesByPage[idx];
+    for (const line of lines) {
+      const isEdge = line.y > line.pageHeight - 68 || line.y < 68;
+      if (!isEdge) continue;
+      const key = normalizeForComparison(line.text).replace(/\d+/g, '').trim();
+      if (key.length < 3 || key.length > 90) continue;
+      let set = repeatedEdgeCounts.get(key);
+      if (!set) {
+        set = new Set();
+        repeatedEdgeCounts.set(key, set);
+      }
+      set.add(idx);
+    }
+  }
+  const repeatedEdgeKeys = new Set<string>();
+  for (const [key, pageSet] of repeatedEdgeCounts.entries()) {
+    if (pageSet.size >= 3) repeatedEdgeKeys.add(key);
   }
 
   // Compute dominant body font size weighted by character count
@@ -478,41 +726,150 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
 
   const blocks: ImportedTextBlock[] = [];
   const boldHeadings: string[] = [];
+  const subheadings: string[] = [];
+  let templatePagesRemoved = 0;
+  let runningHeadersRemoved = 0;
+  let inlineBoldLeadInsKept = 0;
 
-  for (const lines of rawLinesByPage) {
+  for (const rawLines of rawLinesByPage) {
+    // Step 1: Remove repeated running headers/footers
+    const edgeFiltered = rawLines.filter((line) => {
+      const isEdge = line.y > line.pageHeight - 68 || line.y < 68;
+      if (isEdge) {
+        const key = normalizeForComparison(line.text).replace(/\d+/g, '').trim();
+        if (repeatedEdgeKeys.has(key)) {
+          runningHeadersRemoved++;
+          return false;
+        }
+      }
+      return true;
+    });
+
+    // Step 2: Strip template scaffolding / notes lines
+    const lines = stripTemplates
+      ? edgeFiltered.filter((l) => !isTemplateNoiseLine(l.text))
+      : edgeFiltered;
+
+    if (lines.length === 0) {
+      if (stripTemplates && rawLines.length >= 0) templatePagesRemoved++;
+      continue;
+    }
+
+    // If an entire page had mostly template noise (e.g., NOTES / DATE / TOPIC + blank lines)
+    if (stripTemplates) {
+      const totalCharsOnPage = lines.reduce((sum, l) => sum + l.text.length, 0);
+      const isMostlyTocDump =
+        lines.length <= 12 &&
+        edgeFiltered.some((l) => /^(table\s+of\s+contents|contents)$/i.test(l.text.trim())) &&
+        lines.every((l) => l.text.length <= 80 && /\d+$/.test(l.text.trim()));
+      if (totalCharsOnPage === 0 || isMostlyTocDump) {
+        templatePagesRemoved++;
+        continue;
+      }
+    }
+
     let paraBuffer = '';
+    let paraBoldLeadInLen = 0;
     let prevLine: PdfVisualLine | null = null;
 
     const flushPara = () => {
       const cleaned = paraBuffer.replace(/\s+/g, ' ').trim();
       if (cleaned) {
-        blocks.push({ kind: 'paragraph', text: cleaned, isBold: false, fontSize: bodyFontSize });
+        blocks.push({
+          kind: 'paragraph',
+          text: cleaned,
+          isBold: false,
+          fontSize: bodyFontSize,
+          boldLeadInLen: paraBoldLeadInLen > 0 ? paraBoldLeadInLen : undefined,
+          sourcePage: prevLine?.sourcePage,
+        });
       }
       paraBuffer = '';
+      paraBoldLeadInLen = 0;
     };
 
-    for (const line of lines) {
-      const isClearlyLargerBold = line.isBold && line.fontSize >= bodyFontSize * 1.16;
-      const looksLikeBoldHeading =
-        line.isBold &&
-        line.text.length <= 95 &&
-        !/[,;]$/.test(line.text) &&
-        (isClearlyLargerBold ||
-          !paraBuffer ||
-          line.text.split(/\s+/).length <= 12);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const nextLine = lines[i + 1] ?? null;
 
-      if (looksLikeBoldHeading) {
+      // Bullet line detection
+      const isBullet = /^[•▪◦\-–*]\s+/.test(line.text) && line.text.length > 2;
+      if (isBullet) {
         flushPara();
-        // Combine wrapped consecutive bold heading lines into one clean chapter title
+        blocks.push({
+          kind: 'bullet',
+          text: `• ${line.text.replace(/^[•▪◦\-–*]\s+/, '').trim()}`,
+          isBold: false,
+          fontSize: line.fontSize,
+          sourcePage: line.sourcePage,
+        });
+        prevLine = line;
+        continue;
+      }
+
+      // Case 1: Inline bold phrase at the start of a sentence (mixed bold + regular on same line)
+      // NEVER treat as a chapter! Keep inside paragraph & preserve bold style range!
+      if (line.hasLeadingBoldRun) {
+        if (!paraBuffer || (prevLine && prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.3)) {
+          flushPara();
+          paraBoldLeadInLen = line.leadingBoldLen;
+          inlineBoldLeadInsKept++;
+        }
+        paraBuffer = paraBuffer ? `${paraBuffer} ${line.text}` : line.text;
+        prevLine = line;
+        continue;
+      }
+
+      // Evaluate standalone bold lines STRICTLY:
+      // Not everything bold is a new chapter!
+      const isChapterEyebrowOnly = /^(chapter|part|act|unit|lesson|book)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(
+        line.text.trim()
+      );
+      const matchesStrongChapter = STRONG_CHAPTER_REGEX.test(line.text.trim());
+      const endsWithSentencePunct = /[.!?,;:]$/.test(line.text.trim());
+      const wordCount = line.text.split(/\s+/).length;
+
+      // TRUE CHAPTER: either explicit Chapter/Part/Prologue pattern (short & clean)
+      // OR genuinely display-sized bold title (>= 1.28x body font) without sentence punctuation
+      const isTrueChapterHeading =
+        (line.isBold || line.fontSize >= bodyFontSize * 1.38) &&
+        line.text.length <= 86 &&
+        wordCount <= 14 &&
+        !endsWithSentencePunct &&
+        ((matchesStrongChapter && line.fontSize >= bodyFontSize * 1.05) ||
+          line.fontSize >= bodyFontSize * 1.28 ||
+          isChapterEyebrowOnly);
+
+      // INLINE SUBHEADING: standalone short bold line (no trailing sentence punctuation, slightly larger or isolated)
+      const hasVerticalBreakBefore =
+        !prevLine || prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.22;
+      const isStandaloneSubheading =
+        !isTrueChapterHeading &&
+        line.isBold &&
+        line.text.length <= 78 &&
+        wordCount <= 11 &&
+        !endsWithSentencePunct &&
+        (hasVerticalBreakBefore || line.fontSize >= bodyFontSize * 1.06);
+
+      if (isTrueChapterHeading) {
+        flushPara();
         const prevBlock = blocks[blocks.length - 1];
+        const prevWasEyebrow =
+          prevBlock &&
+          prevBlock.kind === 'heading' &&
+          /^(chapter|part|act|unit|lesson|book)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(
+            prevBlock.text.trim()
+          );
         if (
           prevBlock &&
           prevBlock.kind === 'heading' &&
-          prevLine?.isBold &&
-          Math.abs(prevLine.y - line.y) <= line.fontSize * 1.9 &&
-          Math.abs(prevLine.fontSize - line.fontSize) <= 1.5
+          prevLine &&
+          Math.abs(prevLine.y - line.y) <= line.fontSize * 2.2 &&
+          (prevWasEyebrow || Math.abs(prevLine.fontSize - line.fontSize) <= 2.2)
         ) {
-          prevBlock.text = `${prevBlock.text} ${line.text}`.replace(/\s+/g, ' ').trim();
+          prevBlock.text = prevWasEyebrow
+            ? `${prevBlock.text}: ${line.text}`.replace(/\s+/g, ' ').trim()
+            : `${prevBlock.text} ${line.text}`.replace(/\s+/g, ' ').trim();
           boldHeadings[boldHeadings.length - 1] = prevBlock.text;
         } else {
           blocks.push({
@@ -520,6 +877,7 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
             text: line.text,
             isBold: true,
             fontSize: line.fontSize,
+            sourcePage: line.sourcePage,
           });
           boldHeadings.push(line.text);
         }
@@ -527,6 +885,49 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
         continue;
       }
 
+      if (isStandaloneSubheading) {
+        flushPara();
+        // Also merge a wrapped 2-line subheading on tight vertical step
+        const prevBlock = blocks[blocks.length - 1];
+        if (
+          prevBlock &&
+          prevBlock.kind === 'subheading' &&
+          prevLine?.isBold &&
+          Math.abs(prevLine.y - line.y) <= line.fontSize * 1.65 &&
+          prevBlock.text.length + line.text.length <= 85
+        ) {
+          prevBlock.text = `${prevBlock.text} ${line.text}`.replace(/\s+/g, ' ').trim();
+          subheadings[subheadings.length - 1] = prevBlock.text;
+        } else {
+          blocks.push({
+            kind: 'subheading',
+            text: line.text,
+            isBold: true,
+            fontSize: line.fontSize,
+            sourcePage: line.sourcePage,
+          });
+          subheadings.push(line.text);
+        }
+        prevLine = line;
+        continue;
+      }
+
+      // Bold line that reads like a sentence starter (e.g. ends with period or precedes body text inline)
+      if (line.isBold && endsWithSentencePunct && wordCount <= 12) {
+        if (!paraBuffer) {
+          paraBoldLeadInLen = line.text.length;
+          inlineBoldLeadInsKept++;
+        }
+        paraBuffer = paraBuffer ? `${paraBuffer} ${line.text}` : line.text;
+        // If next line is clearly a different paragraph, flush
+        if (nextLine && line.y - nextLine.y > Math.max(10, bodyFontSize * 1.35) * 1.5) {
+          flushPara();
+        }
+        prevLine = line;
+        continue;
+      }
+
+      // Detect normal paragraph gap
       if (prevLine && !prevLine.isBold) {
         const verticalGap = prevLine.y - line.y;
         const expectedStep = Math.max(10, bodyFontSize * 1.35);
@@ -556,14 +957,120 @@ export async function parsePdfFile(file: File): Promise<PdfImportParseResult> {
     sourcePageCount: pdfDoc.numPages,
     totalWords,
     boldHeadings,
+    subheadings,
     blocks,
+    templatePagesRemoved,
+    runningHeadersRemoved,
+    inlineBoldLeadInsKept,
+  };
+}
+
+/**
+ * Compares candidate imported pages against the user's current book pages
+ * to detect duplicate content and find the exact spot to resume importing.
+ */
+export function analyzeDuplicatePages(
+  candidatePages: BookPageItem[],
+  existingPages: BookPageItem[]
+): DuplicateAnalysisResult {
+  const realExisting = existingPages.filter(
+    (p) => p.kind !== 'title' && p.kind !== 'index' && p.kind !== 'backing'
+  );
+
+  if (realExisting.length === 0) {
+    return {
+      uniquePages: candidatePages,
+      duplicateCount: 0,
+      duplicatePreviews: [],
+      resumeAfterPageId: null,
+      resumeAfterPageIndex: -1,
+    };
+  }
+
+  const existingMeta = realExisting.map((p, idx) => {
+    const body = normalizeForComparison(p.bodyText || '');
+    const title = normalizeForComparison(p.title || '');
+    return {
+      id: p.id,
+      idx,
+      norm: body,
+      titleNorm: title,
+      shingles: buildWordShingles(body, 3),
+    };
+  });
+
+  const combinedShingles = new Set<string>();
+  for (const e of existingMeta) {
+    for (const sh of e.shingles) combinedShingles.add(sh);
+  }
+
+  const uniquePages: BookPageItem[] = [];
+  const duplicatePreviews: string[] = [];
+  let duplicateCount = 0;
+  let lastMatchedExistingIdx = -1;
+  let lastMatchedExistingId: string | null = null;
+
+  for (let i = 0; i < candidatePages.length; i++) {
+    const page = candidatePages[i];
+
+    // Keep blank paired illustration pages attached to their preceding text page's decision
+    if (page.kind === 'artwork' && !page.imageUrl && !(page.bodyText || '').trim()) {
+      const prevWasUnique = uniquePages.length > 0 && uniquePages[uniquePages.length - 1] === candidatePages[i - 1];
+      if (prevWasUnique) uniquePages.push(page);
+      continue;
+    }
+
+    const candNorm = normalizeForComparison(page.bodyText || '');
+    const candTitleNorm = normalizeForComparison(page.title || '');
+    const candShingles = buildWordShingles(candNorm, 3);
+
+    const overlap = computeOverlapScore(
+      candNorm,
+      candShingles,
+      combinedShingles,
+      existingMeta,
+      candTitleNorm
+    );
+
+    // >= 55% shingle containment OR exact title-only match => treat as already written!
+    const isDuplicate = overlap >= 0.55;
+    if (isDuplicate) {
+      duplicateCount++;
+      const label = (page.title || page.bodyText || '').trim().slice(0, 48);
+      if (label && duplicatePreviews.length < 4) duplicatePreviews.push(label);
+
+      // Track the furthest matching page in the existing manuscript so "Resume" lands right after it
+      for (const e of existingMeta) {
+        if (
+          (candNorm && e.norm && (e.norm === candNorm || e.norm.includes(candNorm.slice(0, 36)))) ||
+          (candTitleNorm && e.titleNorm === candTitleNorm)
+        ) {
+          if (e.idx > lastMatchedExistingIdx) {
+            lastMatchedExistingIdx = e.idx;
+            lastMatchedExistingId = e.id;
+          }
+        }
+      }
+      if (!lastMatchedExistingId && realExisting.length > 0) {
+        lastMatchedExistingId = realExisting[realExisting.length - 1].id;
+        lastMatchedExistingIdx = realExisting.length - 1;
+      }
+    } else {
+      uniquePages.push(page);
+    }
+  }
+
+  return {
+    uniquePages,
+    duplicateCount,
+    duplicatePreviews,
+    resumeAfterPageId: lastMatchedExistingId,
+    resumeAfterPageIndex: lastMatchedExistingIdx,
   };
 }
 
 /**
  * Converts paginated PDF blocks into ready-to-edit BookPageItem pages.
- * In `words_and_illustration` mode, places a matching blank illustration page
- * directly after each words page so spreads alternate words & picture.
  */
 export function buildBookPagesFromPdf(
   blocks: ImportedTextBlock[],
@@ -592,8 +1099,9 @@ export function buildBookPagesFromPdf(
       kind: 'story_text',
       role: 'interior',
       activityType: 'story',
-      title: page.title, // '' when NOT bold in PDF!
+      title: page.title,
       bodyText: page.bodyText,
+      bodyStyleRanges: page.styleRanges.length > 0 ? page.styleRanges : undefined,
       isChapterStart: page.isChapterStart,
       category: page.isChapterStart ? 'Chapter Start' : 'Text Page',
       isTearOut: false,

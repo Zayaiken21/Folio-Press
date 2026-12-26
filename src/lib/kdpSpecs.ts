@@ -81,13 +81,35 @@ export interface CoverImageLayer extends CoverElementLayout {
 
 export type CoverTextBackdropStyle = 'editorial' | 'glass' | 'scrim' | 'obsidian' | 'none';
 
+export type CoverSpineStyle = 'solid' | 'gradient' | 'silk' | 'foil_banded';
+
 export interface CoverSpineState {
+  style?: CoverSpineStyle;
   bgColor?: string;
+  bgColorEnd?: string;
+  accentColor?: string;
   textColor?: string;
   customTitle?: string;
   showAuthor?: boolean;
+  showText?: boolean;
   fontFamily?: FontFamilyId;
   textScale?: number; // 0.6..1.35
+}
+
+export interface OverlayImageItem {
+  id: string;
+  url: string;
+  alt?: string;
+  x: number; // % center inside panel/page (0..100)
+  y: number; // % center inside panel/page (0..100)
+  widthPct: number; // % width relative to panel/page width (8..85)
+  rotation: number; // degrees (-45..45)
+  opacity: number; // 0.15..1
+  radiusPct: number; // 0..50 (50 = circle/oval frame)
+  borderStyle?: 'none' | 'white' | 'gold' | 'ink';
+  shadow?: boolean;
+  naturalWidth?: number;
+  naturalHeight?: number;
 }
 
 export interface CoverDesignerState {
@@ -100,6 +122,8 @@ export interface CoverDesignerState {
   backText?: CoverElementLayout;
   textBackdrop?: CoverTextBackdropStyle;
   spine?: CoverSpineState;
+  frontExtraImages?: OverlayImageItem[];
+  backExtraImages?: OverlayImageItem[];
 }
 
 export interface BookConfig {
@@ -1003,7 +1027,7 @@ export function computeKdpMetrics(config: BookConfig, renderedPageCount: number)
     evenSpinePageCount,
     minPages,
     maxPages,
-    spineTextEligible: evenSpinePageCount >= 80,
+    spineTextEligible: evenSpinePageCount >= 79 || (config.binding === 'hardcover' && spineWidth >= 0.3),
     caliperPerPage,
     spineWidth,
     coverWrapWidth,
@@ -1097,9 +1121,12 @@ export function runComplianceChecks(
       id: 'page-count',
       title: `Page count valid (${metrics.pageCount} pages · range ${metrics.minPages}–${metrics.maxPages})`,
       status: 'pass',
-      detail: metrics.spineTextEligible
-        ? 'Eligible for printed spine text (80+ pages).'
-        : 'Spine text is blocked by KDP under 80 pages (keep the spine blank).',
+      detail:
+        metrics.evenSpinePageCount >= 79
+          ? 'Eligible for printed spine text (79+ pages).'
+          : config.binding === 'hardcover' && metrics.spineWidth >= 0.3
+          ? `Hardcover thick spine (${metrics.spineWidth.toFixed(3)}") supports previewed spine text. KDP officially recommends 79+ pages for guaranteed acceptance.`
+          : 'Spine text is blocked by KDP under 79 pages (keep the spine blank or add pages).',
     });
   }
 

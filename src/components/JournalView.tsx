@@ -30,6 +30,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Sparkles,
   Square,
   Tag,
   Trash2,
@@ -43,6 +44,7 @@ import type {
   JournalFactStatus,
   JournalStatus,
 } from '../lib/bookModel';
+import { InfoTip } from './InfoTip';
 
 interface JournalViewProps {
   bookTitle: string;
@@ -117,6 +119,83 @@ const FACT_STATUS_OPTIONS: Array<{ id: JournalFactStatus; label: string }> = [
 type WriterFont = 'serif' | 'sans' | 'mono';
 type EditorMode = 'write' | 'split' | 'read';
 type FilterMode = 'all' | 'pinned' | JournalCategory;
+type PaperTheme = 'white' | 'cream' | 'sepia' | 'night';
+type SortMode = 'updated' | 'created' | 'title' | 'longest';
+
+const PAPER_THEMES: Record<
+  PaperTheme,
+  { label: string; swatch: string; sheet: string; text: string; muted: string; border: string; input: string }
+> = {
+  white: {
+    label: 'Crisp',
+    swatch: '#ffffff',
+    sheet: 'bg-white',
+    text: 'text-slate-900',
+    muted: 'text-slate-500',
+    border: 'border-slate-200/90',
+    input: 'text-slate-800 placeholder:text-slate-350 bg-white',
+  },
+  cream: {
+    label: 'Cream',
+    swatch: '#fdfaf3',
+    sheet: 'bg-[#fdfaf3]',
+    text: 'text-[#1f2430]',
+    muted: 'text-[#6c685e]',
+    border: 'border-[#e7dfd1]',
+    input: 'text-[#252936] placeholder:text-[#aba394] bg-[#fdfaf3]',
+  },
+  sepia: {
+    label: 'Sepia',
+    swatch: '#f4ecd8',
+    sheet: 'bg-[#f4ecd8]',
+    text: 'text-[#3b2f1e]',
+    muted: 'text-[#75624a]',
+    border: 'border-[#dfd0b1]',
+    input: 'text-[#3b2f1e] placeholder:text-[#a28e72] bg-[#f4ecd8]',
+  },
+  night: {
+    label: 'Night',
+    swatch: '#0f172a',
+    sheet: 'bg-[#0f172a]',
+    text: 'text-slate-100',
+    muted: 'text-slate-400',
+    border: 'border-slate-700/80',
+    input: 'text-slate-100 placeholder:text-slate-500 bg-[#0f172a]',
+  },
+};
+
+const STORY_PROMPT_STARTERS: Array<{ label: string; hint: string; snippet: string }> = [
+  {
+    label: '5 W’s & H Lead',
+    hint: 'Classic journalism opening answering Who, What, When, Where, Why, How.',
+    snippet: `\n\n## The Lead (5 W’s & H)\n- **Who:** \n- **What happened:** \n- **When:** \n- **Where:** \n- **Why it matters:** \n- **How it unfolded:** \n`,
+  },
+  {
+    label: 'Sensory Scene',
+    hint: 'Anchor readers inside the room using sight, sound, scent, and touch.',
+    snippet: `\n\n## Sensory Scene\n- **Sight:** What catches the eye first?\n- **Sound:** Background hum, silence, or sharp voice?\n- **Texture / Temp:** Cold metal, warm paper, rain?\n- **Opening line:** \n`,
+  },
+  {
+    label: 'Turning Point',
+    hint: 'Capture the exact moment stakes shifted and changed the story.',
+    snippet: `\n\n## Turning Point\n**Before this moment:** \n**The spark / disruption:** \n**What changed forever:** \n`,
+  },
+  {
+    label: 'Character Sheet',
+    hint: 'Quick journalist/novelist profile for real people or fictional leads.',
+    snippet: `\n\n## Character / Subject Profile\n- **Name & role:** \n- **What they want most:** \n- **Quiet flaw or tension:** \n- **Signature quote or habit:** \n`,
+  },
+  {
+    label: 'Editorial Argument',
+    hint: 'Structure a compelling nonfiction chapter or op-ed beat.',
+    snippet: `\n\n## Core Argument\n**Claim:** \n**Evidence / Data:** \n**Counterpoint to address:** \n**Reader takeaway:** \n`,
+  },
+  {
+    label: 'Closing Kicker',
+    hint: 'Leave readers with an unforgettable final image or quote.',
+    snippet: `\n\n## Closing Kicker\n> "Write the final echoing line or full-circle image here."\n`,
+  },
+];
 
 const FONT_STACK: Record<WriterFont, { label: string; css: string }> = {
   serif: { label: 'Serif', css: '"Georgia", "Times New Roman", Cambria, serif' },
@@ -485,13 +564,20 @@ export function JournalView({
   const [selectedId, setSelectedId] = useState<string>(() => entries[0]?.id ?? '');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterMode>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('updated');
   const [writerFont, setWriterFont] = useState<WriterFont>('serif');
+  const [paperTheme, setPaperTheme] = useState<PaperTheme>('white');
   const [editorMode, setEditorMode] = useState<EditorMode>('write');
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [focusMode, setFocusMode] = useState(false);
   const [mobilePanel, setMobilePanel] = useState<'none' | 'list' | 'tools'>('none');
   const [showDossier, setShowDossier] = useState(false);
+  const [showFindBar, setShowFindBar] = useState(false);
+  const [showPrompts, setShowPrompts] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
   const [newTag, setNewTag] = useState('');
   const [newCheckText, setNewCheckText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -539,9 +625,12 @@ export function JournalView({
       })
       .sort((a, b) => {
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        if (sortMode === 'created') return b.createdAt - a.createdAt;
+        if (sortMode === 'title') return (a.title || 'Untitled').localeCompare(b.title || 'Untitled');
+        if (sortMode === 'longest') return countWords(b.content) - countWords(a.content);
         return b.updatedAt - a.updatedAt;
       });
-  }, [entries, filter, search]);
+  }, [entries, filter, search, sortMode]);
 
   const totalJournalWords = useMemo(
     () => entries.reduce((sum, e) => sum + countWords(e.content), 0),
@@ -551,9 +640,32 @@ export function JournalView({
   const activeWords = activeEntry ? countWords(activeEntry.content) : 0;
   const activeChars = activeEntry ? activeEntry.content.length : 0;
   const activeParas = activeEntry ? countParagraphs(activeEntry.content) : 0;
+  const activeSentences = useMemo(() => {
+    if (!activeEntry?.content.trim()) return 0;
+    return activeEntry.content.split(/[.!?]+(?:\s|$)/).filter((s) => s.trim().length > 2).length;
+  }, [activeEntry?.content]);
+  const avgWordsPerSentence =
+    activeSentences > 0 ? Math.round((activeWords / activeSentences) * 10) / 10 : 0;
+  const dialogueLines = useMemo(() => {
+    if (!activeEntry?.content) return 0;
+    return (activeEntry.content.match(/["“][^"”]{3,}["”]/g) ?? []).length;
+  }, [activeEntry?.content]);
   const readMins = Math.max(activeWords > 0 ? 1 : 0, Math.ceil(activeWords / 225));
   const bookPagesEst = activeWords > 0 ? Math.max(0.2, activeWords / 250) : 0;
   const goalPct = Math.min(100, Math.round((totalJournalWords / Math.max(50, dailyGoal)) * 100));
+
+  const findMatchCount = useMemo(() => {
+    if (!activeEntry || !findText) return 0;
+    const hay = findCaseSensitive ? activeEntry.content : activeEntry.content.toLowerCase();
+    const needle = findCaseSensitive ? findText : findText.toLowerCase();
+    let count = 0;
+    let pos = 0;
+    while (needle.length > 0 && (pos = hay.indexOf(needle, pos)) !== -1) {
+      count += 1;
+      pos += needle.length;
+    }
+    return count;
+  }, [activeEntry?.content, findText, findCaseSensitive]);
 
   const outlineHeadings = useMemo(() => {
     if (!activeEntry) return [];
@@ -720,6 +832,55 @@ export function JournalView({
     onNotify('success', `Downloaded ${safeSlug}.${ext}`);
   };
 
+  const handleReplaceNext = () => {
+    if (!activeEntry || !findText) return;
+    const hay = findCaseSensitive ? activeEntry.content : activeEntry.content.toLowerCase();
+    const needle = findCaseSensitive ? findText : findText.toLowerCase();
+    const idx = hay.indexOf(needle);
+    if (idx < 0) {
+      onNotify('error', `No matches found for "${findText}".`);
+      return;
+    }
+    const next =
+      activeEntry.content.slice(0, idx) +
+      replaceText +
+      activeEntry.content.slice(idx + findText.length);
+    patchActiveEntry({ content: next });
+    onNotify('success', 'Replaced next match.');
+  };
+
+  const handleReplaceAll = () => {
+    if (!activeEntry || !findText || findMatchCount === 0) {
+      onNotify('error', 'No matches to replace.');
+      return;
+    }
+    const escaped = findText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, findCaseSensitive ? 'g' : 'gi');
+    patchActiveEntry({ content: activeEntry.content.replace(regex, replaceText) });
+    onNotify('success', `Replaced ${findMatchCount} matches.`);
+  };
+
+  const handleExportAllEntries = () => {
+    if (entries.length === 0) {
+      onNotify('error', 'No journal entries to back up yet.');
+      return;
+    }
+    const combined = [
+      `# ${bookTitle || 'Book'} — Writer's Journal Backup`,
+      `Exported ${new Date().toLocaleString()} · ${entries.length} entries · ${totalJournalWords.toLocaleString()} words`,
+      '',
+      ...entries.map((entry) => buildFullMarkdown(entry)),
+    ].join('\n\n---\n\n');
+    const blob = new Blob([combined], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `journal-anthology-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    onNotify('success', `Backed up all ${entries.length} journal entries.`);
+  };
+
   const handleSendToBookClick = () => {
     if (!activeEntry) return;
     const plain = stripMarkdownForBook(activeEntry.content);
@@ -733,11 +894,12 @@ export function JournalView({
   const safeRefUrl = sanitizeSafeUrl(activeEntry?.referenceUrl);
   const effectiveLeftOpen = !focusMode && showLeftPanel;
   const effectiveRightOpen = !focusMode && showRightPanel;
+  const theme = PAPER_THEMES[paperTheme];
 
   return (
-    <div className="flex-1 min-h-[calc(100dvh-3.5rem)] lg:h-[calc(100dvh-3.5rem)] flex flex-col bg-[#f7f6f9]">
+    <div className="flex-1 min-h-[calc(100dvh-3.5rem)] lg:h-[calc(100dvh-3.5rem)] flex flex-col bg-gradient-to-br from-sky-50/40 via-indigo-50/25 to-pink-50/35">
       {/* Compact Studio Sub-Header */}
-      <div className="bg-white/95 backdrop-blur border-b border-slate-200 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="fp-header-blend border-b border-indigo-200/50 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -749,16 +911,21 @@ export function JournalView({
               }
             }}
             title="Toggle entries sidebar"
-            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="p-1.5 rounded-md border border-slate-200 bg-white/80 text-slate-600 hover:bg-white hover:text-slate-900"
           >
             <PanelLeft className="w-4 h-4" aria-hidden="true" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-sm font-bold text-slate-900 tracking-tight truncate flex items-center gap-1.5">
-              <NotebookPen className="w-4 h-4 text-blue-700 shrink-0" aria-hidden="true" />
+            <h1 className="text-sm font-bold text-slate-900 tracking-tight truncate flex items-center gap-1">
+              <NotebookPen className="w-4 h-4 text-indigo-700 shrink-0" aria-hidden="true" />
               <span>Writer&apos;s Journal</span>
+              <InfoTip
+                title="Writer's Journal"
+                description="Your private story & journalism workspace attached to this book. Draft scenes, track interviews, fact-check sources, capture quotes, and push finished text directly onto a formatted book page. Everything auto-saves and supports global Undo/Redo."
+                example="Tip: Click any (?) icon on this page to learn what each control does."
+              />
               <span className="hidden sm:inline text-slate-400 font-normal">·</span>
-              <span className="hidden sm:inline font-medium text-slate-500 truncate max-w-[180px]">
+              <span className="hidden sm:inline font-medium text-slate-500 truncate max-w-[160px]">
                 {bookTitle || 'Untitled Book'}
               </span>
             </h1>
@@ -767,7 +934,7 @@ export function JournalView({
 
         {/* Center Mode Switcher */}
         <div className="flex items-center gap-1.5 flex-wrap">
-          <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-md">
+          <div className="inline-flex items-center p-0.5 bg-white/70 border border-indigo-200/60 rounded-md">
             {(
               [
                 { id: 'write', label: 'Write', Icon: FileText },
@@ -783,7 +950,7 @@ export function JournalView({
                   id === 'split' ? 'hidden md:inline-flex' : ''
                 } ${
                   editorMode === id
-                    ? 'bg-white text-slate-900 shadow-xs'
+                    ? 'bg-gradient-to-r from-blue-700 to-indigo-700 text-white shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
@@ -792,8 +959,12 @@ export function JournalView({
               </button>
             ))}
           </div>
+          <InfoTip
+            title="View Modes (Write / Split / Read)"
+            description="Write shows the distraction-free editor. Split shows Markdown typing on the left and live book-style formatting on the right. Read gives you a clean proof preview with zero editing chrome."
+          />
 
-          <div className="hidden sm:inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-md">
+          <div className="hidden sm:inline-flex items-center p-0.5 bg-white/70 border border-indigo-200/60 rounded-md">
             {(['serif', 'sans', 'mono'] as WriterFont[]).map((f) => (
               <button
                 key={f}
@@ -810,6 +981,26 @@ export function JournalView({
             ))}
           </div>
 
+          <div className="hidden md:inline-flex items-center gap-1 px-1.5 py-1 bg-white/70 border border-indigo-200/60 rounded-md">
+            {(['white', 'cream', 'sepia', 'night'] as PaperTheme[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                title={`Paper theme: ${PAPER_THEMES[t].label}`}
+                aria-label={`Paper theme ${PAPER_THEMES[t].label}`}
+                onClick={() => setPaperTheme(t)}
+                style={{ backgroundColor: PAPER_THEMES[t].swatch }}
+                className={`w-4 h-4 rounded-full border transition-transform hover:scale-110 ${
+                  paperTheme === t ? 'ring-2 ring-indigo-600 ring-offset-1 border-white' : 'border-slate-300'
+                }`}
+              />
+            ))}
+            <InfoTip
+              title="Writing Paper Themes"
+              description="Switch between Crisp White, Warm Cream, Sepia Parchment, and Night Ink to reduce eye strain during long writing sessions. Only changes how the editor looks — exported book pages stay pure print white."
+            />
+          </div>
+
           <button
             type="button"
             onClick={() => setFocusMode((v) => !v)}
@@ -817,7 +1008,7 @@ export function JournalView({
             className={`hidden lg:inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border whitespace-nowrap ${
               focusMode
                 ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                : 'bg-white/80 text-slate-700 border-indigo-200/70 hover:bg-white'
             }`}
           >
             {focusMode ? (
@@ -838,7 +1029,7 @@ export function JournalView({
               }
             }}
             title="Toggle scratchpad & outline"
-            className="p-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            className="p-1.5 rounded-md border border-slate-200 bg-white/80 text-slate-600 hover:bg-white hover:text-slate-900"
           >
             <PanelRight className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -867,14 +1058,18 @@ export function JournalView({
         >
           <div className="p-3 border-b border-slate-100 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center">
                 Notebook ({entries.length})
+                <InfoTip
+                  title="Notebook Library"
+                  description="Stores all your stories, interviews, outlines, research notes, and saved quotes for this book. Click any template button below (+Note, +Interview, +Story, etc.) to start with a ready-made structure."
+                />
               </span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => handleCreateEntry('story')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-gradient-to-r from-blue-700 to-indigo-700 hover:brightness-110 text-white rounded-md whitespace-nowrap shadow-xs"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                   New Story
@@ -899,7 +1094,7 @@ export function JournalView({
                     type="button"
                     onClick={() => handleCreateEntry(cat)}
                     title={CATEGORY_META[cat].hint}
-                    className="inline-flex items-center justify-center gap-1 px-1.5 py-1 text-[10px] font-semibold text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200/80 rounded transition-colors truncate"
+                    className="inline-flex items-center justify-center gap-1 px-1.5 py-1 text-[10px] font-semibold text-slate-600 bg-slate-50 hover:bg-indigo-50 hover:text-indigo-900 border border-slate-200/80 rounded transition-colors truncate"
                   >
                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${CATEGORY_META[cat].dot}`} />
                     +{CATEGORY_META[cat].label}
@@ -908,19 +1103,32 @@ export function JournalView({
               )}
             </div>
 
-            {/* Search */}
-            <div className="relative">
-              <Search
-                className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search stories, quotes, tags…"
-                className="w-full h-8 pl-8 pr-2.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:bg-white"
-              />
+            {/* Search + Sort */}
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search
+                  className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search stories, quotes…"
+                  className="w-full h-8 pl-8 pr-2 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-600/25 focus:bg-white"
+                />
+              </div>
+              <select
+                aria-label="Sort journal entries"
+                value={sortMode}
+                onChange={(e) => setSortMode(e.target.value as SortMode)}
+                className="h-8 px-1.5 text-[10.5px] font-semibold bg-slate-50 border border-slate-200 rounded-md text-slate-700"
+              >
+                <option value="updated">Updated</option>
+                <option value="created">Newest</option>
+                <option value="title">A–Z</option>
+                <option value="longest">Longest</option>
+              </select>
             </div>
 
             {/* Filter Chips */}
@@ -1016,16 +1224,20 @@ export function JournalView({
         </aside>
 
         {/* CENTER PANEL: Distraction-Free Editorial Writing Desk */}
-        <main className="flex-1 min-w-0 flex flex-col bg-[#f7f6f9] overflow-hidden">
+        <main className="flex-1 min-w-0 flex flex-col bg-transparent overflow-hidden">
           {!activeEntry ? (
             <div className="flex-1 overflow-y-auto flex items-center justify-center p-6">
-              <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-8 text-center shadow-xs space-y-5">
-                <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mx-auto">
+              <div className="max-w-lg w-full fp-surface-blend border border-indigo-200/70 rounded-xl p-8 text-center shadow-sm space-y-5">
+                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-pink-500 text-white flex items-center justify-center mx-auto shadow-sm">
                   <NotebookPen className="w-6 h-6" aria-hidden="true" />
                 </div>
                 <div className="space-y-1.5">
-                  <h2 className="font-display text-xl font-bold text-slate-900">
+                  <h2 className="font-display text-xl font-bold text-slate-900 inline-flex items-center justify-center">
                     Your Journalist &amp; Story Writer&apos;s Desk
+                    <InfoTip
+                      title="Getting Started"
+                      description="Pick any template card below to begin writing. Every entry supports Markdown formatting, Find & Replace (Ctrl/Cmd+F), story beat starters, source dossiers, fact-check checklists, eye-friendly paper themes, and 1-click Send to Book."
+                    />
                   </h2>
                   <p className="text-xs text-slate-600 leading-relaxed max-w-sm mx-auto">
                     Draft full stories, log interviews with source tracking, capture research citations, outline chapters, and send any finished draft straight into your book as a formatted page.
@@ -1038,7 +1250,7 @@ export function JournalView({
                         key={cat}
                         type="button"
                         onClick={() => handleCreateEntry(cat)}
-                        className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-colors space-y-1"
+                        className="p-3 rounded-lg bg-white/90 border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/40 text-left transition-colors space-y-1"
                       >
                         <div className="flex items-center gap-1.5">
                           <span className={`w-2 h-2 rounded-full ${CATEGORY_META[cat].dot}`} />
@@ -1058,13 +1270,13 @@ export function JournalView({
           ) : (
             <>
               {/* Formatting & Entry Action Toolbar */}
-              <div className="bg-white border-b border-slate-200 px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="bg-white/95 backdrop-blur border-b border-indigo-200/50 px-3 sm:px-5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex items-center gap-0.5 flex-wrap">
                   {[
                     { title: 'Heading 1', Icon: Heading1, action: () => insertSnippet('# ') },
                     { title: 'Heading 2', Icon: Heading2, action: () => insertSnippet('## ') },
-                    { title: 'Bold', Icon: Bold, action: () => insertSnippet('bold text', ['**', '**']) },
-                    { title: 'Italic', Icon: Italic, action: () => insertSnippet('italic text', ['*', '*']) },
+                    { title: 'Bold (Ctrl/Cmd+B)', Icon: Bold, action: () => insertSnippet('bold text', ['**', '**']) },
+                    { title: 'Italic (Ctrl/Cmd+I)', Icon: Italic, action: () => insertSnippet('italic text', ['*', '*']) },
                     { title: 'Quote', Icon: Quote, action: () => insertSnippet('> ""') },
                     { title: 'Bullet list', Icon: List, action: () => insertSnippet('\n- ') },
                     { title: 'Numbered list', Icon: ListOrdered, action: () => insertSnippet('\n1. ') },
@@ -1076,7 +1288,7 @@ export function JournalView({
                       type="button"
                       title={title}
                       onClick={action}
-                      className="p-1.5 rounded text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors"
+                      className="p-1.5 rounded text-slate-600 hover:bg-indigo-50 hover:text-indigo-900 transition-colors"
                     >
                       <Icon className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -1111,6 +1323,36 @@ export function JournalView({
                     <Clock className="w-3.5 h-3.5 text-blue-600" aria-hidden="true" />
                     Stamp
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowPrompts((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded whitespace-nowrap transition-colors ${
+                      showPrompts
+                        ? 'bg-indigo-700 text-white'
+                        : 'text-indigo-700 bg-indigo-50/70 hover:bg-indigo-100'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                    Story Beats
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFindBar((v) => !v)}
+                    title="Find & Replace (Ctrl/Cmd+F)"
+                    className={`inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold rounded whitespace-nowrap transition-colors ${
+                      showFindBar
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                    Find
+                  </button>
+                  <InfoTip
+                    title="Formatting & Shortcuts"
+                    description="Use these buttons or quick shortcuts while writing: Ctrl/Cmd+B for bold, Ctrl/Cmd+I for italic, Ctrl/Cmd+F for Find & Replace. Click Story Beats to drop in journalist leads, scene builders, or chapter outlines."
+                    example="## Heading builds your Live Outline on the right automatically."
+                  />
                 </div>
 
                 <div className="flex items-center gap-1">
@@ -1145,15 +1387,100 @@ export function JournalView({
                 </div>
               </div>
 
+              {/* Optional Story Beat Starters Drawer */}
+              {showPrompts && (
+                <div className="bg-gradient-to-r from-indigo-50/90 via-white to-pink-50/80 border-b border-indigo-200/60 px-3 sm:px-5 py-2.5 flex flex-wrap items-center gap-2 shrink-0">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-indigo-800 mr-1 inline-flex items-center">
+                    Insert Beat
+                    <InfoTip
+                      title="Story Beats & Journalist Templates"
+                      description="Click any starter card to insert a structured writing block right at your cursor — ideal when drafting scenes, interviewing sources, or structuring chapters."
+                    />
+                  </span>
+                  {STORY_PROMPT_STARTERS.map((starter) => (
+                    <button
+                      key={starter.label}
+                      type="button"
+                      title={starter.hint}
+                      onClick={() => {
+                        insertSnippet(starter.snippet);
+                        setShowPrompts(false);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-semibold bg-white text-slate-700 hover:text-indigo-900 hover:border-indigo-400 border border-indigo-200/80 rounded-md shadow-xs transition-colors"
+                    >
+                      + {starter.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Optional Find & Replace Bar */}
+              {showFindBar && (
+                <div className="bg-slate-50 border-b border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center gap-2 text-xs shrink-0">
+                  <input
+                    type="text"
+                    value={findText}
+                    onChange={(e) => setFindText(e.target.value)}
+                    placeholder="Find in entry…"
+                    className="h-7 px-2.5 bg-white border border-slate-300 rounded text-xs w-40"
+                  />
+                  <input
+                    type="text"
+                    value={replaceText}
+                    onChange={(e) => setReplaceText(e.target.value)}
+                    placeholder="Replace with…"
+                    className="h-7 px-2.5 bg-white border border-slate-300 rounded text-xs w-40"
+                  />
+                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={findCaseSensitive}
+                      onChange={(e) => setFindCaseSensitive(e.target.checked)}
+                      className="w-3 h-3 accent-indigo-700"
+                    />
+                    Match case
+                  </label>
+                  <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+                    {findText ? `${findMatchCount} match${findMatchCount === 1 ? '' : 'es'}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleReplaceNext}
+                    className="px-2.5 h-7 text-[11px] font-semibold bg-white border border-slate-300 hover:bg-slate-100 rounded"
+                  >
+                    Replace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReplaceAll}
+                    className="px-2.5 h-7 text-[11px] font-semibold bg-indigo-700 text-white hover:bg-indigo-800 rounded"
+                  >
+                    Replace All
+                  </button>
+                  <InfoTip
+                    title="Find & Replace"
+                    description="Search inside the active journal entry and replace names, typos, or repeated words in one click. Toggle Match case when you only want exact capitalization."
+                  />
+                  <button
+                    type="button"
+                    aria-label="Close find bar"
+                    onClick={() => setShowFindBar(false)}
+                    className="ml-auto p-1 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               {/* Paper Sheet Writing Area */}
               <div className="flex-1 overflow-y-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-7">
                 <div
-                  className={`mx-auto bg-white border border-slate-200/90 rounded-lg shadow-[0_8px_30px_rgba(15,23,42,0.04)] overflow-hidden ${
-                    editorMode === 'split' ? 'max-w-6xl' : 'max-w-3xl'
-                  }`}
+                  className={`mx-auto border rounded-lg shadow-[0_12px_36px_rgba(30,41,82,0.08)] overflow-hidden transition-colors ${
+                    theme.sheet
+                  } ${theme.border} ${editorMode === 'split' ? 'max-w-6xl' : 'max-w-3xl'}`}
                 >
                   {/* Entry Metadata Header */}
-                  <div className="px-5 sm:px-8 pt-6 pb-4 border-b border-slate-100 space-y-3">
+                  <div className={`px-5 sm:px-8 pt-6 pb-4 border-b space-y-3 ${theme.border}`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <select
@@ -1198,9 +1525,13 @@ export function JournalView({
                           <ShieldCheck className="w-3 h-3" aria-hidden="true" />
                           Source Details
                         </button>
+                        <InfoTip
+                          title="Category, Status & Source Details"
+                          description="Label each entry as Story, Note, Interview, Outline, Research, or Quote, track progress (Idea → Drafting → Verified → Final), and toggle Source Details to log interviewee info, dateline, fact-check status, and citations."
+                        />
                       </div>
 
-                      <span className="text-[10.5px] font-mono text-slate-400 tabular-nums">
+                      <span className={`text-[10.5px] font-mono tabular-nums ${theme.muted}`}>
                         Updated {formatRelTime(activeEntry.updatedAt)}
                       </span>
                     </div>
@@ -1211,7 +1542,7 @@ export function JournalView({
                       onChange={(e) => patchActiveEntry({ title: e.target.value }, true)}
                       placeholder="Headline or story title…"
                       style={{ fontFamily: FONT_STACK[writerFont].css }}
-                      className="w-full text-2xl sm:text-3xl font-bold text-slate-900 placeholder:text-slate-300 bg-transparent focus:outline-none tracking-tight"
+                      className={`w-full text-2xl sm:text-3xl font-bold bg-transparent focus:outline-none tracking-tight ${theme.text} placeholder:text-slate-400/70`}
                     />
 
                     {/* Optional Journalist Source Dossier */}
@@ -1341,14 +1672,26 @@ export function JournalView({
                         ref={textareaRef}
                         value={activeEntry.content}
                         onChange={(e) => patchActiveEntry({ content: e.target.value }, true)}
-                        placeholder="Begin your story, scene, interview notes, or research here…&#10;&#10;Tips: Use # / ## for headings, > for quotes, - [ ] for fact-check boxes, and **bold** for emphasis."
+                        onKeyDown={(e) => {
+                          if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+                            e.preventDefault();
+                            insertSnippet('bold text', ['**', '**']);
+                          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
+                            e.preventDefault();
+                            insertSnippet('italic text', ['*', '*']);
+                          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+                            e.preventDefault();
+                            setShowFindBar(true);
+                          }
+                        }}
+                        placeholder="Begin your story, scene, interview notes, or research here…&#10;&#10;Tips: Use # / ## for headings, > for quotes, - [ ] for fact-check boxes, **bold**, and Ctrl/Cmd+F for Find & Replace."
                         style={{ fontFamily: FONT_STACK[writerFont].css }}
-                        className="w-full min-h-[420px] sm:min-h-[520px] px-5 sm:px-8 py-6 text-[15.5px] leading-[1.8] text-slate-800 placeholder:text-slate-350 bg-white resize-y focus:outline-none"
+                        className={`w-full min-h-[420px] sm:min-h-[520px] px-5 sm:px-8 py-6 text-[15.5px] leading-[1.8] resize-y focus:outline-none transition-colors ${theme.input}`}
                       />
                     )}
 
                     {editorMode !== 'write' && (
-                      <div className="px-5 sm:px-8 py-6 min-h-[420px] sm:min-h-[520px] bg-slate-50/35">
+                      <div className={`px-5 sm:px-8 py-6 min-h-[420px] sm:min-h-[520px] ${paperTheme === 'night' ? 'bg-slate-50' : 'bg-slate-50/40'}`}>
                         <SafeMarkdownPreview
                           content={activeEntry.content}
                           fontCss={FONT_STACK[writerFont].css}
@@ -1358,12 +1701,16 @@ export function JournalView({
                   </div>
 
                   {/* Fact-Check / Revision Checklist inside Entry */}
-                  <div className="border-t border-slate-100 px-5 sm:px-8 py-4 bg-slate-50/50 space-y-2.5">
+                  <div className="border-t border-slate-100 px-5 sm:px-8 py-4 bg-slate-50/70 space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 inline-flex items-center">
                         Fact-Check &amp; Revision List (
                         {(activeEntry.checklist ?? []).filter((c) => c.done).length}/
                         {(activeEntry.checklist ?? []).length})
+                        <InfoTip
+                          title="Fact-Check & Revision List"
+                          description="Track names, dates, citations, quotes to confirm, and polish passes right inside this story entry before sending it to your printed book."
+                        />
                       </span>
                     </div>
 
@@ -1436,12 +1783,22 @@ export function JournalView({
               </div>
 
               {/* Writer Telemetry Footer */}
-              <div className="bg-white border-t border-slate-200 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600 shrink-0">
+              <div className="fp-header-blend border-t border-indigo-200/50 px-3 sm:px-5 py-2 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600 shrink-0">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
                   <span className="font-semibold text-slate-900">{activeWords.toLocaleString()} words</span>
                   <span>{activeChars.toLocaleString()} chars</span>
                   <span className="hidden sm:inline">{activeParas} ¶</span>
                   <span>~{readMins} min read</span>
+                  {avgWordsPerSentence > 0 && (
+                    <span className="hidden lg:inline text-slate-500">
+                      {avgWordsPerSentence} w/sent
+                    </span>
+                  )}
+                  {dialogueLines > 0 && (
+                    <span className="hidden lg:inline text-indigo-700">
+                      {dialogueLines} quote{dialogueLines === 1 ? '' : 's'}
+                    </span>
+                  )}
                   <span className="hidden md:inline text-slate-400">
                     ≈ {bookPagesEst.toFixed(1)} book pp ({config.trimId})
                   </span>
@@ -1449,10 +1806,16 @@ export function JournalView({
 
                 <div className="flex items-center gap-2.5">
                   <div className="hidden sm:flex items-center gap-2">
-                    <span className="text-[10.5px] text-slate-500">Goal</span>
+                    <span className="text-[10.5px] text-slate-500 inline-flex items-center">
+                      Goal
+                      <InfoTip
+                        title="Daily Writing Word Goal"
+                        description="Set your target word count across all journal entries for this book. Click the number next to the slash to adjust your goal anytime."
+                      />
+                    </span>
                     <div className="w-24 h-1.5 bg-slate-200 rounded-full overflow-hidden">
                       <div
-                        className="h-full bg-gradient-to-r from-blue-600 to-pink-500 transition-all"
+                        className="h-full bg-gradient-to-r from-sky-500 via-indigo-600 to-pink-500 transition-all"
                         style={{ width: `${goalPct}%` }}
                       />
                     </div>
@@ -1509,11 +1872,15 @@ export function JournalView({
                 <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1">
                   <BookOpen className="w-3 h-3" aria-hidden="true" />
                   Send &amp; Export
+                  <InfoTip
+                    title="Send to Book & Backup"
+                    description="Turn this draft into a real formatted story page inside your KDP book with one click, copy/download just this entry as Markdown or plain text, or back up your entire Journal into one anthology file."
+                  />
                 </span>
                 <button
                   type="button"
                   onClick={handleSendToBookClick}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-blue-700 hover:bg-blue-800 text-white rounded-md shadow-xs transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-gradient-to-r from-blue-700 via-indigo-700 to-pink-600 hover:brightness-110 text-white rounded-md shadow-xs transition"
                 >
                   <Send className="w-3.5 h-3.5" aria-hidden="true" />
                   Send to Book as Story Page
@@ -1568,13 +1935,25 @@ export function JournalView({
                     Save .txt
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleExportAllEntries}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-800 bg-indigo-50/70 hover:bg-indigo-100 border border-indigo-200/80 rounded"
+                >
+                  <Download className="w-3 h-3" />
+                  Backup All Entries ({entries.length})
+                </button>
               </div>
             )}
 
             {/* Live Story Outline */}
             <div className="space-y-2 border-t border-slate-100 pt-4">
-              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center">
                 Live Outline ({outlineHeadings.length})
+                <InfoTip
+                  title="Live Outline"
+                  description="Automatically lists every # / ## / ### heading inside your active story or note. Click any heading to jump straight to that spot in your draft."
+                />
               </span>
               {outlineHeadings.length === 0 ? (
                 <p className="text-[11px] text-slate-400 leading-relaxed">
@@ -1609,8 +1988,12 @@ export function JournalView({
             {/* Always-On Book Scratchpad */}
             <div className="space-y-2 border-t border-slate-100 pt-4">
               <div className="flex items-center justify-between">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400 inline-flex items-center">
                   Quick Scratchpad
+                  <InfoTip
+                    title="Quick Scratchpad"
+                    description="A shared sticky note that stays pinned across your entire book, no matter which journal entry you open. Perfect for reminders, deadlines, names, or sudden plot ideas."
+                  />
                 </span>
                 <span className="text-[10px] font-mono text-slate-400 tabular-nums">
                   {countWords(scratchpad)} w
@@ -1621,7 +2004,7 @@ export function JournalView({
                 onChange={(e) => onUpdateScratchpad(e.target.value)}
                 rows={8}
                 placeholder="Sticky notes shared across this whole book — names, phone numbers, plot twists, deadlines, reminders…"
-                className="w-full p-2.5 text-xs leading-relaxed bg-amber-50/45 border border-amber-200/80 rounded-md text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/40 resize-y"
+                className="w-full p-2.5 text-xs leading-relaxed bg-amber-50/55 border border-amber-200/80 rounded-md text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400/40 resize-y"
               />
             </div>
           </div>

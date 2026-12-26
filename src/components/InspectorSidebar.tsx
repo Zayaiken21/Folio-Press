@@ -43,6 +43,7 @@ import {
   type FontFamilyId,
   type IndexStyle,
   type KdpMetrics,
+  type OverlayImageItem,
   type PaperType,
   type ReadingDirection,
   type TextAlignMode,
@@ -66,6 +67,7 @@ import {
 } from '../lib/bookModel';
 import { shiftRangesForTextEdit } from '../lib/inlineText';
 import { InfoTip } from './InfoTip';
+import { OverlayImagesPanel } from './OverlayImagesPanel';
 
 interface InspectorSidebarProps {
   config: BookConfig;
@@ -78,6 +80,7 @@ interface InspectorSidebarProps {
   onClearBackPageImage?: (pageId: string) => void;
   onUploadStoryImage?: (pageId: string) => void;
   onClearStoryImage?: (pageId: string) => void;
+  onUploadExtraPageImage?: (pageId: string) => void;
   onAddMatchingIllustration?: (pageId: string) => void;
   onOpenStoryEditor?: (pageId: string) => void;
   onOpenImportPdf?: () => void;
@@ -104,6 +107,7 @@ export function InspectorSidebar({
   onClearBackPageImage,
   onUploadStoryImage,
   onClearStoryImage,
+  onUploadExtraPageImage,
   onAddMatchingIllustration,
   onOpenStoryEditor,
   onOpenImportPdf,
@@ -120,6 +124,7 @@ export function InspectorSidebar({
 }: InspectorSidebarProps) {
   const [tab, setTab] = useState<'book' | 'page'>('book');
   const [editingBookTitle, setEditingBookTitle] = useState(false);
+  const [selectedExtraImgId, setSelectedExtraImgId] = useState<string | null>(null);
   const isCutoutFormat = config.formatType === 'kids_cutout';
 
   const indexPageInBook = sequence.find((s) => s.item.kind === 'index')?.item ?? null;
@@ -1318,6 +1323,10 @@ export function InspectorSidebar({
                         </span>
                       </div>
                     )}
+                    <p className="text-[10.5px] text-emerald-700/90 flex items-center gap-1 font-medium">
+                      <Sparkles className="w-3 h-3 shrink-0" aria-hidden="true" />
+                      Auto-enhanced on upload for crisp print quality
+                    </p>
 
                     <div>
                       <div className="flex items-center mb-1.5">
@@ -2025,6 +2034,56 @@ export function InspectorSidebar({
                         onUpdatePage(activePage.id, { backText: e.target.value })
                       }
                       className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
+                    />
+                  </div>
+                )}
+
+                {activePage.kind !== 'backing' && onUploadExtraPageImage && (
+                  <div className="pt-3 border-t border-slate-200/80">
+                    <OverlayImagesPanel
+                      title="Extra Images & Accents"
+                      tipTitle="Multiple Images on This Page"
+                      tipDescription="Add logos, badges, stamps, stickers, or smaller companion photos on top of any page. Every photo is automatically upgraded for crisp print quality and can be dragged right on the canvas."
+                      items={activePage.extraImages ?? []}
+                      selectedId={selectedExtraImgId}
+                      onSelect={setSelectedExtraImgId}
+                      onAdd={() => onUploadExtraPageImage(activePage.id)}
+                      onUpdate={(id, patch) => {
+                        onUpdatePage(activePage.id, {
+                          extraImages: (activePage.extraImages ?? []).map((img) =>
+                            img.id === id ? { ...img, ...patch } : img
+                          ),
+                        });
+                      }}
+                      onRemove={(id) => {
+                        onUpdatePage(activePage.id, {
+                          extraImages: (activePage.extraImages ?? []).filter((img) => img.id !== id),
+                        });
+                        if (selectedExtraImgId === id) setSelectedExtraImgId(null);
+                      }}
+                      onDuplicate={(id) => {
+                        const list = activePage.extraImages ?? [];
+                        const orig = list.find((i) => i.id === id);
+                        if (!orig) return;
+                        const clone: OverlayImageItem = {
+                          ...orig,
+                          id: `ov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                          x: Math.min(90, orig.x + 6),
+                          y: Math.min(90, orig.y + 6),
+                        };
+                        onUpdatePage(activePage.id, { extraImages: [...list, clone] });
+                        setSelectedExtraImgId(clone.id);
+                      }}
+                      onReorder={(id, dir) => {
+                        const list = [...(activePage.extraImages ?? [])];
+                        const idx = list.findIndex((i) => i.id === id);
+                        if (idx < 0) return;
+                        const target = dir === 'up' ? idx + 1 : idx - 1;
+                        if (target < 0 || target >= list.length) return;
+                        const [moved] = list.splice(idx, 1);
+                        list.splice(target, 0, moved);
+                        onUpdatePage(activePage.id, { extraImages: list });
+                      }}
                     />
                   </div>
                 )}

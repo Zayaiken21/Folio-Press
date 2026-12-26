@@ -12,6 +12,7 @@ import {
   type FontFamilyId,
   type IndexStyle,
   type KdpMetrics,
+  type OverlayImageItem,
   type PageTypography,
 } from './kdpSpecs';
 
@@ -87,6 +88,8 @@ export interface BookPageItem {
   glossaryNote?: string;
   includeChaptersInIndex?: boolean;
   customIndexEntries?: CustomIndexEntry[];
+  // Multiple secondary / companion overlay images on any interior page
+  extraImages?: OverlayImageItem[];
 }
 
 export interface CustomIndexEntry {

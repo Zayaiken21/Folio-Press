@@ -40,22 +40,30 @@ import {
   type CoverTextBackdropStyle,
   type FontFamilyId,
   type KdpMetrics,
+  type OverlayImageItem,
 } from '../lib/kdpSpecs';
 import { FONT_FAMILY_OPTIONS, formatAuthorByline, getCssFontFamily } from '../lib/bookModel';
 import {
   COVER_BACKDROP_OPTIONS,
   SPINE_BG_SWATCHES,
+  SPINE_LUXURY_PRESETS,
+  SPINE_STYLE_OPTIONS,
   SPINE_TEXT_SWATCHES,
+  buildSpineBackgroundCss,
   getCoverBackdropMeta,
   getCoverTextPlateCss,
-  getSpineDisplayLabel,
+  getSpineDisplayParts,
   resolveCoverBackdrop,
   resolveSpineConfig,
+  sampleCoverEdgeGradient,
 } from '../lib/coverStyle';
 import { InfoTip } from './InfoTip';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
+import { OverlayImagesPanel } from './OverlayImagesPanel';
 
-type LayerKey = Exclude<keyof CoverDesignerState, 'textBackdrop' | 'spine'> | 'spine';
+type LayerKey =
+  | Exclude<keyof CoverDesignerState, 'textBackdrop' | 'spine' | 'frontExtraImages' | 'backExtraImages'>
+  | 'spine';
 type PanelSide = 'front' | 'back';
 
 interface CoverAndSpecsViewProps {
@@ -69,6 +77,7 @@ interface CoverAndSpecsViewProps {
   isExporting?: boolean;
   onUploadCoverImage?: () => void;
   onUploadBackCoverImage?: () => void;
+  onUploadExtraCoverImage?: (side: PanelSide) => void;
   onDropCoverImageFile?: (side: PanelSide, file: File) => void;
   onRemoveCoverImage?: (side: PanelSide) => void;
   onUpdateCoverDesigner?: (next: CoverDesignerState) => void;
@@ -124,6 +133,7 @@ export function CoverAndSpecsView({
   isExporting = false,
   onUploadCoverImage,
   onUploadBackCoverImage,
+  onUploadExtraCoverImage,
   onDropCoverImageFile,
   onRemoveCoverImage,
   onUpdateCoverDesigner,
@@ -148,6 +158,15 @@ export function CoverAndSpecsView({
     back?: { w: number; h: number };
     front?: { w: number; h: number };
   }>({});
+  const [selectedExtraCover, setSelectedExtraCover] = useState<{ side: PanelSide; id: string } | null>(null);
+  const dragExtraRef = useRef<{
+    side: PanelSide;
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -282,8 +301,12 @@ export function CoverAndSpecsView({
   const backdropMeta = getCoverBackdropMeta(backdropStyleId);
   const spineCfg = resolveSpineConfig(config);
   const spineFontCss = getCssFontFamily(spineCfg.fontFamily);
-  const spineLabelText = getSpineDisplayLabel(config);
-  const spineTextAllowed = metrics.evenSpinePageCount >= 80 && spineW >= 0.28;
+  const spineParts = getSpineDisplayParts(config);
+  const spineBgCss = buildSpineBackgroundCss(spineCfg);
+  const spinePhysicallyFits =
+    spineW >= 0.24 &&
+    (metrics.evenSpinePageCount >= 79 || (config.binding === 'hardcover' && spineW >= 0.3));
+  const spineTextAllowed = spineCfg.showText !== false && spinePhysicallyFits;
   const plateScale = clamp(pxPerIn / 72, 0.35, 1.35);
   const backHeadPlateCss = getCoverTextPlateCss(backdropStyleId, hasBackImg, plateScale, false);
   const backBodyPlateCss = getCoverTextPlateCss(backdropStyleId, hasBackImg, plateScale, true);
@@ -297,6 +320,20 @@ export function CoverAndSpecsView({
       ...design,
       spine: { ...design.spine, ...patch },
     });
+  };
+
+  const handleAutoMatchSpineColors = async () => {
+    const sourceUrl = resolvedFrontUrl || resolvedBackUrl;
+    if (!sourceUrl) return;
+    const sampled = await sampleCoverEdgeGradient(sourceUrl, resolvedFrontUrl ? 'left' : 'right');
+    if (sampled) {
+      patchSpine({
+        style: spineCfg.style === 'solid' ? 'silk' : spineCfg.style,
+        bgColor: sampled.top,
+        bgColorEnd: sampled.bottom,
+        textColor: sampled.textColor,
+      });
+    }
   };
 
   const patchLayer = (key: LayerKey, patch: Partial<CoverImageLayer>) => {
@@ -889,6 +926,90 @@ export function CoverAndSpecsView({
                   </div>
                 )}
 
+                {/* Back Cover Extra / Accent Images (draggable) */}
+                {(design.backExtraImages ?? []).map((ov) => {
+                  const isSel = selectedExtraCover?.side === 'back' && selectedExtraCover.id === ov.id;
+                  const borderCss =
+                    ov.borderStyle === 'white'
+                      ? `${Math.max(1.5, panelW * pxPerIn * 0.008)}px solid #ffffff`
+                      : ov.borderStyle === 'gold'
+                      ? `${Math.max(1.2, panelW * pxPerIn * 0.006)}px solid #d4af37`
+                      : ov.borderStyle === 'ink'
+                      ? `${Math.max(1.2, panelW * pxPerIn * 0.005)}px solid #0f172a`
+                      : undefined;
+                  return (
+                    <div
+                      key={ov.id}
+                      onPointerDown={(e) => {
+                        if (!onUpdateCoverDesigner) return;
+                        e.stopPropagation();
+                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        setSelectedExtraCover({ side: 'back', id: ov.id });
+                        dragExtraRef.current = {
+                          side: 'back',
+                          id: ov.id,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          startX: ov.x,
+                          startY: ov.y,
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        const drag = dragExtraRef.current;
+                        const rect = backPanelRef.current?.getBoundingClientRect();
+                        if (!drag || drag.side !== 'back' || !rect || !onUpdateCoverDesigner) return;
+                        e.stopPropagation();
+                        const nx = clamp(drag.startX + ((e.clientX - drag.startClientX) / rect.width) * 100, 4, 96);
+                        const ny = clamp(drag.startY + ((e.clientY - drag.startClientY) / rect.height) * 100, 4, 96);
+                        onUpdateCoverDesigner({
+                          ...design,
+                          backExtraImages: (design.backExtraImages ?? []).map((i) =>
+                            i.id === drag.id ? { ...i, x: round2(nx), y: round2(ny) } : i
+                          ),
+                        });
+                      }}
+                      onPointerUp={(e) => {
+                        if (dragExtraRef.current?.side === 'back') {
+                          e.stopPropagation();
+                          dragExtraRef.current = null;
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        if (dragExtraRef.current?.side === 'back') dragExtraRef.current = null;
+                      }}
+                      style={{
+                        position: 'absolute',
+                        left: `${ov.x}%`,
+                        top: `${ov.y}%`,
+                        width: `${ov.widthPct}%`,
+                        transform: `translate(-50%, -50%) rotate(${ov.rotation || 0}deg)`,
+                        opacity: ov.opacity ?? 1,
+                        zIndex: 8,
+                      }}
+                      className={`cursor-grab active:cursor-grabbing touch-none ${
+                        isSel ? 'ring-2 ring-indigo-600 ring-offset-1 rounded' : 'hover:ring-1 hover:ring-indigo-400 rounded'
+                      }`}
+                    >
+                      <img
+                        src={ov.url}
+                        alt={ov.alt || 'Back cover accent'}
+                        draggable={false}
+                        style={{
+                          width: '100%',
+                          height: 'auto',
+                          display: 'block',
+                          borderRadius: `${ov.radiusPct ?? 0}%`,
+                          border: borderCss,
+                          boxShadow: ov.shadow
+                            ? `0 ${Math.max(2, panelW * pxPerIn * 0.01)}px ${Math.max(6, panelW * pxPerIn * 0.028)}px rgba(15,23,42,0.28)`
+                            : undefined,
+                          objectFit: 'cover',
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+
                 {showAboutOnCanvas && (
                   <>
                     <div
@@ -1033,8 +1154,8 @@ export function CoverAndSpecsView({
                 </>
               )}
 
-              {/* Seamless full-bleed Spine + Hinge cloth color backing (matches exported PDF 1:1) */}
-              {spineCfg.bgColor.toLowerCase() !== '#ffffff' && (
+              {/* Seamless full-bleed Spine + Hinge cloth/gradient/silk backing (matches exported PDF 1:1) */}
+              {!(spineCfg.style === 'solid' && spineCfg.bgColor.toLowerCase() === '#ffffff') && (
                 <div
                   aria-hidden="true"
                   style={{
@@ -1042,7 +1163,7 @@ export function CoverAndSpecsView({
                     top: 0,
                     width: `${toXPct(frontX - (backX + panelW))}%`,
                     height: '100%',
-                    backgroundColor: spineCfg.bgColor,
+                    background: spineBgCss,
                   }}
                   className="absolute z-[7] pointer-events-none"
                 />
@@ -1051,7 +1172,7 @@ export function CoverAndSpecsView({
               {/* SPINE (clickable, live-designed for both Hardcover & Paperback!) */}
               <button
                 type="button"
-                title="Click to design the spine color, title & font"
+                title="Click to design the spine blend, foil bands, title & author"
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedLayer('spine');
@@ -1061,28 +1182,98 @@ export function CoverAndSpecsView({
                   top: `${toYPct(contentY)}%`,
                   width: `${toXPct(spineW)}%`,
                   height: `${toYPct(contentH)}%`,
-                  backgroundColor: spineCfg.bgColor === '#ffffff' ? '#eff6ff' : 'transparent',
+                  backgroundColor:
+                    spineCfg.style === 'solid' && spineCfg.bgColor.toLowerCase() === '#ffffff'
+                      ? '#eff6ff'
+                      : 'transparent',
                 }}
-                className={`absolute z-[9] flex items-center justify-center overflow-hidden transition-shadow ${
+                className={`absolute z-[9] flex flex-col items-center justify-center overflow-hidden transition-shadow ${
                   selectedLayer === 'spine'
-                    ? 'ring-2 ring-inset ring-blue-600'
-                    : 'shadow-[inset_1px_0_0_rgba(29,78,216,0.45),inset_-1px_0_0_rgba(29,78,216,0.45)] hover:ring-1 hover:ring-inset hover:ring-blue-400'
+                    ? 'ring-2 ring-inset ring-blue-500'
+                    : 'shadow-[inset_1px_0_0_rgba(255,255,255,0.16),inset_-1px_0_0_rgba(255,255,255,0.16)] hover:ring-1 hover:ring-inset hover:ring-sky-300'
                 }`}
               >
+                {spineCfg.style === 'foil_banded' && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        top: `${(0.55 / contentH) * 100}%`,
+                        width: '72%',
+                      }}
+                      className="absolute flex flex-col gap-[2px] pointer-events-none"
+                    >
+                      <span
+                        style={{ backgroundColor: spineCfg.accentColor, opacity: 0.9 }}
+                        className="block h-[1.5px] w-full rounded-full"
+                      />
+                      <span
+                        style={{ backgroundColor: spineCfg.accentColor, opacity: 0.45 }}
+                        className="block h-[1px] w-full rounded-full"
+                      />
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        bottom: `${(0.55 / contentH) * 100}%`,
+                        width: '72%',
+                      }}
+                      className="absolute flex flex-col gap-[2px] pointer-events-none"
+                    >
+                      <span
+                        style={{ backgroundColor: spineCfg.accentColor, opacity: 0.45 }}
+                        className="block h-[1px] w-full rounded-full"
+                      />
+                      <span
+                        style={{ backgroundColor: spineCfg.accentColor, opacity: 0.9 }}
+                        className="block h-[1.5px] w-full rounded-full"
+                      />
+                    </div>
+                  </>
+                )}
+
                 {spineTextAllowed ? (
-                  <span
+                  <div
                     style={{
-                      color: spineCfg.textColor,
-                      fontFamily: spineFontCss,
-                      fontSize: `${clamp(spineW * pxPerIn * 0.42 * spineCfg.textScale, 5.5, 16)}px`,
-                      letterSpacing: '0.08em',
                       writingMode: 'vertical-rl',
-                      maxHeight: `${Math.max(24, (contentH - 0.8) * pxPerIn)}px`,
+                      fontFamily: spineFontCss,
+                      color: spineCfg.textColor,
+                      maxHeight: `${Math.max(24, (contentH - (spineCfg.style === 'foil_banded' ? 1.55 : 1.05)) * pxPerIn)}px`,
                     }}
-                    className="font-semibold uppercase whitespace-nowrap overflow-hidden text-ellipsis pointer-events-none select-none leading-none"
+                    className="flex items-center justify-center gap-2 whitespace-nowrap overflow-hidden pointer-events-none select-none leading-none"
                   >
-                    {spineLabelText}
-                  </span>
+                    <span
+                      style={{
+                        fontSize: `${clamp(spineW * pxPerIn * 0.42 * spineCfg.textScale, 5.5, 16)}px`,
+                        letterSpacing: '0.03em',
+                      }}
+                      className="font-bold truncate"
+                    >
+                      {spineParts.title}
+                    </span>
+                    {spineParts.author && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: `${clamp(spineW * pxPerIn * 0.14, 3, 6)}px`,
+                            height: `${clamp(spineW * pxPerIn * 0.14, 3, 6)}px`,
+                            backgroundColor: spineCfg.accentColor || spineCfg.textColor,
+                          }}
+                          className="rotate-45 shrink-0 opacity-85"
+                        />
+                        <span
+                          style={{
+                            fontSize: `${clamp(spineW * pxPerIn * 0.32 * spineCfg.textScale, 4.5, 12)}px`,
+                            letterSpacing: '0.09em',
+                          }}
+                          className="font-medium uppercase opacity-90 truncate"
+                        >
+                          {spineParts.author}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 ) : (
                   <span
                     style={{
@@ -1145,6 +1336,90 @@ export function CoverAndSpecsView({
                     </span>
                   </div>
                 )}
+
+                {/* Front Cover Extra / Accent Images (draggable) */}
+                {(design.frontExtraImages ?? []).map((ov) => {
+                  const isSel = selectedExtraCover?.side === 'front' && selectedExtraCover.id === ov.id;
+                  const borderCss =
+                    ov.borderStyle === 'white'
+                      ? `${Math.max(1.5, panelW * pxPerIn * 0.008)}px solid #ffffff`
+                      : ov.borderStyle === 'gold'
+                      ? `${Math.max(1.2, panelW * pxPerIn * 0.006)}px solid #d4af37`
+                      : ov.borderStyle === 'ink'
+                      ? `${Math.max(1.2, panelW * pxPerIn * 0.005)}px solid #0f172a`
+                      : undefined;
+                  return (
+                    <div
+                      key={ov.id}
+                      onPointerDown={(e) => {
+                        if (!onUpdateCoverDesigner) return;
+                        e.stopPropagation();
+                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        setSelectedExtraCover({ side: 'front', id: ov.id });
+                        dragExtraRef.current = {
+                          side: 'front',
+                          id: ov.id,
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          startX: ov.x,
+                          startY: ov.y,
+                        };
+                      }}
+                      onPointerMove={(e) => {
+                        const drag = dragExtraRef.current;
+                        const rect = frontPanelRef.current?.getBoundingClientRect();
+                        if (!drag || drag.side !== 'front' || !rect || !onUpdateCoverDesigner) return;
+                        e.stopPropagation();
+                        const nx = clamp(drag.startX + ((e.clientX - drag.startClientX) / rect.width) * 100, 4, 96);
+                        const ny = clamp(drag.startY + ((e.clientY - drag.startClientY) / rect.height) * 100, 4, 96);
+                        onUpdateCoverDesigner({
+                          ...design,
+                          frontExtraImages: (design.frontExtraImages ?? []).map((i) =>
+                            i.id === drag.id ? { ...i, x: round2(nx), y: round2(ny) } : i
+                          ),
+                        });
+                      }}
+                      onPointerUp={(e) => {
+                        if (dragExtraRef.current?.side === 'front') {
+                          e.stopPropagation();
+                          dragExtraRef.current = null;
+                        }
+                      }}
+                      onPointerCancel={() => {
+                        if (dragExtraRef.current?.side === 'front') dragExtraRef.current = null;
+                      }}
+                      style={{
+                        position: 'absolute',
+                        left: `${ov.x}%`,
+                        top: `${ov.y}%`,
+                        width: `${ov.widthPct}%`,
+                        transform: `translate(-50%, -50%) rotate(${ov.rotation || 0}deg)`,
+                        opacity: ov.opacity ?? 1,
+                        zIndex: 8,
+                      }}
+                      className={`cursor-grab active:cursor-grabbing touch-none ${
+                        isSel ? 'ring-2 ring-indigo-600 ring-offset-1 rounded' : 'hover:ring-1 hover:ring-indigo-400 rounded'
+                      }`}
+                    >
+                      <img
+                        src={ov.url}
+                        alt={ov.alt || 'Front cover accent'}
+                        draggable={false}
+                        style={{
+                          width: '100%',
+                          height: 'auto',
+                          display: 'block',
+                          borderRadius: `${ov.radiusPct ?? 0}%`,
+                          border: borderCss,
+                          boxShadow: ov.shadow
+                            ? `0 ${Math.max(2, panelW * pxPerIn * 0.01)}px ${Math.max(6, panelW * pxPerIn * 0.028)}px rgba(15,23,42,0.28)`
+                            : undefined,
+                          objectFit: 'cover',
+                        }}
+                      />
+                    </div>
+                  );
+                })}
 
                 <div
                   onPointerDown={(e) => handleStartDrag(e, 'frontTitle', 'front')}
@@ -1398,36 +1673,104 @@ export function CoverAndSpecsView({
               </div>
 
               {activeLayerMeta.isSpine ? (
-                <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900">
+                <div className="bg-gradient-to-br from-slate-50 via-white to-blue-50/40 border border-slate-200 rounded-lg p-4 space-y-3.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <p className="text-xs font-semibold text-slate-900 flex items-center">
                         Spine Designer ({config.binding === 'hardcover' ? 'Hardcover' : 'Paperback'})
+                        <InfoTip
+                          title="Spine Designer"
+                          description="Designs the center binding strip between your back and front cover. Choose Smooth Blend, Bookcloth Sheen, or Foil Bands to melt seamlessly into your artwork. Text prints at 300 DPI inside both preview and Cover Wrap PDF."
+                          example="Hardcover adds +0.189 in board wrap thickness so even 76-page spines fit bold title & author lettering. KDP officially recommends 79+ pages for guaranteed acceptance."
+                        />
                       </p>
                       <p className="text-[11px] text-slate-500">
                         Exact spine width: <span className="font-mono font-semibold text-slate-800 tabular-nums">{spineW.toFixed(3)}&quot;</span> ·{' '}
-                        {spineTextAllowed
-                          ? '80+ pages — spine title prints automatically in your Cover Wrap PDF!'
-                          : `Under 80 pages (${metrics.evenSpinePageCount} pp) — KDP requires a blank spine text area (background color still prints!).`}
+                        {metrics.evenSpinePageCount >= 79
+                          ? '79+ pages — spine title & author print automatically!'
+                          : config.binding === 'hardcover' && spineW >= 0.3
+                          ? `Thick hardcover spine (${metrics.evenSpinePageCount} pp) — title & author ON! (KDP advises 79+ pp for guaranteed acceptance.)`
+                          : `Under 79 pages (${metrics.evenSpinePageCount} pp) — add pages to print spine text safely.`}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        patchSpine({
-                          bgColor: '#0f172a',
-                          textColor: '#f5e6c8',
-                          customTitle: '',
-                          showAuthor: true,
-                          textScale: 1,
-                        })
-                      }
-                      className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded whitespace-nowrap"
-                    >
-                      Luxury Navy &amp; Gold
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(resolvedFrontUrl || resolvedBackUrl) && (
+                        <button
+                          type="button"
+                          onClick={handleAutoMatchSpineColors}
+                          className="px-2.5 py-1 text-[10.5px] font-semibold text-white bg-gradient-to-r from-sky-600 via-blue-700 to-indigo-700 hover:brightness-110 rounded shadow-xs whitespace-nowrap transition"
+                        >
+                          Blend with Cover Colors
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          patchSpine({
+                            style: 'foil_banded',
+                            bgColor: '#0f172a',
+                            bgColorEnd: '#1e1b4b',
+                            accentColor: '#e2c891',
+                            textColor: '#f5e6c8',
+                            showAuthor: true,
+                            showText: true,
+                          })
+                        }
+                        className="px-2.5 py-1 text-[10.5px] font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded whitespace-nowrap"
+                      >
+                        Reset Navy &amp; Gold
+                      </button>
+                    </div>
                   </div>
 
+                  {/* Finish Style + Luxury Presets */}
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+                    <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-md border border-slate-200">
+                      {SPINE_STYLE_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={opt.description}
+                          onClick={() => patchSpine({ style: opt.id })}
+                          className={`px-2.5 py-1 text-[10.5px] font-semibold rounded transition-colors whitespace-nowrap ${
+                            spineCfg.style === opt.id
+                              ? 'bg-white text-slate-900 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10.5px] font-semibold text-slate-500">Presets</span>
+                      {SPINE_LUXURY_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={`${preset.label} (${preset.style.replace('_', ' ')})`}
+                          onClick={() =>
+                            patchSpine({
+                              style: preset.style,
+                              bgColor: preset.bgColor,
+                              bgColorEnd: preset.bgColorEnd,
+                              accentColor: preset.accentColor,
+                              textColor: preset.textColor,
+                            })
+                          }
+                          style={{
+                            background: `linear-gradient(135deg, ${preset.bgColor} 0%, ${preset.bgColorEnd} 100%)`,
+                          }}
+                          className="h-5 px-2 rounded-full text-[9.5px] font-semibold text-white shadow-xs border border-white/70 hover:scale-105 transition-transform whitespace-nowrap"
+                        >
+                          <span style={{ color: preset.textColor }}>{preset.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Title, Font, Size, Toggles */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                     <label className="space-y-1">
                       <span className="text-[10.5px] font-semibold text-slate-600">Spine Title Override</span>
@@ -1471,20 +1814,34 @@ export function CoverAndSpecsView({
                       />
                     </label>
 
-                    <label className="inline-flex items-center gap-2 pt-5 text-xs font-medium text-slate-700">
-                      <input
-                        type="checkbox"
-                        checked={spineCfg.showAuthor}
-                        onChange={(e) => patchSpine({ showAuthor: e.target.checked })}
-                        className="w-3.5 h-3.5 accent-blue-700 rounded"
-                      />
-                      Include author on spine
-                    </label>
+                    <div className="flex flex-col justify-center gap-1 pt-1">
+                      <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={spineCfg.showText}
+                          onChange={(e) => patchSpine({ showText: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-blue-700 rounded"
+                        />
+                        Show spine title
+                      </label>
+                      <label className="inline-flex items-center gap-2 text-[11px] font-medium text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={spineCfg.showAuthor}
+                          onChange={(e) => patchSpine({ showAuthor: e.target.checked })}
+                          className="w-3.5 h-3.5 accent-blue-700 rounded"
+                        />
+                        Include author
+                      </label>
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-1 border-t border-slate-200/70">
+                  {/* Color Blending Row */}
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 pt-2 border-t border-slate-200/70">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10.5px] font-semibold text-slate-600 mr-1">Spine Color</span>
+                      <span className="text-[10.5px] font-semibold text-slate-600 mr-0.5">
+                        {spineCfg.style === 'solid' ? 'Spine Color' : 'Top Color'}
+                      </span>
                       {SPINE_BG_SWATCHES.map((sw) => (
                         <button
                           key={sw.hex}
@@ -1501,15 +1858,28 @@ export function CoverAndSpecsView({
                       ))}
                       <input
                         type="color"
-                        aria-label="Custom spine background color"
+                        aria-label="Top spine color"
                         value={spineCfg.bgColor}
                         onChange={(e) => patchSpine({ bgColor: e.target.value })}
                         className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
                       />
                     </div>
 
+                    {spineCfg.style !== 'solid' && (
+                      <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600">
+                        Bottom Blend
+                        <input
+                          type="color"
+                          aria-label="Bottom spine blend color"
+                          value={spineCfg.bgColorEnd}
+                          onChange={(e) => patchSpine({ bgColorEnd: e.target.value })}
+                          className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                        />
+                      </label>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10.5px] font-semibold text-slate-600 mr-1">Letter Color</span>
+                      <span className="text-[10.5px] font-semibold text-slate-600 mr-0.5">Letter Color</span>
                       {SPINE_TEXT_SWATCHES.map((sw) => (
                         <button
                           key={sw.hex}
@@ -1532,6 +1902,19 @@ export function CoverAndSpecsView({
                         className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
                       />
                     </div>
+
+                    {spineCfg.style === 'foil_banded' && (
+                      <label className="flex items-center gap-1.5 text-[10.5px] font-semibold text-slate-600">
+                        Foil Trim
+                        <input
+                          type="color"
+                          aria-label="Spine foil trim color"
+                          value={spineCfg.accentColor}
+                          onChange={(e) => patchSpine({ accentColor: e.target.value })}
+                          className="w-6 h-6 rounded border border-slate-300 bg-white cursor-pointer"
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -1699,6 +2082,75 @@ export function CoverAndSpecsView({
                   </button>
                 </div>
               </div>
+              )}
+
+              {/* Multiple Accent / Companion Images on Front & Back Covers */}
+              {onUploadExtraCoverImage && onUpdateCoverDesigner && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  {(['front', 'back'] as const).map((side) => {
+                    const key = side === 'front' ? 'frontExtraImages' : 'backExtraImages';
+                    const list = design[key] ?? [];
+                    const selectedId =
+                      selectedExtraCover?.side === side ? selectedExtraCover.id : null;
+                    return (
+                      <OverlayImagesPanel
+                        key={side}
+                        title={
+                          side === 'front'
+                            ? 'Front Cover Extra Images'
+                            : 'Back Cover Extra Images'
+                        }
+                        tipTitle={`Multiple Images on ${side === 'front' ? 'Front' : 'Back'} Cover`}
+                        tipDescription="Layer logos, badges, seals, author photos, or smaller decorative illustrations right over your cover. Drag them directly on the canvas above to place them perfectly."
+                        items={list}
+                        selectedId={selectedId}
+                        onSelect={(id) =>
+                          setSelectedExtraCover(id ? { side, id } : null)
+                        }
+                        onAdd={() => onUploadExtraCoverImage(side)}
+                        onUpdate={(id, patch) => {
+                          onUpdateCoverDesigner({
+                            ...design,
+                            [key]: list.map((img) =>
+                              img.id === id ? { ...img, ...patch } : img
+                            ),
+                          });
+                        }}
+                        onRemove={(id) => {
+                          onUpdateCoverDesigner({
+                            ...design,
+                            [key]: list.filter((img) => img.id !== id),
+                          });
+                          if (selectedExtraCover?.side === side && selectedExtraCover.id === id) {
+                            setSelectedExtraCover(null);
+                          }
+                        }}
+                        onDuplicate={(id) => {
+                          const orig = list.find((i) => i.id === id);
+                          if (!orig) return;
+                          const clone: OverlayImageItem = {
+                            ...orig,
+                            id: `cov-ov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                            x: Math.min(90, orig.x + 6),
+                            y: Math.min(90, orig.y + 6),
+                          };
+                          onUpdateCoverDesigner({ ...design, [key]: [...list, clone] });
+                          setSelectedExtraCover({ side, id: clone.id });
+                        }}
+                        onReorder={(id, dir) => {
+                          const copy = [...list];
+                          const idx = copy.findIndex((i) => i.id === id);
+                          if (idx < 0) return;
+                          const target = dir === 'up' ? idx + 1 : idx - 1;
+                          if (target < 0 || target >= copy.length) return;
+                          const [moved] = copy.splice(idx, 1);
+                          copy.splice(target, 0, moved);
+                          onUpdateCoverDesigner({ ...design, [key]: copy });
+                        }}
+                      />
+                    );
+                  })}
+                </div>
               )}
 
               {activeImgBox && (() => {

@@ -90,7 +90,7 @@ export function TopBar({
   };
 
   return (
-    <header className="relative sticky top-0 z-30 h-14 bg-white/82 backdrop-blur-lg border-b border-pink-200/70 px-3 md:px-5 flex items-center justify-between gap-2 md:gap-4 shadow-[0_6px_28px_rgba(236,72,153,0.10),0_4px_18px_rgba(30,58,138,0.08)]">
+    <header className="relative sticky top-0 z-30 h-14 fp-header-blend border-b border-indigo-200/60 px-3 md:px-5 flex items-center justify-between gap-2 md:gap-4 shadow-[0_6px_28px_rgba(129,140,248,0.12),0_4px_18px_rgba(244,114,182,0.10)]">
       <div aria-hidden="true" className="fp-aurora-border absolute top-0 left-0 right-0 h-[3px]" />
       <button
         type="button"

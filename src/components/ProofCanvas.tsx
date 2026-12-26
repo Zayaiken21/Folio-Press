@@ -16,7 +16,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
+import type { BookConfig, KdpMetrics, OverlayImageItem } from '../lib/kdpSpecs';
 import {
   computeOptimalBookFit,
   isPageOnFrontSide,
@@ -42,6 +42,7 @@ interface ProofCanvasProps {
   onAddEmptyCutoutPage: () => void;
   onOpenStoryEditor?: (pageId: string) => void;
   onEditActivePage?: () => void;
+  onUpdateExtraImage?: (pageId: string, imageId: string, patch: Partial<OverlayImageItem>) => void;
   isSidebarOpen?: boolean;
   onToggleSidebar?: () => void;
   canUndo?: boolean;
@@ -62,6 +63,7 @@ export function ProofCanvas({
   onAddEmptyCutoutPage,
   onOpenStoryEditor,
   onEditActivePage,
+  onUpdateExtraImage,
   isSidebarOpen = true,
   onToggleSidebar,
   canUndo = false,
@@ -780,6 +782,7 @@ export function ProofCanvas({
                         sequence={sequence}
                         isLastPage={isReservedBarcodeLeaf(spreadPair.left)}
                         onRequestUpload={() => onTriggerPageUpload(spreadPair.left!.item.id)}
+                        onUpdateExtraImage={onUpdateExtraImage}
                         onClick={() => {
                           const targetIdx = Math.max(
                             0,
@@ -858,6 +861,7 @@ export function ProofCanvas({
                         sequence={sequence}
                         isLastPage={isReservedBarcodeLeaf(spreadPair.right)}
                         onRequestUpload={() => onTriggerPageUpload(spreadPair.right!.item.id)}
+                        onUpdateExtraImage={onUpdateExtraImage}
                         onClick={() => {
                           const targetIdx = Math.max(
                             0,
@@ -941,6 +945,7 @@ export function ProofCanvas({
                     sequence={sequence}
                     isLastPage={isReservedBarcodeLeaf(currentPage)}
                     onRequestUpload={() => onTriggerPageUpload(currentPage.item.id)}
+                    onUpdateExtraImage={onUpdateExtraImage}
                     onClick={() => {
                       if (currentPage.item.kind === 'story_text' && onOpenStoryEditor) {
                         onOpenStoryEditor(currentPage.item.id);
