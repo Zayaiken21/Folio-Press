@@ -64,7 +64,7 @@ export function ChecklistView({
       </div>
 
       {/* Book Title Details */}
-      <section className="bg-white border border-slate-200 rounded-md p-5 space-y-4">
+      <section className="fp-3d-card bg-white/88 border border-pink-200/70 rounded-xl p-5 space-y-4 shadow-sm">
         <h2 className="text-sm font-semibold text-slate-900">
           Book Details
         </h2>
@@ -112,7 +112,7 @@ export function ChecklistView({
       </section>
 
       {/* Live Automated Checks */}
-      <section className="bg-white border border-slate-200 rounded-md divide-y divide-slate-200">
+      <section className="fp-3d-card bg-white/88 border border-pink-200/70 rounded-xl divide-y divide-pink-100/80 shadow-sm overflow-hidden">
         {checks.map((check) => (
           <div
             key={check.id}

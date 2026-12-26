@@ -21,7 +21,9 @@ A quick, plain-English map of every script in this project so you can jump strai
 | **New book wizard modal** | `src/components/NewStoryModal.tsx` |
 | **Saved books library & browser/IndexedDB persistence** | `src/lib/deviceStorage.ts`, `src/components/DraftsView.tsx` |
 | **KDP pre-flight checklist** | `src/components/ChecklistView.tsx` |
-| **Image prompt studio** | `src/components/PromptStudioView.tsx`, `src/lib/promptGenerator.ts` |
+| **Image prompt studio (100 Jesus & Faith + 100M+ Kids/Adult Learning + Event Planners)** | `src/components/PromptStudioView.tsx`, `src/lib/promptGenerator.ts`, `src/lib/faithPrompts.ts`, `src/lib/learningPrompts.ts` |
+| **Ambient 3D Sakura blossom petals & aurora theme** | `src/components/SakuraAmbientLayer.tsx`, `src/index.css` |
+| **KDP Research Lab, 7-Box Keywords & Royalty Calculator** | `src/components/ResearchLabView.tsx`, `src/lib/kdpResearch.ts` |
 
 ---
 
@@ -36,7 +38,7 @@ A quick, plain-English map of every script in this project so you can jump strai
 
 ---
 
-## Core Logic & Engines (`src/lib/` — 7 scripts)
+## Core Logic & Engines (`src/lib/` — 10 scripts)
 
 | File | Responsibility | Key Exports |
 | --- | --- | --- |
@@ -46,15 +48,19 @@ A quick, plain-English map of every script in this project so you can jump strai
 | `src/lib/pdfExport.ts` | 300 DPI print-ready PDF exporter using `jsPDF` + Canvas 2D. Bakes text, rich inline runs, images, cutout lines, hang-frames, captions, running chapter headers, and page numbers strictly inside safe bounds (zero live PDF fonts, zero runtime transparency/GState). | `exportInteriorPdf`, `exportCoverPdf` |
 | `src/lib/pdfImport.ts` | Client-side PDF text extractor (`pdfjs-dist`) that detects bold headings vs body text, respects sentence & dialogue boundaries, paginates comfortably inside safe margins using `PAGE_NUMBER_RESERVE_IN`, and optionally creates paired Words + Illustration pages. | `parsePdfManuscript`, `paginateTextBlocks`, `buildImportedBookPages`, `ImportedTextBlock` |
 | `src/lib/deviceStorage.ts` | Local persistence layer storing drafts, images, and preferences on the user's device via IndexedDB / `localStorage` with safe fallbacks. | `loadDrafts`, `saveDrafts`, `clearDrafts` |
-| `src/lib/promptGenerator.ts` | Generates structured illustration/art prompts tailored to the active book format, trim size, and page content. | `buildPagePrompt`, `PromptPreset` |
+| `src/lib/faithPrompts.ts` | 100 completely unique Jesus & Holy Faith prompt subjects paired 1-to-1 with 100 unique Bible verse references (zero duplicates, zero holiday/magic motifs). | `FAITH_PROMPT_ENTRIES`, `FaithPromptEntry` |
+| `src/lib/learningPrompts.ts` | Combinatorial 100M+ prompt universe covering Kids Learning & Adult Learning across Beginner, Intermediate, and Advanced tiers (shapes, math, phonics, coding, finance, calculus, stats, systems thinking). | `LEARNING_TOPICS`, `composeLearningPrompt`, `getLearningCombinationCount`, `LEARNING_DIFFICULTIES` |
+| `src/lib/promptGenerator.ts` | Generates unique 100+ page prompt packs across Color & Cutout (exact 0–100% mix), Kids Story, Regular Story / Devotional, Event Planner, Kids Learning, and Adult Learning modes with anti-repeat tracking. | `generateUniquePromptPack`, `PROMPT_BOOK_MODES`, `PROMPT_THEMES` |
+| `src/lib/kdpResearch.ts` | Free, zero-API-key KDP keyword & niche intelligence, deduplicated 7-box backend keywords (`<= 50` chars/box), official Paperback/Hardcover/Kindle eBook royalty calculator, and live Open Library catalog lookup. | `RESEARCH_NICHES`, `generateKeywordOpportunities`, `generateSevenKdpKeywordBoxes`, `calculateKdpRoyalties`, `fetchPublicCatalogResearch` |
 
 ---
 
-## UI Components (`src/components/` — 16 scripts)
+## UI Components (`src/components/` — 18 scripts)
 
 | File | What It Does |
 | --- | --- |
-| `TopBar.tsx` | Primary header bar with book title, tab navigation (`Proof Studio`, `Book Specs`, `Drafts`, `Checklist`, `Prompts`), save indicator, and Export PDF buttons. |
+| `SakuraAmbientLayer.tsx` | Pure-CSS GPU-accelerated drifting 3D sakura blossom petals and luminous aurora orbs rendered safely behind every view (`pointer-events-none`, honors reduced motion). |
+| `TopBar.tsx` | Primary header bar with book title, tab navigation (`Proof Studio`, `Pages`, `Prompt Pack`, `Research`, `Book Specs`, `Drafts`, `Checklist`), and Export PDF buttons. |
 | `ProofCanvas.tsx` | Interactive spread/single-page viewer with zoom, navigation, view toggles, and overlay guides (`dimensions` guide defaults OFF to keep book previews unobstructed). |
 | `PageSheet.tsx` | Renders a single book page identically to PDF export (`title`, `index`, `story_text`, `artwork`, `svg_activity`, `practice`, `backing`), including rich inline text spans, cutout lines, hang-frames, running chapter headers, and page numbers with strict clearance. |
 | `InspectorSidebar.tsx` | Right-side editing panel for the selected page: restored simple chapter picker, typography, captions, image positioning/upload, `Import PDF Manuscript` trigger, and Index/Contents controls. |
@@ -67,7 +73,8 @@ A quick, plain-English map of every script in this project so you can jump strai
 | `NewStoryModal.tsx` | Compact fitted modal for creating a new book draft (`kids_cutout`, `kids_story`, `regular`) with sensible defaults. |
 | `DraftsView.tsx` | Library view for browsing, switching, duplicating, importing/exporting, and deleting saved books. |
 | `ChecklistView.tsx` | Interactive KDP print-readiness checklist highlighting trim, bleed, page count, cover wrap, and margin checks. |
-| `PromptStudioView.tsx` | Dedicated view for generating and copying illustration prompts for pages in the active book. |
+| `PromptStudioView.tsx` | Dedicated view for generating 100+ unique prompts across Color & Cutout, Kids Story, Story/Devotional, and Event Planner modes with unique Bible verse tracking. |
+| `ResearchLabView.tsx` | Free, unlimited KDP Research Lab with niche analytics, Paperback/Hardcover/Kindle eBook royalty calculator, 7-box backend keyword generator, long-tail explorer, and Open Library catalog lookup. |
 | `InfoTip.tsx` | Small reusable hover/focus tooltip helper for clarifying KDP terminology without cluttering the UI. |
 | `InstallAppBanner.tsx` | Non-intrusive PWA install prompt banner when the browser supports installing FolioPress as an app. |
 

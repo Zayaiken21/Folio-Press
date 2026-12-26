@@ -16,6 +16,7 @@ import type { BookConfig, KdpMetrics } from '../lib/kdpSpecs';
 import {
   AGE_BANDS,
   ART_STYLES,
+  PROMPT_BOOK_MODES,
   PROMPT_THEMES,
   buildBatchPromptText,
   buildTitlesListText,
@@ -25,10 +26,17 @@ import {
   savePromptHistory,
   type AgeBandId,
   type ArtStyleId,
+  type PromptBookMode,
   type PromptPackRecord,
   type PromptPackResult,
   type PromptThemeId,
 } from '../lib/promptGenerator';
+import {
+  LEARNING_DIFFICULTIES,
+  formatCombinationCount,
+  getLearningCombinationCount,
+  type LearningDifficulty,
+} from '../lib/learningPrompts';
 import { InfoTip } from './InfoTip';
 
 interface PromptStudioViewProps {
@@ -38,7 +46,7 @@ interface PromptStudioViewProps {
   onNotify: (kind: 'success' | 'error', text: string) => void;
 }
 
-type ActivityFilter = 'all' | 'cover' | 'cutout' | 'coloring' | 'cutout_and_color' | 'activity';
+type ActivityFilter = 'all' | 'cover' | 'story' | 'cutout' | 'coloring' | 'cutout_and_color' | 'activity';
 
 function downloadTextFile(filename: string, content: string) {
   const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -58,17 +66,61 @@ export function PromptStudioView({
   onLoadPromptPack,
   onNotify,
 }: PromptStudioViewProps) {
-  const [bookTitle, setBookTitle] = useState(config.title || 'My Cutout & Coloring Adventure');
-  const [themeId, setThemeId] = useState<PromptThemeId>('mixed_all');
+  const defaultBookMode: PromptBookMode =
+    config.formatType === 'kids_story'
+      ? 'kids_story'
+      : config.formatType === 'regular'
+      ? 'regular_story'
+      : 'activity_cutout';
+
+  const [bookTitle, setBookTitle] = useState(config.title || 'My Faith & Story Adventure');
+  const [bookMode, setBookMode] = useState<PromptBookMode>(defaultBookMode);
+  const [learningDifficulty, setLearningDifficulty] = useState<LearningDifficulty>('all');
+  const [themeId, setThemeId] = useState<PromptThemeId>('jesus_faith');
   const [artStyle, setArtStyle] = useState<ArtStyleId>('bold_kids');
-  const [ageBand, setAgeBand] = useState<AgeBandId>('4-7');
-  const [interiorCount, setInteriorCount] = useState<number>(104);
+  const [ageBand, setAgeBand] = useState<AgeBandId>(config.formatType === 'regular' ? 'adults' : '4-7');
+  const [interiorCount, setInteriorCount] = useState<number>(100);
   const [mixWeights, setMixWeights] = useState({
     cutout: 0,
     coloring: 35,
     cutAndColor: 50,
     activity: 15,
   });
+
+  const isLearningMode =
+    bookMode === 'kids_learning_book' || bookMode === 'adult_learning_book';
+
+  const activeUniverseCount = useMemo(() => {
+    if (bookMode === 'kids_learning_book') {
+      return getLearningCombinationCount('kids', learningDifficulty);
+    }
+    if (bookMode === 'adult_learning_book') {
+      return getLearningCombinationCount('adults', learningDifficulty);
+    }
+    return getLearningCombinationCount('everyone', 'all');
+  }, [bookMode, learningDifficulty]);
+
+  const handleSelectBookMode = (next: PromptBookMode) => {
+    setBookMode(next);
+    if (next === 'event_planner') {
+      setArtStyle('minimal_planner');
+      setAgeBand('adults');
+      if (themeId === 'jesus_faith' || themeId === 'mixed_all') {
+        setThemeId('event_planner');
+      }
+    } else if (next === 'adult_learning_book') {
+      setArtStyle('minimal_planner');
+      setAgeBand('adults');
+    } else if (next === 'kids_learning_book') {
+      setArtStyle('bold_kids');
+      setAgeBand('4-7');
+      setThemeId('kids_learning');
+    } else if (next === 'regular_story') {
+      setAgeBand('adults');
+    } else if (artStyle === 'minimal_planner') {
+      setArtStyle('bold_kids');
+    }
+  };
 
   useEffect(() => {
     setBookTitle(config.title || 'My Cutout & Coloring Adventure');
@@ -98,6 +150,8 @@ export function PromptStudioView({
     const result = generateUniquePromptPack({
       bookTitle,
       themeId,
+      bookMode,
+      learningDifficulty,
       artStyle,
       ageBand,
       interiorCount,
@@ -111,6 +165,7 @@ export function PromptStudioView({
       createdAt: result.createdAt,
       bookTitle: result.bookTitle,
       themeId: result.themeId,
+      bookMode: result.bookMode,
       artStyle: result.artStyle,
       ageBand: result.ageBand,
       pageCount: result.interiorCount,
@@ -119,15 +174,20 @@ export function PromptStudioView({
         const themeMatch = PROMPT_THEMES.find((t) => t.label === p.themeLabel);
         return `${themeMatch?.id ?? 'mixed'}:${p.subject}`;
       }),
+      usedVerses: result.pages
+        .map((p) => p.verseRef)
+        .filter((v): v is string => Boolean(v)),
     };
     const nextHistory = [record, ...history].slice(0, 30);
     setHistory(nextHistory);
     savePromptHistory(nextHistory);
     setPack(result);
     setFilter('all');
+    const verseNote =
+      result.uniqueVerseCount > 0 ? ` · ${result.uniqueVerseCount} unique Bible verses` : '';
     onNotify(
       'success',
-      `Generated ${result.interiorCount} unique page prompts + 2 covers (${result.repeatedFromLastBook} repeats vs. last book).`
+      `Generated ${result.interiorCount} unique page prompts + 2 covers${verseNote} (${result.repeatedFromLastBook} repeats vs. last book).`
     );
   };
 
@@ -140,12 +200,31 @@ export function PromptStudioView({
   const counts = useMemo(() => {
     if (!pack) return null;
     return {
+      story: pack.pages.filter((p) => p.activityType === 'story').length,
       cutout: pack.pages.filter((p) => p.activityType === 'cutout').length,
       coloring: pack.pages.filter((p) => p.activityType === 'coloring').length,
       cutAndColor: pack.pages.filter((p) => p.activityType === 'cutout_and_color').length,
       activity: pack.pages.filter((p) => p.activityType === 'activity').length,
     };
   }, [pack]);
+
+  const themeGroups = useMemo(
+    () => [
+      {
+        label: 'Faith & Planners',
+        items: PROMPT_THEMES.filter((t) => t.group === 'Faith & Planners'),
+      },
+      {
+        label: 'Illustrated & Kids',
+        items: PROMPT_THEMES.filter((t) => t.group === 'Illustrated & Kids'),
+      },
+      {
+        label: 'Lifestyle & Niches',
+        items: PROMPT_THEMES.filter((t) => t.group === 'Lifestyle & Niches'),
+      },
+    ],
+    []
+  );
 
   const batchRanges = useMemo(() => {
     if (!pack) return [];
@@ -159,13 +238,20 @@ export function PromptStudioView({
   const filteredPages = useMemo(() => {
     if (!pack) return [];
     const q = search.trim().toLowerCase();
-    const all = filter === 'cover' ? [pack.coverFront, pack.coverBack] : filter === 'all' ? [pack.coverFront, pack.coverBack, ...pack.pages] : pack.pages;
+    const all =
+      filter === 'cover'
+        ? [pack.coverFront, pack.coverBack]
+        : filter === 'all'
+        ? [pack.coverFront, pack.coverBack, ...pack.pages]
+        : pack.pages;
     return all.filter((p) => {
       if (filter !== 'all' && filter !== 'cover' && p.activityType !== filter) return false;
       if (!q) return true;
       return (
         p.title.toLowerCase().includes(q) ||
         p.themeLabel.toLowerCase().includes(q) ||
+        (p.verseRef?.toLowerCase().includes(q) ?? false) ||
+        (p.verseTheme?.toLowerCase().includes(q) ?? false) ||
         p.prompt.toLowerCase().includes(q)
       );
     });
@@ -173,6 +259,7 @@ export function PromptStudioView({
 
   const badgeStyle = (type: string) => {
     if (type === 'cover') return 'bg-gradient-to-r from-slate-900 to-indigo-950 text-white';
+    if (type === 'story') return 'bg-gradient-to-r from-indigo-700 to-pink-600 text-white';
     if (type === 'cutout') return 'bg-gradient-to-r from-blue-700 to-indigo-700 text-white';
     if (type === 'coloring') return 'bg-amber-100 text-amber-900 border border-amber-200';
     if (type === 'cutout_and_color')
@@ -209,6 +296,35 @@ export function PromptStudioView({
 
       {/* Controls */}
       <section className="fp-3d-card bg-white/90 backdrop-blur-sm border border-indigo-200/70 rounded-xl p-5 space-y-5 shadow-sm">
+        {/* Book Prompt Mode Selector */}
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-slate-700">Book Prompt Mode</label>
+            <span className="text-[11px] text-slate-500">
+              {PROMPT_BOOK_MODES[bookMode].summary}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2">
+            {(Object.keys(PROMPT_BOOK_MODES) as PromptBookMode[]).map((mode) => {
+              const active = bookMode === mode;
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => handleSelectBookMode(mode)}
+                  className={`px-3 py-2 text-xs font-semibold rounded-md border text-center transition-all whitespace-nowrap truncate ${
+                    active
+                      ? 'fp-glow-btn text-white border-transparent'
+                      : 'bg-white/90 text-slate-700 border-pink-200/80 hover:bg-pink-50/70 hover:border-pink-300'
+                  }`}
+                >
+                  {PROMPT_BOOK_MODES[mode].shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="md:col-span-2">
             <label className="block text-xs font-semibold text-slate-700 mb-1">Book Title</label>
@@ -216,7 +332,7 @@ export function PromptStudioView({
               type="text"
               value={bookTitle}
               onChange={(e) => setBookTitle(e.target.value)}
-              placeholder="Big Book of Cutouts & Coloring"
+              placeholder="Walk in Grace: 100 Faith Pages"
               className="w-full h-9 px-3 text-sm font-medium text-slate-900 bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
             />
           </div>
@@ -228,11 +344,15 @@ export function PromptStudioView({
               onChange={(e) => setThemeId(e.target.value as PromptThemeId)}
               className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-md"
             >
-              <option value="mixed_all">All 12 Themes Mixed (Best for 100+ pp)</option>
-              {PROMPT_THEMES.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
+              <option value="mixed_all">All Themes Mixed (Faith + Wholesome Worlds)</option>
+              {themeGroups.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.items.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </div>
@@ -300,92 +420,139 @@ export function PromptStudioView({
           </div>
         </div>
 
-        {/* Activity Mix Sliders */}
-        <div className="pt-3 border-t border-indigo-100/80 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-semibold text-slate-900">
-                Activity Mix (0% strictly means zero pages of that type)
-              </p>
-              <p className="text-[10.5px] text-slate-500 mt-0.5 font-mono tabular-nums">
-                Mix Total: {totalMixWeight}%
-                {totalMixWeight === 0
-                  ? ' · Will default to 100% Cut & Color'
-                  : totalMixWeight !== 100
-                  ? ' · Auto-normalized proportionally'
-                  : ' · Exact'}
-              </p>
+        {/* Activity Mix Sliders (only shown for Color & Cutout mode) */}
+        {bookMode === 'activity_cutout' ? (
+          <div className="pt-3 border-t border-indigo-100/80 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  Activity Mix (0% strictly means zero pages of that type)
+                </p>
+                <p className="text-[10.5px] text-slate-500 mt-0.5 font-mono tabular-nums">
+                  Mix Total: {totalMixWeight}%
+                  {totalMixWeight === 0
+                    ? ' · Will default to 100% Cut & Color'
+                    : totalMixWeight !== 100
+                    ? ' · Auto-normalized proportionally'
+                    : ' · Exact'}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  {
+                    label: '100% Cut & Color',
+                    weights: { cutout: 0, coloring: 0, cutAndColor: 100, activity: 0 },
+                  },
+                  {
+                    label: 'Color + Cut & Color',
+                    weights: { cutout: 0, coloring: 50, cutAndColor: 50, activity: 0 },
+                  },
+                  {
+                    label: 'No Cutout Mix',
+                    weights: { cutout: 0, coloring: 35, cutAndColor: 45, activity: 20 },
+                  },
+                  {
+                    label: 'All 4 Balanced',
+                    weights: { cutout: 25, coloring: 25, cutAndColor: 25, activity: 25 },
+                  },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => setMixWeights(preset.weights)}
+                    className="px-2.5 py-1 text-[10.5px] font-semibold rounded-md border border-indigo-200/80 bg-indigo-50/50 text-indigo-900 hover:bg-pink-50 hover:border-pink-300 transition-colors whitespace-nowrap"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
               {[
-                {
-                  label: '100% Cut & Color',
-                  weights: { cutout: 0, coloring: 0, cutAndColor: 100, activity: 0 },
-                },
-                {
-                  label: 'Color + Cut & Color',
-                  weights: { cutout: 0, coloring: 50, cutAndColor: 50, activity: 0 },
-                },
-                {
-                  label: 'No Cutout Mix',
-                  weights: { cutout: 0, coloring: 35, cutAndColor: 45, activity: 20 },
-                },
-                {
-                  label: 'All 4 Balanced',
-                  weights: { cutout: 25, coloring: 25, cutAndColor: 25, activity: 25 },
-                },
-              ].map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  onClick={() => setMixWeights(preset.weights)}
-                  className="px-2.5 py-1 text-[10.5px] font-semibold rounded-md border border-indigo-200/80 bg-indigo-50/50 text-indigo-900 hover:bg-pink-50 hover:border-pink-300 transition-colors whitespace-nowrap"
-                >
-                  {preset.label}
-                </button>
+                { key: 'cutout' as const, label: 'Cutout Only', icon: Scissors },
+                { key: 'coloring' as const, label: 'Coloring Pages', icon: Palette },
+                { key: 'cutAndColor' as const, label: 'Cut & Color', icon: Sparkles },
+                { key: 'activity' as const, label: 'Puzzle & Color', icon: Layers },
+              ].map(({ key, label, icon: Icon }) => (
+                <div key={key} className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                      <Icon
+                        className={`w-3 h-3 ${mixWeights[key] === 0 ? 'text-slate-300' : 'text-pink-600'}`}
+                        aria-hidden="true"
+                      />
+                      {label}
+                    </span>
+                    <span
+                      className={`font-mono font-semibold tabular-nums ${
+                        mixWeights[key] === 0 ? 'text-slate-400' : 'text-blue-700'
+                      }`}
+                    >
+                      {mixWeights[key]}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={mixWeights[key]}
+                    onChange={(e) =>
+                      setMixWeights((prev) => ({ ...prev, [key]: Number(e.target.value) }))
+                    }
+                    className="w-full accent-pink-500"
+                  />
+                </div>
               ))}
             </div>
           </div>
-
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            {[
-              { key: 'cutout' as const, label: 'Cutout Only', icon: Scissors },
-              { key: 'coloring' as const, label: 'Coloring Pages', icon: Palette },
-              { key: 'cutAndColor' as const, label: 'Cut & Color', icon: Sparkles },
-              { key: 'activity' as const, label: 'Puzzle & Color', icon: Layers },
-            ].map(({ key, label, icon: Icon }) => (
-              <div key={key} className="space-y-1">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                    <Icon
-                      className={`w-3 h-3 ${mixWeights[key] === 0 ? 'text-slate-300' : 'text-pink-600'}`}
-                      aria-hidden="true"
-                    />
-                    {label}
-                  </span>
-                  <span
-                    className={`font-mono font-semibold tabular-nums ${
-                      mixWeights[key] === 0 ? 'text-slate-400' : 'text-blue-700'
+        ) : isLearningMode ? (
+          <div className="pt-3 border-t border-pink-100 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-900">
+                  Learning Skill Tier ({bookMode === 'kids_learning_book' ? 'Kids Shapes, Math, Phonics & STEM' : 'Adults Finance, Literacy, Data & Advanced Mastery'})
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  {LEARNING_DIFFICULTIES[learningDifficulty].description}
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-md bg-gradient-to-r from-blue-50 to-pink-50 border border-pink-200 font-mono text-[11px] font-bold text-indigo-900 tabular-nums whitespace-nowrap">
+                {formatCombinationCount(activeUniverseCount)} unique combinations
+              </span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              {(['all', 'beginner', 'intermediate', 'advanced'] as LearningDifficulty[]).map((lvl) => {
+                const active = learningDifficulty === lvl;
+                return (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setLearningDifficulty(lvl)}
+                    className={`px-3 py-2 text-xs font-semibold rounded-md border transition-all whitespace-nowrap ${
+                      active
+                        ? 'fp-glow-btn text-white border-transparent'
+                        : 'bg-white/90 text-slate-700 border-indigo-200/80 hover:bg-pink-50/70 hover:border-pink-300'
                     }`}
                   >
-                    {mixWeights[key]}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={mixWeights[key]}
-                  onChange={(e) =>
-                    setMixWeights((prev) => ({ ...prev, [key]: Number(e.target.value) }))
-                  }
-                  className="w-full accent-pink-500"
-                />
-              </div>
-            ))}
+                    {LEARNING_DIFFICULTIES[lvl].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="pt-3 border-t border-indigo-100/80 text-xs text-slate-600">
+            <span className="font-semibold text-slate-900">{PROMPT_BOOK_MODES[bookMode].label}:</span>{' '}
+            {PROMPT_BOOK_MODES[bookMode].summary}
+            {themeId === 'jesus_faith' && (
+              <span className="ml-1 font-medium text-indigo-700">
+                Includes 100 unique Bible verse pairings with zero duplicates inside a 100-page book.
+              </span>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Generated Pack Output */}
@@ -401,6 +568,22 @@ export function PromptStudioView({
                       ? '0 repeats vs. last book'
                       : `${pack.repeatedFromLastBook} reused from last book`}
                   </span>
+                  {pack.uniqueVerseCount > 0 && (
+                    <>
+                      <span aria-hidden="true" className="text-pink-300/70">·</span>
+                      <span className="text-pink-200 font-semibold">
+                        {pack.uniqueVerseCount} unique Bible verses
+                      </span>
+                    </>
+                  )}
+                  {pack.learningUniverseCount && (
+                    <>
+                      <span aria-hidden="true" className="text-pink-300/70">·</span>
+                      <span className="text-pink-200 font-semibold tabular-nums">
+                        {formatCombinationCount(pack.learningUniverseCount)} pool
+                      </span>
+                    </>
+                  )}
                   <span aria-hidden="true" className="text-pink-300/70">·</span>
                   <span>Seed #{pack.seed.toString(36).toUpperCase().slice(0, 6)}</span>
                 </div>
@@ -410,10 +593,11 @@ export function PromptStudioView({
                 {counts && (
                   <p className="text-[11px] text-pink-100/90 mt-0.5 font-mono tabular-nums">
                     {[
+                      counts.story > 0 ? `${counts.story} Story / Devotional` : null,
                       counts.cutout > 0 ? `${counts.cutout} Cutout` : null,
                       counts.coloring > 0 ? `${counts.coloring} Coloring` : null,
                       counts.cutAndColor > 0 ? `${counts.cutAndColor} Cut & Color` : null,
-                      counts.activity > 0 ? `${counts.activity} Activity` : null,
+                      counts.activity > 0 ? `${counts.activity} Activity / Planner` : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')}
@@ -494,11 +678,14 @@ export function PromptStudioView({
                 [
                   ['all', `All (${pack.interiorCount + 2})`],
                   ['cover', 'Covers (2)'],
-                  ['cutout', 'Cutout'],
-                  ['coloring', 'Coloring'],
-                  ['cutout_and_color', 'Cut & Color'],
-                  ['activity', 'Activity'],
-                ] as Array<[ActivityFilter, string]>
+                  counts && counts.story > 0 ? ['story', `Story (${counts.story})`] : null,
+                  counts && counts.cutout > 0 ? ['cutout', `Cutout (${counts.cutout})`] : null,
+                  counts && counts.coloring > 0 ? ['coloring', `Coloring (${counts.coloring})`] : null,
+                  counts && counts.cutAndColor > 0
+                    ? ['cutout_and_color', `Cut & Color (${counts.cutAndColor})`]
+                    : null,
+                  counts && counts.activity > 0 ? ['activity', `Activity / Planner (${counts.activity})`] : null,
+                ].filter((x): x is [ActivityFilter, string] => x !== null)
               ).map(([id, label]) => (
                 <button
                   key={id}
@@ -541,6 +728,11 @@ export function PromptStudioView({
                         {item.badgeLabel}
                       </span>
                       <span className="text-[11px] text-slate-500">{item.themeLabel}</span>
+                      {item.verseRef && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px] font-semibold">
+                          {item.verseRef}
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs font-semibold text-slate-900">{item.title}</p>
                     <p className="text-[11px] text-slate-600 leading-relaxed">{item.prompt}</p>

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Download, FileCheck2, FileText } from 'lucide-react';
 
-export type StudioView = 'studio' | 'pages' | 'prompts' | 'specs' | 'drafts' | 'checklist';
+export type StudioView = 'studio' | 'pages' | 'prompts' | 'research' | 'specs' | 'drafts' | 'checklist';
 
 interface TopBarProps {
   activeView: StudioView;
@@ -55,6 +55,7 @@ export function TopBar({
     { id: 'studio', label: 'Proof Studio' },
     { id: 'pages', label: 'Pages' },
     { id: 'prompts', label: 'Prompt Pack' },
+    { id: 'research', label: 'Research' },
     { id: 'specs', label: 'Book Specs' },
     { id: 'drafts', label: `Drafts (${draftCount})` },
     { id: 'checklist', label: 'Checklist' },
@@ -66,7 +67,7 @@ export function TopBar({
   };
 
   return (
-    <header className="relative sticky top-0 z-30 h-14 bg-white/90 backdrop-blur-md border-b border-indigo-100 px-3 md:px-6 flex items-center justify-between gap-3 md:gap-8 shadow-[0_4px_24px_rgba(30,58,138,0.08)]">
+    <header className="relative sticky top-0 z-30 h-14 bg-white/82 backdrop-blur-lg border-b border-pink-200/70 px-3 md:px-6 flex items-center justify-between gap-3 md:gap-8 shadow-[0_6px_28px_rgba(236,72,153,0.10),0_4px_18px_rgba(30,58,138,0.08)]">
       <div aria-hidden="true" className="fp-aurora-border absolute top-0 left-0 right-0 h-[3px]" />
       <button
         type="button"

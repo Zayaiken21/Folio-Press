@@ -8,6 +8,8 @@ import { InstallAppBanner } from './components/InstallAppBanner';
 import { NewStoryModal } from './components/NewStoryModal';
 import { ProofCanvas } from './components/ProofCanvas';
 import { PromptStudioView } from './components/PromptStudioView';
+import { ResearchLabView } from './components/ResearchLabView';
+import { SakuraAmbientLayer } from './components/SakuraAmbientLayer';
 import { StoryEditorModal } from './components/StoryEditorModal';
 import { TearOutGallery } from './components/TearOutGallery';
 import { TopBar, type StudioView } from './components/TopBar';
@@ -60,6 +62,7 @@ const MOBILE_TABS: Array<{ id: StudioView; label: string }> = [
   { id: 'studio', label: 'Proof Studio' },
   { id: 'pages', label: 'Pages' },
   { id: 'prompts', label: 'Prompt Pack' },
+  { id: 'research', label: 'Research' },
   { id: 'specs', label: 'Specs' },
   { id: 'drafts', label: 'Drafts' },
   { id: 'checklist', label: 'Checklist' },
@@ -868,19 +871,31 @@ export default function App() {
     updateActiveDraft((d) => {
       const interiorPages = pack.pages.map((p) => {
         const act: ActivityType = p.activityType === 'cover' ? 'activity' : p.activityType;
+        const isStorySlot = act === 'story';
         return makeDefaultPage({
+          kind: isStorySlot ? 'story_text' : 'artwork',
           role: 'interior',
           activityType: act,
           title: p.title,
           caption: p.caption,
-          category:
-            act === 'coloring'
-              ? 'Coloring Sheet'
-              : act === 'cutout_and_color'
-              ? 'Cut & Color'
-              : act === 'cutout'
-              ? 'Cutout Sheet'
-              : 'Activity Sheet',
+          bodyText: isStorySlot
+            ? [
+                p.verseRef ? `${p.verseRef}${p.verseTheme ? ` — ${p.verseTheme}` : ''}` : '',
+                '',
+                p.prompt,
+              ]
+                .filter((line, idx) => idx === 2 || Boolean(line))
+                .join('\n')
+            : undefined,
+          category: isStorySlot
+            ? 'Text Page'
+            : act === 'coloring'
+            ? 'Coloring Sheet'
+            : act === 'cutout_and_color'
+            ? 'Cut & Color'
+            : act === 'cutout'
+            ? 'Cutout Sheet'
+            : 'Activity Sheet',
           isTearOut: d.config.formatType === 'kids_cutout' && p.isTearOut,
           showHeaderText: true,
         });
@@ -1386,6 +1401,7 @@ export default function App() {
 
   return (
     <div className="fp-app-backdrop min-h-dvh w-full max-w-full overflow-x-hidden flex flex-col text-slate-900">
+      <SakuraAmbientLayer />
       <input
         ref={bulkInputRef}
         type="file"
@@ -1430,6 +1446,7 @@ export default function App() {
         className="sr-only"
       />
 
+      <div className="relative z-10 flex-1 flex flex-col w-full max-w-full">
       <InstallAppBanner />
 
       <TopBar
@@ -1446,7 +1463,7 @@ export default function App() {
         expectedManuscriptPages={completeManuscriptSeq.length}
       />
 
-      <div className="md:hidden bg-white/90 backdrop-blur-md border-b border-indigo-100 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
+      <div className="md:hidden bg-white/84 backdrop-blur-lg border-b border-pink-200/70 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
         {MOBILE_TABS.map((tab) => (
           <button
             key={tab.id}
@@ -1455,7 +1472,7 @@ export default function App() {
             className={`px-3 py-1.5 text-xs font-semibold rounded-md whitespace-nowrap shrink-0 transition-all ${
               activeView === tab.id
                 ? 'fp-glow-btn text-white'
-                : 'text-slate-600 hover:bg-indigo-50/70'
+                : 'text-slate-600 hover:bg-pink-50/80'
             }`}
           >
             {tab.label}
@@ -1608,6 +1625,18 @@ export default function App() {
             </div>
           )}
 
+          {activeView === 'research' && activeDraft && (
+            <div className="flex-1 fp-3d-view-enter">
+              <ResearchLabView
+                config={config}
+                metrics={metrics}
+                pageCount={sequence.length}
+                onNotify={(kind, text) => setNotice({ kind, text })}
+                onOpenPromptsForNiche={() => setActiveView('prompts')}
+              />
+            </div>
+          )}
+
           {activeView === 'specs' && activeDraft && (
             <div className="flex-1 fp-3d-view-enter">
               {(() => {
@@ -1730,6 +1759,7 @@ export default function App() {
           {notice.text}
         </div>
       )}
+      </div>
     </div>
   );
 }
