@@ -668,8 +668,8 @@ export function ProofCanvas({
                 title={isCutoutMode ? 'Cutout Area' : 'Live Safe Area'}
                 description={
                   isCutoutMode
-                    ? 'Exact size of the dashed cutout frame on the front (flip) side after subtracting KDP’s gutter, extra cutout clearance, and outer margins.'
-                    : 'Exact printable zone inside Amazon KDP’s required inside gutter and outer/top/bottom margins.'
+                    ? 'Exact size of the dashed cutout frame on the front (flip) side after subtracting KDP’s gutter, extra cutout clearance, and outer margins. For full backdrops in Canva, use the full PDF size.'
+                    : 'Keep text & key details inside this zone. For full-page backdrops in Canva, ALWAYS use the full PDF size (shown right next to it) so art fills top to bottom.'
                 }
               />
             </span>

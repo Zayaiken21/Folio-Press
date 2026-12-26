@@ -1000,12 +1000,45 @@ export interface RenderedSpreadPage {
   isAutoInsertedBacking?: boolean;
 }
 
+export type JournalCategory = 'story' | 'note' | 'interview' | 'outline' | 'research' | 'quote';
+
+export type JournalStatus = 'idea' | 'drafting' | 'verified' | 'final';
+
+export type JournalFactStatus = 'none' | 'needs_check' | 'verified' | 'on_record' | 'background';
+
+export interface JournalChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface JournalEntry {
+  id: string;
+  title: string;
+  content: string;
+  category: JournalCategory;
+  status: JournalStatus;
+  tags: string[];
+  pinned?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  source?: string;
+  byline?: string;
+  location?: string;
+  factStatus?: JournalFactStatus;
+  referenceUrl?: string;
+  checklist?: JournalChecklistItem[];
+}
+
 export interface BookDraft {
   id: string;
   updatedAt: number;
   createdAt: number;
   config: BookConfig;
   pages: BookPageItem[];
+  journalEntries?: JournalEntry[];
+  journalScratchpad?: string;
+  journalDailyGoal?: number;
 }
 
 export const LIBRARY_STORAGE_KEY = 'foliopress_device_library_v2';
@@ -1277,6 +1310,12 @@ export function normalizeDraft(d: BookDraft): BookDraft {
         : {}),
     },
     pages: Array.isArray(d.pages) ? d.pages : [],
+    journalEntries: Array.isArray(d.journalEntries) ? d.journalEntries : [],
+    journalScratchpad: typeof d.journalScratchpad === 'string' ? d.journalScratchpad : '',
+    journalDailyGoal:
+      typeof d.journalDailyGoal === 'number' && d.journalDailyGoal > 0
+        ? d.journalDailyGoal
+        : 500,
   });
 }
 

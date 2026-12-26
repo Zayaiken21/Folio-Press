@@ -5,6 +5,7 @@ import { DraftsView } from './components/DraftsView';
 import { ImportPdfModal } from './components/ImportPdfModal';
 import { InspectorSidebar } from './components/InspectorSidebar';
 import { InstallAppBanner } from './components/InstallAppBanner';
+import { JournalView } from './components/JournalView';
 import { NewStoryModal } from './components/NewStoryModal';
 import { ProofCanvas } from './components/ProofCanvas';
 import { PromptStudioView } from './components/PromptStudioView';
@@ -46,6 +47,7 @@ import {
   type ActivityType,
   type BookDraft,
   type BookPageItem,
+  type JournalEntry,
 } from './lib/bookModel';
 import {
   getSavedActiveDraftId,
@@ -61,6 +63,7 @@ import type { PromptPackResult } from './lib/promptGenerator';
 const MOBILE_TABS: Array<{ id: StudioView; label: string }> = [
   { id: 'studio', label: 'Proof Studio' },
   { id: 'pages', label: 'Pages' },
+  { id: 'journal', label: 'Journal' },
   { id: 'prompts', label: 'Prompt Pack' },
   { id: 'research', label: 'Research' },
   { id: 'specs', label: 'Specs' },
@@ -133,14 +136,26 @@ export default function App() {
     future: BookDraft[];
     lastPushAt: number;
   }>({ draftId: '', past: [], future: [], lastPushAt: 0 });
-  const [historyMeta, setHistoryMeta] = useState<{ canUndo: boolean; canRedo: boolean }>({
+  const [historyMeta, setHistoryMeta] = useState<{
+    canUndo: boolean;
+    canRedo: boolean;
+    undoCount: number;
+    redoCount: number;
+  }>({
     canUndo: false,
     canRedo: false,
+    undoCount: 0,
+    redoCount: 0,
   });
 
   const syncHistoryMeta = () => {
     const h = historyRef.current;
-    setHistoryMeta({ canUndo: h.past.length > 0, canRedo: h.future.length > 0 });
+    setHistoryMeta({
+      canUndo: h.past.length > 0,
+      canRedo: h.future.length > 0,
+      undoCount: h.past.length,
+      redoCount: h.future.length,
+    });
   };
 
   // Fast async hydration from IndexedDB (+ one-time migration off 5 MB localStorage)
@@ -281,7 +296,7 @@ export default function App() {
   useEffect(() => {
     if (historyRef.current.draftId !== activeDraftId) {
       historyRef.current = { draftId: activeDraftId, past: [], future: [], lastPushAt: 0 };
-      setHistoryMeta({ canUndo: false, canRedo: false });
+      setHistoryMeta({ canUndo: false, canRedo: false, undoCount: 0, redoCount: 0 });
     }
   }, [activeDraftId]);
 
@@ -577,7 +592,7 @@ export default function App() {
                 x: 50,
                 y: 50,
                 scale: 1,
-                fit: prevDesign.frontImage?.fit ?? 'cover',
+                fit: 'cover',
                 url: parsed.dataUrl,
               },
             },
@@ -594,7 +609,7 @@ export default function App() {
               x: 50,
               y: 50,
               scale: 1,
-              fit: prevDesign.backImage?.fit ?? 'cover',
+              fit: 'cover',
               url: parsed.dataUrl,
             },
           },
@@ -1463,6 +1478,12 @@ export default function App() {
         draftCount={drafts.length}
         canExport={Boolean(activeDraft && activeDraft.pages.length > 0)}
         expectedManuscriptPages={completeManuscriptSeq.length}
+        canUndo={historyMeta.canUndo}
+        canRedo={historyMeta.canRedo}
+        undoCount={historyMeta.undoCount}
+        redoCount={historyMeta.redoCount}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
       />
 
       <div className="md:hidden bg-white/84 backdrop-blur-lg border-b border-pink-200/70 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
@@ -1615,6 +1636,48 @@ export default function App() {
                 canRedo={historyMeta.canRedo}
                 onUndo={handleUndo}
                 onRedo={handleRedo}
+              />
+            </div>
+          )}
+
+          {activeView === 'journal' && activeDraft && (
+            <div className="flex-1 fp-3d-view-enter flex flex-col min-h-0">
+              <JournalView
+                bookTitle={config.title}
+                config={config}
+                entries={activeDraft.journalEntries ?? []}
+                scratchpad={activeDraft.journalScratchpad ?? ''}
+                dailyGoal={activeDraft.journalDailyGoal ?? 500}
+                onUpdateEntries={(next: JournalEntry[], opts) =>
+                  updateActiveDraft(
+                    (d) => ({ ...d, journalEntries: next }),
+                    opts?.coalesce ? { coalesce: true } : undefined
+                  )
+                }
+                onUpdateScratchpad={(next: string) =>
+                  updateActiveDraft((d) => ({ ...d, journalScratchpad: next }), { coalesce: true })
+                }
+                onUpdateDailyGoal={(next: number) =>
+                  updateActiveDraft((d) => ({ ...d, journalDailyGoal: next }), { coalesce: true })
+                }
+                onSendEntryToBook={(title, plainBody) => {
+                  const newPage = makeDefaultPage({
+                    kind: 'story_text',
+                    role: 'interior',
+                    activityType: 'story',
+                    title,
+                    bodyText: plainBody,
+                    category: 'Text Page',
+                    isTearOut: false,
+                    showHeaderText: true,
+                  });
+                  updateActiveDraft((d) => ({ ...d, pages: [...d.pages, newPage] }));
+                  setNotice({
+                    kind: 'success',
+                    text: `Sent "${title}" to your book as a new story page.`,
+                  });
+                }}
+                onNotify={(kind, text) => setNotice({ kind, text })}
               />
             </div>
           )}

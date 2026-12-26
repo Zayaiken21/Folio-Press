@@ -131,6 +131,10 @@ export function CoverAndSpecsView({
   const [snapAxis, setSnapAxis] = useState<{ side: PanelSide; x: boolean; y: boolean } | null>(null);
   const [zoomPct, setZoomPct] = useState<number | null>(null); // null = Fit to container width (shows Back + Spine + Front on mobile!)
   const [copiedSpecKey, setCopiedSpecKey] = useState<string | null>(null);
+  const [imgDims, setImgDims] = useState<{
+    back?: { w: number; h: number };
+    front?: { w: number; h: number };
+  }>({});
   const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -731,6 +735,15 @@ export function CoverAndSpecsView({
                     draggable={false}
                     decoding="async"
                     referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setImgDims((prev) => ({
+                          ...prev,
+                          back: { w: img.naturalWidth, h: img.naturalHeight },
+                        }));
+                      }
+                    }}
                     style={{
                       position: 'absolute',
                       left: `${backImgLayer.x}%`,
@@ -765,6 +778,15 @@ export function CoverAndSpecsView({
                     draggable={false}
                     decoding="async"
                     referrerPolicy="no-referrer"
+                    onLoad={(e) => {
+                      const img = e.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        setImgDims((prev) => ({
+                          ...prev,
+                          front: { w: img.naturalWidth, h: img.naturalHeight },
+                        }));
+                      }
+                    }}
                     style={{
                       position: 'absolute',
                       left: `${frontImgLayer.x}%`,
@@ -1314,18 +1336,36 @@ export function CoverAndSpecsView({
                           <button
                             key={fitMode}
                             type="button"
-                            onClick={() => patchLayer(selectedLayer, { fit: fitMode })}
+                            onClick={() =>
+                              patchLayer(
+                                selectedLayer,
+                                fitMode === 'cover'
+                                  ? { fit: 'cover', x: 50, y: 50, scale: Math.max(1, activeLayout.scale) }
+                                  : { fit: 'contain' }
+                              )
+                            }
                             className={`px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                               isActive
                                 ? 'bg-slate-900 text-white'
                                 : 'text-slate-600 hover:bg-slate-50'
                             }`}
                           >
-                            {fitMode === 'cover' ? 'Fill Bleed' : 'Fit Safe Inside'}
+                            {fitMode === 'cover' ? 'Fill Bleed (Backdrop)' : 'Safe Box (Logo Only)'}
                           </button>
                         );
                       })}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchLayer(selectedLayer, { fit: 'cover', x: 50, y: 50, scale: 1 })
+                      }
+                      title="Stretch-crop edge to edge across the full top, bottom, and bleed wrap"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-blue-800 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded whitespace-nowrap"
+                    >
+                      Fill Top to Bottom
+                    </button>
 
                     <button
                       type="button"
@@ -1423,19 +1463,61 @@ export function CoverAndSpecsView({
                 </div>
               </div>
 
-              {activeImgBox && (
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] bg-blue-50/70 border border-blue-200/80 text-blue-950 rounded-md px-3 py-1.5 font-mono tabular-nums">
-                  <span className="font-sans font-semibold text-blue-900">
-                    {selectedLayer === 'backImage' ? 'Back Art' : 'Front Art'} ({(activeLayout.fit ?? 'cover') === 'cover' ? 'Fill Bleed' : 'Fit Safe Inside'}):
-                  </span>
-                  <span className="font-semibold">{fmtInPair(activeImgBox.w, activeImgBox.h)}</span>
-                  <span className="text-blue-700">·</span>
-                  <span>{fmtPxPair(activeImgBox.w, activeImgBox.h)} @ 300 DPI</span>
-                </div>
-              )}
+              {activeImgBox && (() => {
+                const side: PanelSide = selectedLayer === 'backImage' ? 'back' : 'front';
+                const bleedBox = side === 'back' ? backBleedBox : frontBleedBox;
+                const natural = imgDims[side];
+                const isContain = (activeLayout.fit ?? 'cover') === 'contain';
+                const isShortScale = (activeLayout.scale ?? 1) < 0.995;
+                const isShiftedY = Math.abs((activeLayout.y ?? 50) - 50) > 0.5;
+                const expectedRatio = bleedBox.w / bleedBox.h;
+                const uploadedRatio = natural ? natural.w / natural.h : expectedRatio;
+                const ratioTooWide = natural ? uploadedRatio > expectedRatio + 0.04 : false;
+                const needsFix = activeHasImage && (isContain || isShortScale || isShiftedY);
+
+                return (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] bg-blue-50/70 border border-blue-200/80 text-blue-950 rounded-md px-3 py-1.5 font-mono tabular-nums">
+                      <span className="font-sans font-semibold text-blue-900">
+                        {side === 'back' ? 'Back Backdrop' : 'Front Backdrop'} ({isContain ? 'Safe Box Only' : 'Full Fill Bleed'}):
+                      </span>
+                      <span className="font-semibold">{fmtInPair(activeImgBox.w, activeImgBox.h)}</span>
+                      <span className="text-blue-700">·</span>
+                      <span>{fmtPxPair(activeImgBox.w, activeImgBox.h)} @ 300 DPI</span>
+                      {natural && (
+                        <>
+                          <span className="text-blue-700">·</span>
+                          <span className="text-slate-700">
+                            Uploaded: {natural.w.toLocaleString()} × {natural.h.toLocaleString()} px
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {(needsFix || ratioTooWide) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-300/80 text-amber-950 rounded-md px-3 py-2 text-[11px]">
+                        <span className="leading-snug">
+                          {isContain
+                            ? 'Safe Box mode leaves empty gaps on the top & bottom (use it only for logos/small art). For a full Canva backdrop, use Fill Bleed.'
+                            : isShortScale || isShiftedY
+                            ? 'This backdrop is scaled or shifted off the top/bottom bleed edge.'
+                            : `Your uploaded image is wider than the full ${bleedBox.w.toFixed(3)} × ${bleedBox.h.toFixed(3)}" panel. Fill Bleed crops cleanly so top & bottom stay covered.`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => patchLayer(selectedLayer, { fit: 'cover', x: 50, y: 50, scale: 1 })}
+                          className="px-2.5 py-1 text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white rounded whitespace-nowrap shrink-0"
+                        >
+                          Fill Top to Bottom
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <p className="text-[11px] text-slate-500 text-center">
-                <strong>Fit Safe Inside</strong> keeps your whole cover strictly inside the blue KDP safe border (no top/bottom cutoff). <strong>Fill Bleed</strong> extends background art out to the red trim/bleed edge. Guides are preview-only and never printed.
+                <strong>For full backdrops in Canva: always use Fill Bleed</strong> ({fmtInPair(backBleedBox.w, backBleedBox.h)} · {fmtPxPair(backBleedBox.w, backBleedBox.h)}) so art touches the very top &amp; bottom edges. <strong>Safe Box</strong> is only for small centered logos or illustrations (leaves a top/bottom border).
               </p>
 
               {/* Optional Back Cover "About This Book" Editor */}
@@ -1588,15 +1670,15 @@ export function CoverAndSpecsView({
           {[
             {
               key: 'back',
-              eyebrow: 'BACK COVER ART',
-              badge: (backImgLayer.fit ?? 'cover') === 'cover' ? 'Active: Fill Bleed' : 'Active: Fit Safe',
+              eyebrow: 'BACK COVER BACKDROP (USE THIS IN CANVA)',
+              badge: (backImgLayer.fit ?? 'cover') === 'cover' ? 'Active: Fill Bleed' : 'Active: Safe Box',
               highlighted: true,
               primaryIn: fmtInPair(backBleedBox.w, backBleedBox.h),
               primaryPx: `${toPx300(backBleedBox.w)} × ${toPx300(backBleedBox.h)} px`,
               primaryPxDisplay: fmtPxPair(backBleedBox.w, backBleedBox.h),
               safeIn: fmtInPair(backSafeBox.w, backSafeBox.h),
               safePx: fmtPxPair(backSafeBox.w, backSafeBox.h),
-              note: `Visible trim ${metrics.trimWidth.toFixed(2)} × ${metrics.trimHeight.toFixed(2)}" · keep bottom ${config.readingDirection === 'ltr' ? 'right' : 'left'} clear for 2.0×1.2" barcode.`,
+              note: `Full top-to-bottom backdrop with ${bleedWrap.toFixed(3)}" ${config.binding === 'hardcover' ? 'wrap flap' : 'bleed'}. Keep text & faces clear of bottom ${config.readingDirection === 'ltr' ? 'right' : 'left'} barcode (2.0×1.2").`,
               onSelect: () => {
                 setSelectedLayer('backImage');
                 wrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1605,15 +1687,15 @@ export function CoverAndSpecsView({
             },
             {
               key: 'front',
-              eyebrow: 'FRONT COVER ART',
-              badge: (frontImgLayer.fit ?? 'cover') === 'cover' ? 'Active: Fill Bleed' : 'Active: Fit Safe',
+              eyebrow: 'FRONT COVER BACKDROP (USE THIS IN CANVA)',
+              badge: (frontImgLayer.fit ?? 'cover') === 'cover' ? 'Active: Fill Bleed' : 'Active: Safe Box',
               highlighted: false,
               primaryIn: fmtInPair(frontBleedBox.w, frontBleedBox.h),
               primaryPx: `${toPx300(frontBleedBox.w)} × ${toPx300(frontBleedBox.h)} px`,
               primaryPxDisplay: fmtPxPair(frontBleedBox.w, frontBleedBox.h),
               safeIn: fmtInPair(frontSafeBox.w, frontSafeBox.h),
               safePx: fmtPxPair(frontSafeBox.w, frontSafeBox.h),
-              note: `Visible trim ${metrics.trimWidth.toFixed(2)} × ${metrics.trimHeight.toFixed(2)}" · keep titles inside ${safePadX.toFixed(3)}" blue safe margin.`,
+              note: `Full top-to-bottom backdrop with ${bleedWrap.toFixed(3)}" ${config.binding === 'hardcover' ? 'wrap flap' : 'bleed'}. Keep titles inside the ${safePadX.toFixed(3)}" blue safe line.`,
               onSelect: () => {
                 setSelectedLayer('frontImage');
                 wrapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1674,13 +1756,13 @@ export function CoverAndSpecsView({
                   <div className="border-t border-slate-100 pt-2 space-y-1 text-[11px] font-mono tabular-nums">
                     <div className="flex items-center justify-between gap-2 text-slate-600">
                       <span className="font-sans">
-                        {card.isWrapCard ? 'Barcode keep-out' : 'Fit Safe Inside'}
+                        {card.isWrapCard ? 'Barcode keep-out' : 'Text / Logo Safe Zone'}
                       </span>
                       <span className="text-slate-900 font-medium">{card.safeIn}</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-slate-500 text-[10.5px]">
                       <span className="font-sans">
-                        {card.isWrapCard ? 'Keep-out (300 DPI)' : 'Safe (300 DPI)'}
+                        {card.isWrapCard ? 'Keep-out (300 DPI)' : 'Not for full backdrop'}
                       </span>
                       <span>{card.safePx}</span>
                     </div>
@@ -1750,10 +1832,10 @@ export function CoverAndSpecsView({
                 </td>
               </tr>
               <tr>
-                <td className="py-2 px-4 font-sans text-slate-700">Back Cover Art (Fit Safe Inside)</td>
+                <td className="py-2 px-4 font-sans text-slate-700">Text &amp; Logo Safe Zone Only (Inside)</td>
                 <td className="py-2 px-4 text-right text-slate-900">{fmtInPair(backSafeBox.w, backSafeBox.h)}</td>
                 <td className="py-2 px-4 text-right text-slate-700">{fmtPxPair(backSafeBox.w, backSafeBox.h)}</td>
-                <td className="py-2 px-4 font-sans text-slate-600">Centered illustration strictly inside {safePadX.toFixed(3)}&quot; safe margins</td>
+                <td className="py-2 px-4 font-sans text-slate-600">Keep titles/faces inside here — do NOT use this size for full backdrops</td>
               </tr>
               <tr>
                 <td className="py-2 px-4 font-sans text-slate-700">Front Cover Art (Fill Bleed)</td>
