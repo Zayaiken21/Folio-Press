@@ -5,7 +5,13 @@ import {
   PAGE_NUMBER_RESERVE_IN,
   type BookPageItem,
 } from './bookModel';
-import type { TextStyleRange } from './inlineText';
+import {
+  isStyleEmpty,
+  normalizeStyleRanges,
+  stylesEqual,
+  type InlineTextStyle,
+  type TextStyleRange,
+} from './inlineText';
 
 export type PdfChapterMode = 'single_chapter' | 'multi_chapter';
 export type PdfContentKind =
@@ -23,11 +29,16 @@ export interface ImportedTextBlock {
   kind: 'heading' | 'subheading' | 'paragraph' | 'bullet';
   text: string;
   isBold: boolean;
+  isItalic?: boolean;
+  /** Preserved non-neutral text color from the PDF (e.g. "#1d2f4f"). */
+  textColor?: string;
   fontSize?: number;
   /** Optional inline bold lead-in character length (keeps bold sentence starters styled without creating chapters). */
   boldLeadInLen?: number;
   /** Optional inline bold spans inside the block text (preserves bold emphasis anywhere in a paragraph or bullet). */
   inlineBoldRanges?: ImportedBoldRange[];
+  /** Full inline rich-text spans (bold, italic, and non-neutral text colors) inside the block text. */
+  inlineStyleRanges?: TextStyleRange[];
   /** Source PDF page index (1-based) for duplicate tracing & diagnostics. */
   sourcePage?: number;
 }
@@ -39,12 +50,18 @@ export interface PdfImportParseResult {
   boldHeadings: string[];
   subheadings: string[];
   blocks: ImportedTextBlock[];
+  /** Dominant body font size detected in the source PDF (used to scale non-chapter headings proportionally). */
+  sourceBodyFontSize?: number;
   /** Number of source PDF pages skipped because they were blank or template/notes scaffolds. */
   templatePagesRemoved: number;
   /** Number of repeated running header/footer lines automatically stripped. */
   runningHeadersRemoved: number;
   /** Number of inline bold lead-ins kept safely inside paragraphs instead of split into chapters. */
   inlineBoldLeadInsKept: number;
+  /** Number of preserved non-neutral text colors (e.g. navy headings or colored callouts). */
+  coloredSpansKept: number;
+  /** Number of preserved italic / bold-italic spans. */
+  italicSpansKept: number;
   /** Auto-detected PDF structure so non-story uploads format cleanly for their book type. */
   detectedContentKind: PdfContentKind;
   /** Suggested single-chapter title taken from the opening heading or cleaned filename. */
@@ -243,8 +260,13 @@ export function applyChapterModeToBlocks(
           // Avoid repeating the same title right under the override heading
           continue;
         } else {
-          // Demote all additional bold headings inside this single PDF to on-page bold subheadings!
-          out.push({ ...b, kind: 'subheading', isBold: true });
+          // Demote all additional bold headings inside this single PDF to on-page bold subheadings,
+          // keeping their exact bold/italic/color/fontSize styling intact!
+          out.push({
+            ...b,
+            kind: 'subheading',
+            isBold: b.isBold || true,
+          });
           demotedToSubheading++;
         }
       } else {
@@ -419,14 +441,171 @@ export function splitIntoSentences(rawText: string): string[] {
 const BOLD_FONT_REGEX =
   /bold|black|heavy|demi|semi[-_ ]?b|extra[-_ ]?b|ultra[-_ ]?b|[-_,+ ]b\b|\bbd\b/i;
 
+const ITALIC_FONT_REGEX = /italic|oblique|slanted|[-_,+ ]it\b|\bita\b/i;
+
 export function detectFontIsBold(
   fontId: string,
-  resolvedFont?: { name?: string; bold?: boolean } | null
+  resolvedFont?: { name?: string; bold?: boolean; black?: boolean } | null
 ): boolean {
-  if (resolvedFont?.bold) return true;
+  if (resolvedFont?.bold || resolvedFont?.black) return true;
   const combined = `${fontId || ''} ${resolvedFont?.name || ''}`.trim();
   if (!combined) return false;
   return BOLD_FONT_REGEX.test(combined);
+}
+
+export function detectFontIsItalic(
+  fontId: string,
+  resolvedFont?: { name?: string; italic?: boolean } | null
+): boolean {
+  if (resolvedFont?.italic) return true;
+  const combined = `${fontId || ''} ${resolvedFont?.name || ''}`.trim();
+  if (!combined) return false;
+  return ITALIC_FONT_REGEX.test(combined);
+}
+
+function rgbBytesToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return (
+    '#' +
+    [clamp(r), clamp(g), clamp(b)]
+      .map((n) => n.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+/**
+ * Normalizes PDF operator color values (hex string, RGB floats/bytes, Gray, or CMYK)
+ * into lowercase `#rrggbb`.
+ */
+function normalizePdfHexColor(
+  kind: 'rgb' | 'gray' | 'cmyk',
+  args: unknown[]
+): string | undefined {
+  if (kind === 'rgb') {
+    if (typeof args[0] === 'string') {
+      const s = args[0].trim().toLowerCase();
+      if (/^#[0-9a-f]{6}$/.test(s)) return s;
+      if (/^#[0-9a-f]{3}$/.test(s)) {
+        return `#${s[1]}${s[1]}${s[2]}${s[2]}${s[3]}${s[3]}`;
+      }
+      const m = s.match(/rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+      if (m) return rgbBytesToHex(Number(m[1]), Number(m[2]), Number(m[3]));
+      return undefined;
+    }
+    if (args.length >= 3) {
+      const vals = [Number(args[0]), Number(args[1]), Number(args[2])];
+      if (vals.every(Number.isFinite)) {
+        const isUnit = vals.every((v) => v >= 0 && v <= 1);
+        return rgbBytesToHex(
+          isUnit ? vals[0] * 255 : vals[0],
+          isUnit ? vals[1] * 255 : vals[1],
+          isUnit ? vals[2] * 255 : vals[2]
+        );
+      }
+    }
+    return undefined;
+  }
+  if (kind === 'gray' && args.length >= 1) {
+    const raw = Number(args[0]);
+    if (!Number.isFinite(raw)) return undefined;
+    const byte = raw <= 1 ? raw * 255 : raw;
+    return rgbBytesToHex(byte, byte, byte);
+  }
+  if (kind === 'cmyk' && args.length >= 4) {
+    const [c, m, y, k] = args.slice(0, 4).map(Number);
+    if (![c, m, y, k].every(Number.isFinite)) return undefined;
+    const r = 255 * (1 - c) * (1 - k);
+    const g = 255 * (1 - m) * (1 - k);
+    const b = 255 * (1 - y) * (1 - k);
+    return rgbBytesToHex(r, g, b);
+  }
+  return undefined;
+}
+
+/**
+ * Returns true when a color is pure black / very dark neutral charcoal that should
+ * simply inherit the book's own clean reading ink instead of hardcoding `#000000`.
+ * Intentional colors (like navy `#1d2f4f`, blue, burgundy, green, teal, warm brown)
+ * return false so they are preserved faithfully!
+ */
+export function isNeutralInkColor(hex?: string): boolean {
+  if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return true;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const chroma = max - min;
+  // Low saturation + very dark => neutral body ink (let book theme color apply)
+  if (max <= 38 && chroma <= 16) return true;
+  // Pure/near-white text would be invisible on print paper — ignore
+  if (min >= 242 && chroma <= 12) return true;
+  return false;
+}
+
+/**
+ * Walks a PDF page's operator list to capture the exact active fill color
+ * (RGB, Gray, CMYK, respecting save/restore graphics state) for every text show operation.
+ */
+function extractTextColorsFromOps(
+  ops: { fnArray: number[]; argsArray: unknown[][] },
+  OPS: Record<string, number>
+): Array<{ textKey: string; color: string }> {
+  const results: Array<{ textKey: string; color: string }> = [];
+  const stateStack: string[] = [];
+  let curColor = '#000000';
+
+  const fnSave = OPS.save;
+  const fnRestore = OPS.restore;
+  const fnRgb = OPS.setFillRGBColor;
+  const fnGray = OPS.setFillGray;
+  const fnCmyk = OPS.setFillCMYKColor;
+  const fnShow = OPS.showText;
+  const fnShowSpaced = OPS.showSpacedText;
+  const fnNextShow = OPS.nextLineShowText;
+  const fnNextSpacingShow = OPS.nextLineSetSpacingShowText;
+
+  const extractGlyphString = (glyphArr: unknown): string => {
+    if (!Array.isArray(glyphArr)) return '';
+    let out = '';
+    for (const g of glyphArr) {
+      if (g && typeof g === 'object' && 'unicode' in g && typeof (g as { unicode?: unknown }).unicode === 'string') {
+        out += (g as { unicode: string }).unicode;
+      }
+    }
+    return out;
+  };
+
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const fn = ops.fnArray[i];
+    const args = ops.argsArray[i] ?? [];
+    if (fn === fnSave) {
+      stateStack.push(curColor);
+    } else if (fn === fnRestore) {
+      if (stateStack.length > 0) curColor = stateStack.pop()!;
+    } else if (fn === fnRgb) {
+      const hex = normalizePdfHexColor('rgb', args);
+      if (hex) curColor = hex;
+    } else if (fn === fnGray) {
+      const hex = normalizePdfHexColor('gray', args);
+      if (hex) curColor = hex;
+    } else if (fn === fnCmyk) {
+      const hex = normalizePdfHexColor('cmyk', args);
+      if (hex) curColor = hex;
+    } else if (
+      fn === fnShow ||
+      fn === fnShowSpaced ||
+      fn === fnNextShow ||
+      fn === fnNextSpacingShow
+    ) {
+      const rawGlyphs = fn === fnNextSpacingShow ? args[2] : args[0];
+      const txt = extractGlyphString(rawGlyphs).replace(/\s+/g, ' ').trim();
+      if (txt) {
+        results.push({ textKey: txt, color: curColor });
+      }
+    }
+  }
+  return results;
 }
 
 interface PdfLineRun {
@@ -435,6 +614,9 @@ interface PdfLineRun {
   width: number;
   fontSize: number;
   isBold: boolean;
+  isItalic: boolean;
+  /** Preserved non-neutral text color hex (undefined for standard black body ink). */
+  color?: string;
 }
 
 interface PdfVisualLine {
@@ -443,12 +625,17 @@ interface PdfVisualLine {
   text: string;
   fontSize: number;
   isBold: boolean;
+  isItalic: boolean;
+  /** Dominant non-neutral text color for the line (e.g. "#1d2f4f"). */
+  textColor?: string;
   /** True when the line starts with bold run(s) followed by regular non-bold body prose. */
   hasLeadingBoldRun: boolean;
   /** Exact character length of the bold prefix inside `text` when `hasLeadingBoldRun` is true. */
   leadingBoldLen: number;
   /** All inline bold character spans inside `text` (when mixed bold + regular). */
   inlineBoldRanges: ImportedBoldRange[];
+  /** Full inline style spans (bold, italic, and non-neutral text color) inside `text`. */
+  inlineStyleRanges: TextStyleRange[];
   sourcePage: number;
   pageHeight: number;
 }
@@ -519,6 +706,8 @@ export interface PaginateOptions {
   fontCss?: string;
   fillRatio?: number;
   bottomReserveIn?: number;
+  /** Source PDF dominant body font size (scales non-chapter headings proportionally). */
+  sourceBodyFontSize?: number;
 }
 
 export interface PaginatedDraftPage {
@@ -543,6 +732,7 @@ export function paginateTextBlocks(
   const lineHeight = options.lineHeight ?? 1.48;
   const fillRatio = Math.min(0.9, Math.max(0.5, options.fillRatio ?? 0.78));
   const bottomReserveIn = options.bottomReserveIn ?? PAGE_NUMBER_RESERVE_IN;
+  const sourceBodyFontSize = options.sourceBodyFontSize ?? 0;
   const innerPadXIn = 0.14;
   const contentWidthIn = Math.max(1.5, options.safeWidthIn - innerPadXIn * 2);
   const rawUsableHeightIn = Math.max(1.2, options.safeHeightIn - bottomReserveIn - 0.16);
@@ -557,6 +747,20 @@ export function paginateTextBlocks(
     ? makeCanvasMeasurer(options.fontCss, fontSizePt)
     : undefined;
 
+  const computeSubheadingSizePt = (srcSize?: number): number | undefined => {
+    if (!srcSize || !sourceBodyFontSize || sourceBodyFontSize <= 0) return undefined;
+    const ratio = srcSize / sourceBodyFontSize;
+    // Large demoted section title (e.g. 20pt vs 10pt body) -> crisp section heading size
+    if (ratio >= 1.55) {
+      return Math.round(Math.min(18, fontSizePt * 1.32) * 2) / 2;
+    }
+    // Medium subheading (e.g. 12.5pt vs 10pt body) -> gently elevated above body size
+    if (ratio >= 1.15) {
+      return Math.round(Math.min(15.5, fontSizePt * 1.1) * 2) / 2;
+    }
+    return undefined;
+  };
+
   const pages: PaginatedDraftPage[] = [];
   let curTitle = '';
   let curIsChapter = false;
@@ -564,6 +768,8 @@ export function paginateTextBlocks(
     text: string;
     boldLen?: number;
     inlineBoldRanges?: ImportedBoldRange[];
+    inlineStyleRanges?: TextStyleRange[];
+    subheadingStyle?: InlineTextStyle;
     isSubheading?: boolean;
     isBullet?: boolean;
   }> = [];
@@ -583,11 +789,37 @@ export function paginateTextBlocks(
       const startOffset = bodyText.length;
       bodyText += entry.text;
       if (entry.isSubheading && entry.text.length > 0) {
+        const baseSubStyle: InlineTextStyle = {
+          isBold: true,
+          ...(entry.subheadingStyle ?? {}),
+        };
         styleRanges.push({
           start: startOffset,
           end: startOffset + entry.text.length,
-          style: { isBold: true },
+          style: baseSubStyle,
         });
+        // Apply any finer inline overrides (like an italic word inside a colored bold heading)
+        if (entry.inlineStyleRanges && entry.inlineStyleRanges.length > 0) {
+          for (const r of entry.inlineStyleRanges) {
+            const rs = startOffset + Math.max(0, r.start);
+            const re = startOffset + Math.min(entry.text.length, r.end);
+            if (re > rs) {
+              styleRanges.push({
+                start: rs,
+                end: re,
+                style: { ...baseSubStyle, ...r.style },
+              });
+            }
+          }
+        }
+      } else if (entry.inlineStyleRanges && entry.inlineStyleRanges.length > 0) {
+        for (const r of entry.inlineStyleRanges) {
+          const rs = startOffset + Math.max(0, r.start);
+          const re = startOffset + Math.min(entry.text.length, r.end);
+          if (re > rs && !isStyleEmpty(r.style)) {
+            styleRanges.push({ start: rs, end: re, style: { ...r.style } });
+          }
+        }
       } else if (entry.inlineBoldRanges && entry.inlineBoldRanges.length > 0) {
         for (const r of entry.inlineBoldRanges) {
           const rs = startOffset + Math.max(0, r.start);
@@ -610,7 +842,7 @@ export function paginateTextBlocks(
     pages.push({
       title: curTitle,
       bodyText: trimmed,
-      styleRanges,
+      styleRanges: normalizeStyleRanges(styleRanges, trimmed.length),
       isChapterStart: curIsChapter,
     });
     curTitle = '';
@@ -632,18 +864,33 @@ export function paginateTextBlocks(
       continue;
     }
 
-    // SUBHEADING -> stay on SAME page (avoid orphan at very bottom of page)
+    // SUBHEADING (including demoted non-chapter headings!) -> stay on SAME page & keep style/color/size!
     if (block.kind === 'subheading') {
-      const needed = subheadingReserveIn + lineHeightIn * 2.2;
+      const scaledSizePt = computeSubheadingSizePt(block.fontSize);
+      const subHIn = scaledSizePt
+        ? Math.max(subheadingReserveIn, ((scaledSizePt * 1.32) / 72) * 1.35)
+        : subheadingReserveIn;
+      const needed = subHIn + lineHeightIn * 2.2;
       if (curEntries.length > 0 && curHeightIn + needed > pageBudgetIn) {
         flushPage();
       }
-      curEntries.push({ text: clean, isSubheading: true });
-      curHeightIn += subheadingReserveIn + (curEntries.length > 1 ? paraGapIn : 0);
+      const subStyle: InlineTextStyle = {
+        isBold: block.isBold !== false,
+        ...(block.isItalic ? { isItalic: true } : {}),
+        ...(block.textColor ? { color: block.textColor } : {}),
+        ...(scaledSizePt ? { sizePt: scaledSizePt } : {}),
+      };
+      curEntries.push({
+        text: clean,
+        isSubheading: true,
+        subheadingStyle: subStyle,
+        inlineStyleRanges: block.inlineStyleRanges,
+      });
+      curHeightIn += subHIn + (curEntries.length > 1 ? paraGapIn : 0);
       continue;
     }
 
-    // BULLET / CHECKLIST / NUMBERED STEP LINE -> keep clean on its own line with inline bold preserved
+    // BULLET / CHECKLIST / NUMBERED STEP LINE -> keep clean on its own line with inline bold/italic/color preserved
     if (block.kind === 'bullet') {
       const isNumberedOrCheck = /^(\d+[.)]\s+|Step\s+\d+\s*[:.)\-]|☐|☑|✓|\[[ xX]\])/.test(clean);
       const bulletText = isNumberedOrCheck
@@ -652,8 +899,15 @@ export function paginateTextBlocks(
         ? clean
         : `• ${clean.replace(/^[-–▪◦*]\s*/, '')}`;
       const prefixShift = bulletText.length - clean.length;
-      const shiftedRanges = block.inlineBoldRanges
+      const shiftedBoldRanges = block.inlineBoldRanges
         ?.map((r) => ({ start: Math.max(0, r.start + prefixShift), end: Math.max(0, r.end + prefixShift) }))
+        .filter((r) => r.end > r.start);
+      const shiftedStyleRanges = block.inlineStyleRanges
+        ?.map((r) => ({
+          start: Math.max(0, r.start + prefixShift),
+          end: Math.max(0, r.end + prefixShift),
+          style: { ...r.style },
+        }))
         .filter((r) => r.end > r.start);
       const lines = estimateLinesForText(bulletText, contentWidthIn - 0.14, fontSizePt, measureFn);
       const prevWasBullet = curEntries[curEntries.length - 1]?.isBullet;
@@ -665,7 +919,8 @@ export function paginateTextBlocks(
         text: bulletText,
         isBullet: true,
         boldLen: block.boldLeadInLen ? block.boldLeadInLen + prefixShift : undefined,
-        inlineBoldRanges: shiftedRanges,
+        inlineBoldRanges: shiftedBoldRanges,
+        inlineStyleRanges: shiftedStyleRanges,
       });
       curHeightIn += addedHeight;
       continue;
@@ -686,24 +941,26 @@ export function paginateTextBlocks(
       searchCursor = en;
     }
 
-    const sourceBoldRanges: ImportedBoldRange[] =
-      block.inlineBoldRanges && block.inlineBoldRanges.length > 0
-        ? block.inlineBoldRanges
+    const sourceStyleRanges: TextStyleRange[] =
+      block.inlineStyleRanges && block.inlineStyleRanges.length > 0
+        ? block.inlineStyleRanges
+        : block.inlineBoldRanges && block.inlineBoldRanges.length > 0
+        ? block.inlineBoldRanges.map((r) => ({ start: r.start, end: r.end, style: { isBold: true } }))
         : block.boldLeadInLen && block.boldLeadInLen > 0
-        ? [{ start: 0, end: Math.min(clean.length, block.boldLeadInLen) }]
+        ? [{ start: 0, end: Math.min(clean.length, block.boldLeadInLen), style: { isBold: true } }]
         : [];
 
     let activePara = '';
-    let activeRanges: ImportedBoldRange[] = [];
+    let activeStyleRanges: TextStyleRange[] = [];
 
     const commitActivePara = () => {
       if (activePara) {
         curEntries.push({
           text: activePara,
-          inlineBoldRanges: activeRanges.length > 0 ? activeRanges : undefined,
+          inlineStyleRanges: activeStyleRanges.length > 0 ? activeStyleRanges : undefined,
         });
         activePara = '';
-        activeRanges = [];
+        activeStyleRanges = [];
       }
     };
 
@@ -731,13 +988,14 @@ export function paginateTextBlocks(
       }
 
       const sentenceInsertOffset = activePara.length - sentence.length;
-      for (const br of sourceBoldRanges) {
-        const os = Math.max(br.start, sInfo.start);
-        const oe = Math.min(br.end, sInfo.end);
+      for (const sr of sourceStyleRanges) {
+        const os = Math.max(sr.start, sInfo.start);
+        const oe = Math.min(sr.end, sInfo.end);
         if (oe > os) {
-          activeRanges.push({
+          activeStyleRanges.push({
             start: sentenceInsertOffset + (os - sInfo.start),
             end: sentenceInsertOffset + (oe - sInfo.start),
+            style: { ...sr.style },
           });
         }
       }
@@ -765,7 +1023,9 @@ export async function parsePdfFile(
   pdfjsLib.GlobalWorkerOptions.workerSrc = workerModule.default;
 
   const buffer = await file.arrayBuffer();
-  const loadingTask = pdfjsLib.getDocument({ data: buffer });
+  // fontExtraProperties: true is REQUIRED in pdfjs-dist v6 so real embedded font names
+  // (e.g. "AAAAAA+LiberationSans-Bold") are exposed on page.commonObjs!
+  const loadingTask = pdfjsLib.getDocument({ data: buffer, fontExtraProperties: true });
   const pdfDoc = await loadingTask.promise;
 
   const rawLinesByPage: PdfVisualLine[][] = [];
@@ -774,8 +1034,39 @@ export async function parsePdfFile(
   for (let p = 1; p <= pdfDoc.numPages; p++) {
     const page = await pdfDoc.getPage(p);
     const pageHeight = page.view?.[3] ?? 792;
+    // CRITICAL: fetch OperatorList BEFORE resolving commonObjs fonts & extracting fill colors!
+    let textColorQueue: Array<{ textKey: string; color: string }> = [];
+    try {
+      const ops = await page.getOperatorList();
+      textColorQueue = extractTextColorsFromOps(ops, pdfjsLib.OPS as unknown as Record<string, number>);
+    } catch {
+      textColorQueue = [];
+    }
     const content = await page.getTextContent();
     const positionedRuns: Array<PdfLineRun & { y: number }> = [];
+    let colorCursor = 0;
+
+    const matchColorForRun = (rawStr: string): string | undefined => {
+      const key = rawStr.replace(/\s+/g, ' ').trim();
+      if (!key || textColorQueue.length === 0) return undefined;
+      // Search ahead modestly from cursor so duplicate words still pick up their exact local color
+      const maxSearch = Math.min(textColorQueue.length, colorCursor + 12);
+      for (let idx = colorCursor; idx < maxSearch; idx++) {
+        const entry = textColorQueue[idx];
+        if (entry.textKey === key || entry.textKey.includes(key) || key.includes(entry.textKey)) {
+          colorCursor = idx + (entry.textKey === key ? 1 : 0);
+          return isNeutralInkColor(entry.color) ? undefined : entry.color;
+        }
+      }
+      // Fallback: full linear search for exact match
+      const exactIdx = textColorQueue.findIndex((e) => e.textKey === key);
+      if (exactIdx >= 0) {
+        return isNeutralInkColor(textColorQueue[exactIdx].color)
+          ? undefined
+          : textColorQueue[exactIdx].color;
+      }
+      return undefined;
+    };
 
     for (const rawItem of content.items) {
       if (!('str' in rawItem)) continue;
@@ -791,12 +1082,14 @@ export async function parsePdfFile(
           Math.abs(rawItem.height || 11)
       );
 
-      let resolvedFont: { name?: string; bold?: boolean } | null = null;
+      let resolvedFont: { name?: string; bold?: boolean; black?: boolean; italic?: boolean } | null = null;
       try {
         if (rawItem.fontName && page.commonObjs.has(rawItem.fontName)) {
           resolvedFont = page.commonObjs.get(rawItem.fontName) as {
             name?: string;
             bold?: boolean;
+            black?: boolean;
+            italic?: boolean;
           };
         }
       } catch {
@@ -804,6 +1097,8 @@ export async function parsePdfFile(
       }
 
       const isBold = detectFontIsBold(rawItem.fontName || '', resolvedFont);
+      const isItalic = detectFontIsItalic(rawItem.fontName || '', resolvedFont);
+      const color = matchColorForRun(str);
       positionedRuns.push({
         text: str,
         x,
@@ -811,6 +1106,8 @@ export async function parsePdfFile(
         width: rawItem.width || 0,
         fontSize,
         isBold,
+        isItalic,
+        color,
       });
 
       allFontSamples.push({ size: Math.round(fontSize * 2) / 2, weight: str.trim().length });
@@ -837,7 +1134,10 @@ export async function parsePdfFile(
       bucket.runs.sort((a, b) => a.x - b.x);
       let rawText = '';
       const rawBoldRanges: ImportedBoldRange[] = [];
+      const rawStyleRanges: TextStyleRange[] = [];
+      const colorWeights = new Map<string, number>();
       let boldChars = 0;
+      let italicChars = 0;
       let totalChars = 0;
       let weightedSize = 0;
       let sawNonBoldAfterBold = false;
@@ -868,7 +1168,8 @@ export async function parsePdfFile(
         }
         rawText += cur.text;
         const runEnd = rawText.length;
-        if (cur.isBold && cur.text.trim().length > 0) {
+        const len = cur.text.trim().length;
+        if (cur.isBold && len > 0) {
           const prevRange = rawBoldRanges[rawBoldRanges.length - 1];
           if (prevRange && runStart <= prevRange.end + 1) {
             prevRange.end = runEnd;
@@ -876,13 +1177,30 @@ export async function parsePdfFile(
             rawBoldRanges.push({ start: runStart, end: runEnd });
           }
         }
-        const len = cur.text.trim().length;
+        if (len > 0) {
+          const st: InlineTextStyle = {};
+          if (cur.isBold) st.isBold = true;
+          if (cur.isItalic) st.isItalic = true;
+          if (cur.color) st.color = cur.color;
+          if (!isStyleEmpty(st)) {
+            const prevStyle = rawStyleRanges[rawStyleRanges.length - 1];
+            if (prevStyle && runStart <= prevStyle.end + 1 && stylesEqual(prevStyle.style, st)) {
+              prevStyle.end = runEnd;
+            } else {
+              rawStyleRanges.push({ start: runStart, end: runEnd, style: st });
+            }
+          }
+          if (cur.color) {
+            colorWeights.set(cur.color, (colorWeights.get(cur.color) ?? 0) + len);
+          }
+        }
         totalChars += len;
         if (cur.isBold) boldChars += len;
+        if (cur.isItalic) italicChars += len;
         weightedSize += cur.fontSize * Math.max(1, len);
       }
 
-      // Normalize whitespace while keeping exact inline bold offsets
+      // Normalize whitespace while keeping exact inline style offsets
       const leadingTrim = rawText.length - rawText.trimStart().length;
       const cleaned = rawText.replace(/\s+/g, ' ').trim();
       if (!cleaned) continue;
@@ -910,6 +1228,26 @@ export async function parsePdfFile(
         .map((r) => ({ start: mapRawOffsetToClean(r.start), end: mapRawOffsetToClean(r.end) }))
         .filter((r) => r.end > r.start);
 
+      const inlineStyleRanges: TextStyleRange[] = normalizeStyleRanges(
+        rawStyleRanges
+          .map((r) => ({
+            start: mapRawOffsetToClean(r.start),
+            end: mapRawOffsetToClean(r.end),
+            style: r.style,
+          }))
+          .filter((r) => r.end > r.start),
+        cleaned.length
+      );
+
+      let lineColor: string | undefined;
+      let bestColorWeight = 0;
+      for (const [hex, wt] of colorWeights.entries()) {
+        if (wt > bestColorWeight && wt >= totalChars * 0.55) {
+          bestColorWeight = wt;
+          lineColor = hex;
+        }
+      }
+
       // Drop lone running page-number-only lines at top/bottom margins
       const isLonePageNumber = /^\d{1,4}$/.test(cleaned) || /^page\s+\d{1,4}$/i.test(cleaned);
       if (isLonePageNumber && (bucket.y < 64 || bucket.y > pageHeight - 52)) {
@@ -917,6 +1255,7 @@ export async function parsePdfFile(
       }
 
       const boldRatio = totalChars > 0 ? boldChars / totalChars : 0;
+      const italicRatio = totalChars > 0 ? italicChars / totalChars : 0;
       const hasLeadingBoldRun =
         firstRunIsBold &&
         sawNonBoldAfterBold &&
@@ -932,9 +1271,12 @@ export async function parsePdfFile(
         text: cleaned,
         fontSize: totalChars > 0 ? weightedSize / totalChars : bucket.avgSize,
         isBold: boldRatio >= 0.82,
+        isItalic: italicRatio >= 0.82,
+        textColor: lineColor,
         hasLeadingBoldRun,
         leadingBoldLen: hasLeadingBoldRun ? Math.min(cleaned.length, cleanLeadingLen) : 0,
         inlineBoldRanges: boldRatio >= 0.82 ? [{ start: 0, end: cleaned.length }] : inlineBoldRanges,
+        inlineStyleRanges,
         sourcePage: p,
         pageHeight,
       });
@@ -985,6 +1327,8 @@ export async function parsePdfFile(
   let templatePagesRemoved = 0;
   let runningHeadersRemoved = 0;
   let inlineBoldLeadInsKept = 0;
+  let coloredSpansKept = 0;
+  let italicSpansKept = 0;
 
   for (const rawLines of rawLinesByPage) {
     // Step 1: Remove repeated running headers/footers
@@ -1026,6 +1370,7 @@ export async function parsePdfFile(
     let paraBuffer = '';
     let paraBoldLeadInLen = 0;
     let paraInlineBoldRanges: ImportedBoldRange[] = [];
+    let paraInlineStyleRanges: TextStyleRange[] = [];
     let prevLine: PdfVisualLine | null = null;
 
     const appendLineToPara = (line: PdfVisualLine) => {
@@ -1053,11 +1398,25 @@ export async function parsePdfFile(
           end: joinOffset + line.text.length,
         });
       }
+      if (line.inlineStyleRanges.length > 0) {
+        for (const sr of line.inlineStyleRanges) {
+          paraInlineStyleRanges.push({
+            start: joinOffset + sr.start,
+            end: joinOffset + sr.end,
+            style: { ...sr.style },
+          });
+        }
+      }
     };
 
     const flushPara = () => {
       const cleaned = paraBuffer.replace(/\s+/g, ' ').trim();
       if (cleaned) {
+        const normStyles = normalizeStyleRanges(paraInlineStyleRanges, cleaned.length);
+        for (const sr of normStyles) {
+          if (sr.style.color) coloredSpansKept++;
+          if (sr.style.isItalic) italicSpansKept++;
+        }
         blocks.push({
           kind: 'paragraph',
           text: cleaned,
@@ -1065,12 +1424,14 @@ export async function parsePdfFile(
           fontSize: bodyFontSize,
           boldLeadInLen: paraBoldLeadInLen > 0 ? paraBoldLeadInLen : undefined,
           inlineBoldRanges: paraInlineBoldRanges.length > 0 ? paraInlineBoldRanges : undefined,
+          inlineStyleRanges: normStyles.length > 0 ? normStyles : undefined,
           sourcePage: prevLine?.sourcePage,
         });
       }
       paraBuffer = '';
       paraBoldLeadInLen = 0;
       paraInlineBoldRanges = [];
+      paraInlineStyleRanges = [];
     };
 
     for (let i = 0; i < lines.length; i++) {
@@ -1093,12 +1454,29 @@ export async function parsePdfFile(
         const shiftedRanges = line.inlineBoldRanges
           .map((r) => ({ start: Math.max(0, r.start + prefixShift), end: Math.max(0, r.end + prefixShift) }))
           .filter((r) => r.end > r.start);
+        const shiftedStyles = normalizeStyleRanges(
+          line.inlineStyleRanges
+            .map((r) => ({
+              start: Math.max(0, r.start + prefixShift),
+              end: Math.max(0, r.end + prefixShift),
+              style: { ...r.style },
+            }))
+            .filter((r) => r.end > r.start),
+          bulletText.length
+        );
+        for (const sr of shiftedStyles) {
+          if (sr.style.color) coloredSpansKept++;
+          if (sr.style.isItalic) italicSpansKept++;
+        }
         blocks.push({
           kind: 'bullet',
           text: bulletText,
-          isBold: false,
+          isBold: line.isBold,
+          isItalic: line.isItalic || undefined,
+          textColor: line.textColor,
           fontSize: line.fontSize,
           inlineBoldRanges: shiftedRanges.length > 0 ? shiftedRanges : undefined,
+          inlineStyleRanges: shiftedStyles.length > 0 ? shiftedStyles : undefined,
           sourcePage: line.sourcePage,
         });
         prevLine = line;
@@ -1106,7 +1484,7 @@ export async function parsePdfFile(
       }
 
       // Case 1: Inline bold phrase at the start of a sentence (mixed bold + regular on same line)
-      // NEVER treat as a chapter! Keep inside paragraph & preserve ALL inline bold spans!
+      // NEVER treat as a chapter! Keep inside paragraph & preserve ALL inline bold/italic/color spans!
       if (line.hasLeadingBoldRun) {
         if (!paraBuffer || (prevLine && prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.3)) {
           flushPara();
@@ -1119,11 +1497,16 @@ export async function parsePdfFile(
       }
 
       // Evaluate standalone bold lines STRICTLY:
-      // NEVER turn arbitrary bold text or small section headers into new chapters!
+      // NEVER turn arbitrary bold text, small section headers, or "Chapter X Review/Worksheet" into new chapters!
       const isChapterEyebrowOnly = /^(chapter|part)\s+([0-9]+|[ivxlcdm]+)\s*$/i.test(
         line.text.trim()
       );
-      const matchesStrongChapter = STRONG_CHAPTER_REGEX.test(line.text.trim());
+      const matchesChapterRecapSection =
+        /^(chapter|part)\s+([0-9]+|[ivxlcdm]+)\s+(review|summary|worksheet|recap|quiz|exercises?|checklist|wrap[\s-]?up)\b/i.test(
+          line.text.trim()
+        );
+      const matchesStrongChapter =
+        STRONG_CHAPTER_REGEX.test(line.text.trim()) && !matchesChapterRecapSection;
       const matchesNonChapterLabel = NON_CHAPTER_LABEL_REGEX.test(line.text.trim());
       const endsWithSentencePunct = /[.!?,;:]$/.test(line.text.trim());
       const wordCount = line.text.split(/\s+/).length;
@@ -1134,6 +1517,7 @@ export async function parsePdfFile(
       // display-sized title at the very top of page 1!
       const isTrueChapterHeading =
         !matchesNonChapterLabel &&
+        !matchesChapterRecapSection &&
         (line.isBold || line.fontSize >= bodyFontSize * 1.35) &&
         line.text.length <= 86 &&
         wordCount <= 14 &&
@@ -1142,7 +1526,7 @@ export async function parsePdfFile(
           matchesStrongChapter ||
           (isVeryFirstBlockOnPage1 && line.fontSize >= bodyFontSize * 1.24));
 
-      // INLINE SUBHEADING: standalone short bold line or larger section title (stays ON the same page!)
+      // INLINE SUBHEADING: standalone short bold line or larger section title (stays ON the same page & keeps style!)
       const hasVerticalBreakBefore =
         !prevLine || prevLine.y - line.y > Math.max(10, bodyFontSize * 1.35) * 1.18;
       const isStandaloneSubheading =
@@ -1151,7 +1535,10 @@ export async function parsePdfFile(
         line.text.length <= 84 &&
         wordCount <= 12 &&
         !endsWithSentencePunct &&
-        (hasVerticalBreakBefore || line.fontSize >= bodyFontSize * 1.06 || matchesNonChapterLabel);
+        (hasVerticalBreakBefore ||
+          line.fontSize >= bodyFontSize * 1.06 ||
+          matchesNonChapterLabel ||
+          matchesChapterRecapSection);
 
       if (isTrueChapterHeading) {
         flushPara();
@@ -1176,6 +1563,8 @@ export async function parsePdfFile(
             kind: 'heading',
             text: line.text,
             isBold: true,
+            isItalic: line.isItalic || undefined,
+            textColor: line.textColor,
             fontSize: line.fontSize,
             sourcePage: line.sourcePage,
           });
@@ -1187,6 +1576,8 @@ export async function parsePdfFile(
 
       if (isStandaloneSubheading) {
         flushPara();
+        if (line.textColor) coloredSpansKept++;
+        if (line.isItalic) italicSpansKept++;
         // Merge a wrapped 2-line subheading on tight vertical step
         const prevBlock = blocks[blocks.length - 1];
         if (
@@ -1197,13 +1588,18 @@ export async function parsePdfFile(
           prevBlock.text.length + line.text.length <= 88
         ) {
           prevBlock.text = `${prevBlock.text} ${line.text}`.replace(/\s+/g, ' ').trim();
+          if (!prevBlock.textColor && line.textColor) prevBlock.textColor = line.textColor;
           subheadings[subheadings.length - 1] = prevBlock.text;
         } else {
           blocks.push({
             kind: 'subheading',
             text: line.text,
             isBold: true,
+            isItalic: line.isItalic || undefined,
+            textColor: line.textColor,
             fontSize: line.fontSize,
+            inlineStyleRanges:
+              line.inlineStyleRanges.length > 0 ? line.inlineStyleRanges : undefined,
             sourcePage: line.sourcePage,
           });
           subheadings.push(line.text);
@@ -1257,9 +1653,12 @@ export async function parsePdfFile(
     boldHeadings,
     subheadings,
     blocks,
+    sourceBodyFontSize: bodyFontSize,
     templatePagesRemoved,
     runningHeadersRemoved,
     inlineBoldLeadInsKept,
+    coloredSpansKept,
+    italicSpansKept,
     detectedContentKind,
     suggestedChapterTitle,
   };
@@ -1383,6 +1782,7 @@ export function buildBookPagesFromPdf(
     chapterMode?: PdfChapterMode;
     chapterTitleOverride?: string;
     contentKind?: PdfContentKind;
+    sourceBodyFontSize?: number;
   }
 ): BookPageItem[] {
   const chapterMode = options?.chapterMode ?? 'single_chapter';
@@ -1434,6 +1834,7 @@ export function buildBookPagesFromPdf(
     fontCss: getCssFontFamily(defaultFont),
     fillRatio,
     bottomReserveIn: config.showPageNumbers ? PAGE_NUMBER_RESERVE_IN : 0.08,
+    sourceBodyFontSize: options?.sourceBodyFontSize,
   });
 
   const resolvedActivityType =

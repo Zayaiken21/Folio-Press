@@ -1737,7 +1737,7 @@ export async function exportKdpPdf(
         st: InlineTextStyle,
         overrides?: { bold?: boolean; color?: string; fontPx?: number }
       ) => {
-        const weight = (overrides?.bold ?? st.isBold ?? typo.isBold) ? '700' : '400';
+        const weight = (st.isBold ?? overrides?.bold ?? typo.isBold) ? '700' : '400';
         const italic = (st.isItalic ?? typo.isItalic) ? 'italic' : 'normal';
         const fontPx = st.sizePt !== undefined ? ptToPx(st.sizePt, scale) : overrides?.fontPx ?? bodyPx;
         const color = st.color ?? overrides?.color ?? readingInk;

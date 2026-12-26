@@ -90,6 +90,7 @@ export function ImportPdfModal({
       chapterMode,
       chapterTitleOverride: chapterTitle,
       contentKind: parsed.detectedContentKind,
+      sourceBodyFontSize: parsed.sourceBodyFontSize,
     });
   }, [parsed, config, metrics, layoutMode, chapterMode, chapterTitle]);
 
@@ -136,6 +137,7 @@ export function ImportPdfModal({
           chapterMode: nextChapterMode,
           chapterTitleOverride: nextChapterTitle,
           contentKind: result.detectedContentKind,
+          sourceBodyFontSize: result.sourceBodyFontSize,
         });
         const analysis = analyzeDuplicatePages(testPages, existingPages);
         if (analysis.duplicateCount > 0 && analysis.uniquePages.length > 0) {
@@ -339,6 +341,8 @@ export function ImportPdfModal({
                 {/* Smart Cleanup Insights */}
                 {(cleanedNoiseTotal > 0 ||
                   parsed.inlineBoldLeadInsKept > 0 ||
+                  parsed.coloredSpansKept > 0 ||
+                  parsed.italicSpansKept > 0 ||
                   parsed.subheadings.length > 0 ||
                   chapterPreview.demotedToSubheading > 0) && (
                   <div className="pt-2 border-t border-slate-200/80 flex flex-wrap gap-1.5 text-[10.5px]">
@@ -357,6 +361,16 @@ export function ImportPdfModal({
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 font-medium">
                         <Sparkles className="w-3 h-3" aria-hidden="true" />
                         {parsed.inlineBoldLeadInsKept} bold sentence {parsed.inlineBoldLeadInsKept === 1 ? 'start' : 'starts'} kept inline
+                      </span>
+                    )}
+                    {parsed.coloredSpansKept > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-medium">
+                        {parsed.coloredSpansKept} colored {parsed.coloredSpansKept === 1 ? 'style' : 'styles'} preserved
+                      </span>
+                    )}
+                    {parsed.italicSpansKept > 0 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-medium">
+                        {parsed.italicSpansKept} italic {parsed.italicSpansKept === 1 ? 'span' : 'spans'} kept
                       </span>
                     )}
                     {chapterPreview.demotedToSubheading > 0 && (
