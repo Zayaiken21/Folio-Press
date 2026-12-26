@@ -6,6 +6,7 @@ import {
   buildBackDesignSvgMarkup,
   computeAllIndexRows,
   computePageBoxIn,
+  computeTitleArtBoxIn,
   formatAuthorByline,
   getCssFontFamily,
   getDefaultIndexHeading,
@@ -263,33 +264,25 @@ export function PageSheet({
         const authorLine = formatAuthorByline(config.author);
 
         if (titleArtUrl) {
-          // Layered non-bleed Title Page matching the Cover Wrap 1:1
-          const titleBoxWIn = safeWIn * 0.86;
-          const titleFontPt = Math.min(28, Math.max(13, titleBoxWIn * 3.15)) * (plateTitlePos.scale || 1);
+          // Layered non-bleed Title Page filling KDP's legal minimum safe box 1:1 with PDF export
+          const titleBox = computeTitleArtBoxIn(isRecto, config, metrics);
+          const titleFontPt =
+            Math.min(28, Math.max(13, titleBox.artW * 3.15)) * (plateTitlePos.scale || 1);
           const subFontPt = Math.max(8, Math.min(12.5, 11.2 * (plateSubPos.scale || 1)));
           const authorFontPt = Math.max(8.5, Math.min(13.5, 12.2 * (plateAuthorPos.scale || 1)));
+          const belongsBox = titleBox.belongsBox;
 
           return (
-            <div
-              style={{
-                top: topPx,
-                bottom: bottomPx,
-                left: safeLeftPx,
-                right: safeRightPx,
-                padding: Math.max(6, 0.16 * scale),
-                fontFamily: coverFontCss,
-              }}
-              className={`absolute flex flex-col items-center justify-center overflow-hidden ${
-                isCutoutTitle ? 'gap-2' : ''
-              }`}
-            >
+            <>
               <div
                 style={{
-                  aspectRatio: `${metrics.trimWidth} / ${metrics.trimHeight}`,
-                  maxWidth: '94%',
-                  maxHeight: isCutoutTitle ? '79%' : '92%',
+                  left: titleBox.artX * scale,
+                  top: titleBox.artY * scale,
+                  width: titleBox.artW * scale,
+                  height: titleBox.artH * scale,
+                  fontFamily: coverFontCss,
                 }}
-                className="relative w-full h-auto max-h-full overflow-hidden rounded-[2px] border border-slate-300/90 bg-white shadow-[0_10px_28px_rgba(15,23,42,0.14)]"
+                className="absolute overflow-hidden rounded-[1px] border border-slate-300/90 bg-white"
               >
                 <img
                   src={titleArtUrl}
@@ -376,13 +369,17 @@ export function PageSheet({
                 )}
               </div>
 
-              {isCutoutTitle && (
+              {isCutoutTitle && belongsBox && (
                 <div
                   style={{
-                    width: '86%',
-                    padding: `${Math.max(3, 0.09 * scale)}px ${Math.max(6, 0.16 * scale)}px`,
+                    left: belongsBox.x * scale,
+                    top: belongsBox.y * scale,
+                    width: belongsBox.w * scale,
+                    height: belongsBox.h * scale,
+                    padding: `${Math.max(3, 0.08 * scale)}px ${Math.max(6, 0.16 * scale)}px`,
+                    fontFamily: coverFontCss,
                   }}
-                  className="border border-dashed border-slate-400 shrink-0 bg-white text-center"
+                  className="absolute flex flex-col justify-between border border-dashed border-slate-400 bg-white text-center"
                 >
                   <p
                     style={{ fontSize: ptToPx(8.5) }}
@@ -391,12 +388,12 @@ export function PageSheet({
                     This book belongs to
                   </p>
                   <div
-                    style={{ marginTop: Math.max(5, 0.22 * scale) }}
+                    style={{ marginBottom: Math.max(4, 0.16 * scale) }}
                     className="border-b border-slate-800 w-full"
                   />
                 </div>
               )}
-            </div>
+            </>
           );
         }
 

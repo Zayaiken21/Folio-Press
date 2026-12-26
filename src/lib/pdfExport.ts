@@ -13,6 +13,7 @@ import {
   buildBackDesignSvgMarkup,
   computeAllIndexRows,
   computePageBoxIn,
+  computeTitleArtBoxIn,
   formatAuthorByline,
   getCssFontFamily,
   getDefaultIndexHeading,
@@ -792,80 +793,65 @@ export async function exportKdpPdf(
       }
 
       if (loadedTitleImg) {
-        // Non-bleed framed cover artwork with Title, Subtitle & Author overlaid in Cover Wrap style!
+        // Non-bleed framed cover artwork filling KDP's legal minimum safe box 1:1 with preview
+        const titleBox = computeTitleArtBoxIn(isRecto, config, metrics);
         const design = config.coverDesigner ?? {};
         const backdropId = resolveCoverBackdrop(design.textBackdrop);
         const backdropMeta = getCoverBackdropMeta(backdropId);
         const coverCssFont = getCssFontFamily(config.coverFontFamily ?? typo.fontFamily);
-        const trimAspect = metrics.trimWidth / metrics.trimHeight;
+        const artXIn = titleBox.artX;
+        const artYIn = titleBox.artY;
+        const frameDrawWIn = titleBox.artW;
+        const frameDrawHIn = titleBox.artH;
 
-        const belongsReserveIn = isCutoutTitle ? Math.min(0.95, safeH * 0.16) + 0.22 : 0;
-        const maxFrameWIn = safeW * 0.94;
-        const maxFrameHIn = Math.max(1.2, (safeH - belongsReserveIn) * 0.93);
-        let frameDrawWIn = maxFrameWIn;
-        let frameDrawHIn = frameDrawWIn / trimAspect;
-        if (frameDrawHIn > maxFrameHIn) {
-          frameDrawHIn = maxFrameHIn;
-          frameDrawWIn = frameDrawHIn * trimAspect;
-        }
-        const fxPx = (widthPx - frameDrawWIn * scale) / 2;
-        const fyPx = (heightPx - belongsReserveIn * scale - frameDrawHIn * scale) / 2;
-        const fwPx = frameDrawWIn * scale;
-        const fhPx = frameDrawHIn * scale;
+        const artCanvas = makeScaledCanvas(frameDrawWIn, frameDrawHIn, 300);
+        const actx = artCanvas.ctx;
+        const awPx = artCanvas.widthPx;
+        const ahPx = artCanvas.heightPx;
 
-        // Soft studio mat shadow
-        ctx.save();
-        ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
-        ctx.shadowBlur = Math.max(14, 0.09 * scale);
-        ctx.shadowOffsetY = Math.max(4, 0.03 * scale);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillRect(fxPx, fyPx, fwPx, fhPx);
-        ctx.restore();
-
-        // Draw artwork object-cover inside the exact non-bleed trim frame
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(fxPx, fyPx, fwPx, fhPx);
-        ctx.clip();
+        // Draw artwork object-cover filling 100% of the safe non-bleed frame (zero outer shadow crossing margins)
+        actx.fillStyle = '#FFFFFF';
+        actx.fillRect(0, 0, awPx, ahPx);
         const imgRatio = (loadedTitleImg.naturalWidth || 4) / (loadedTitleImg.naturalHeight || 5);
-        const boxRatio = fwPx / fhPx;
-        let drawW = fwPx;
-        let drawH = fhPx;
+        const boxRatio = awPx / ahPx;
+        let drawW = awPx;
+        let drawH = ahPx;
         if (imgRatio > boxRatio) {
-          drawH = fhPx;
-          drawW = fhPx * imgRatio;
+          drawH = ahPx;
+          drawW = ahPx * imgRatio;
         } else {
-          drawW = fwPx;
-          drawH = fwPx / imgRatio;
+          drawW = awPx;
+          drawH = awPx / imgRatio;
         }
-        ctx.drawImage(loadedTitleImg, fxPx + (fwPx - drawW) / 2, fyPx + (fhPx - drawH) / 2, drawW, drawH);
-        ctx.restore();
+        actx.drawImage(loadedTitleImg, (awPx - drawW) / 2, (ahPx - drawH) / 2, drawW, drawH);
 
-        // Delicate mat border around artwork frame
-        ctx.strokeStyle = '#cbd5e1';
-        ctx.lineWidth = Math.max(1.5, 0.01 * scale);
-        ctx.strokeRect(fxPx, fyPx, fwPx, fhPx);
+        // Crisp hairline border strictly inside the KDP-safe box
+        actx.strokeStyle = '#cbd5e1';
+        actx.lineWidth = Math.max(1.5, 0.01 * artCanvas.scale);
+        actx.strokeRect(
+          actx.lineWidth / 2,
+          actx.lineWidth / 2,
+          awPx - actx.lineWidth,
+          ahPx - actx.lineWidth
+        );
 
-        // Flush canvas frame onto PDF first, then place crisp 300 DPI overlaid text plates at exact coords
         pdf.addImage(
-          canvas.toDataURL('image/jpeg', 0.94),
+          artCanvas.canvas.toDataURL('image/jpeg', 0.94),
           'JPEG',
-          leftMargin,
-          metrics.topMargin,
-          safeW,
-          safeH,
+          artXIn,
+          artYIn,
+          frameDrawWIn,
+          frameDrawHIn,
           undefined,
           'FAST'
         );
 
-        const artXIn = leftMargin + fxPx / scale;
-        const artYIn = metrics.topMargin + fyPx / scale;
         const clampPct = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
         const overlayBounds = {
-          minX: artXIn + 0.16,
-          maxX: artXIn + frameDrawWIn - 0.16,
-          minY: artYIn + 0.18,
-          maxY: artYIn + frameDrawHIn - 0.18,
+          minX: artXIn + 0.2,
+          maxX: artXIn + frameDrawWIn - 0.2,
+          minY: artYIn + 0.22,
+          maxY: artYIn + frameDrawHIn - 0.22,
         };
         const placeOverlay = (
           rendered: { dataUrl: string; wIn: number; hIn: number } | null,
@@ -950,11 +936,8 @@ export async function exportKdpPdf(
           );
         }
 
-        if (isCutoutTitle) {
-          const boxWIn = Math.min(4.4, safeW * 0.86);
-          const boxHIn = Math.min(0.86, safeH * 0.14);
-          const bx = leftMargin + (safeW - boxWIn) / 2;
-          const by = metrics.topMargin + safeH - boxHIn - 0.12;
+        if (isCutoutTitle && titleBox.belongsBox) {
+          const { x: bx, y: by, w: boxWIn, h: boxHIn } = titleBox.belongsBox;
           pdf.setDrawColor(148, 163, 184);
           pdf.setLineWidth(0.012);
           pdf.setLineDashPattern([0.07, 0.05], 0);

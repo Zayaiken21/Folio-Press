@@ -686,6 +686,80 @@ export function shouldShowCutoutLine(
  */
 export const PAGE_NUMBER_RESERVE_IN = 0.34;
 
+export interface TitleArtBoxIn {
+  /** Safe legal bounds strictly inside KDP G201834260 minimums (zero bleed, +0.02" safety cushion). */
+  areaX: number;
+  areaY: number;
+  areaW: number;
+  areaH: number;
+  /** Artwork frame rectangle (equals area except kids_cutout reserves space below for "This book belongs to"). */
+  artX: number;
+  artY: number;
+  artW: number;
+  artH: number;
+  /** Optional "This book belongs to" box rectangle for kids_cutout books. */
+  belongsBox: { x: number; y: number; w: number; h: number } | null;
+}
+
+/**
+ * Shared 1:1 bounding box for Page 1's non-bleed framed cover artwork.
+ * Expands up to KDP's official minimum safe margins (+0.02" preflight cushion)
+ * so the cover looks bold and generous without bleeding a single pixel.
+ */
+export function computeTitleArtBoxIn(
+  isRecto: boolean,
+  config: BookConfig,
+  metrics: KdpMetrics
+): TitleArtBoxIn {
+  const safetyCushion = 0.02;
+  const kdpOuterFloor = (config.hasBleed ? 0.5 : 0.25) + safetyCushion;
+  const kdpGutterFloor = metrics.minInsideGutter + safetyCushion;
+
+  const left = isRecto ? kdpGutterFloor : kdpOuterFloor;
+  const right = isRecto ? kdpOuterFloor : kdpGutterFloor;
+  const top = kdpOuterFloor;
+  const bottom = kdpOuterFloor;
+
+  const areaX = left;
+  const areaY = top;
+  const areaW = Math.max(1, metrics.pdfWidth - left - right);
+  const areaH = Math.max(1, metrics.pdfHeight - top - bottom);
+
+  const isCutoutTitle = config.formatType === 'kids_cutout';
+  if (!isCutoutTitle) {
+    return {
+      areaX,
+      areaY,
+      areaW,
+      areaH,
+      artX: areaX,
+      artY: areaY,
+      artW: areaW,
+      artH: areaH,
+      belongsBox: null,
+    };
+  }
+
+  const gapIn = 0.14;
+  const boxH = Math.min(0.84, areaH * 0.13);
+  const boxW = Math.min(4.8, areaW * 0.92);
+  const boxX = areaX + (areaW - boxW) / 2;
+  const boxY = areaY + areaH - boxH;
+  const artH = Math.max(1.2, areaH - boxH - gapIn);
+
+  return {
+    areaX,
+    areaY,
+    areaW,
+    areaH,
+    artX: areaX,
+    artY: areaY,
+    artW: areaW,
+    artH,
+    belongsBox: { x: boxX, y: boxY, w: boxW, h: boxH },
+  };
+}
+
 /**
  * Single source of truth for BOTH PageSheet.tsx (browser preview) and pdfExport.ts (jsPDF export).
  * Guarantees 1:1 margin & bounding-box parity so images NEVER grow bigger than preview margins.
