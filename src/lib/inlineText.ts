@@ -469,6 +469,30 @@ const BULLET_LINE_RE = /^\s*(?:[•·▪◦●▸–—*-]\s+|\d+[.)]\s+)/;
 const LIST_MARKER_EXTRACT_RE = /^(\s*)([•·▪◦●▸*-]|\d+[.)])(\s+)(.*)$/;
 const SENTENCE_END_RE = /[.!?;:)"'”’\]…]$/;
 
+const ALWAYS_DANGLING_END_RE =
+  /\b(?:a|an|the|and|or|but|of|at|for|with|by|from|that|which|who|as|its|they|their|your)$/i;
+const LOWER_DANGLING_END_RE =
+  /\b(?:in|on|to|is|are|was|were|be|it|we|you|us|up|out|off|not|do|does|did)$/;
+const MINOR_TITLE_WORDS = new Set([
+  'a', 'an', 'the', 'and', 'or', 'but', 'of', 'in', 'on', 'at', 'to', 'for', 'with', 'by', 'from', 'as', 'vs', 'via', 'nor',
+]);
+
+function looksLikeTitleCaseHeading(trimmed: string): boolean {
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length < 2) return false;
+  let majorCount = 0;
+  let capCount = 0;
+  for (const raw of words) {
+    const clean = raw.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+    if (!clean) continue;
+    const isFirst = raw === words[0];
+    if (!isFirst && MINOR_TITLE_WORDS.has(clean.toLowerCase())) continue;
+    majorCount++;
+    if (/^[A-Z]/.test(clean)) capCount++;
+  }
+  return majorCount >= 2 && capCount / majorCount >= 0.75;
+}
+
 function looksLikeSubheadingLine(trimmed: string, nextTrimmed: string): boolean {
   if (!trimmed || !nextTrimmed) return false;
   if (trimmed.length > 68) return false;
@@ -481,9 +505,14 @@ function looksLikeSubheadingLine(trimmed: string, nextTrimmed: string): boolean 
   if (!/^[A-Za-z"'“‘]/.test(nextTrimmed)) return false;
   // Reject lowercase-only fragments like "in practice it"
   if (!/^[A-Z]/.test(trimmed)) return false;
-  // Reject obvious mid-sentence connectors at end
-  if (/\b(?:a|an|the|and|or|but|of|in|on|at|to|for|with|by|from|that|which|who|is|are|was|were|be|as|it|its|they|their|we|you|your)$/i.test(trimmed)) {
-    return false;
+  // Always reject dangling articles, conjunctions, and pure prepositions
+  if (ALWAYS_DANGLING_END_RE.test(trimmed)) return false;
+  // Reject lowercase trailing verbs/pronouns (mid-sentence wraps)
+  if (LOWER_DANGLING_END_RE.test(trimmed)) return false;
+  // If ending in a capitalized short verb/pronoun (e.g. "What a Business Model Actually Is"),
+  // require genuine Title Case so normal sentence wraps don't accidentally break.
+  if (/\b(?:Is|Are|Was|Were|Be|It|We|You|Us|Up|In|On|To|Out|Off|Not|Do|Does|Did)$/.test(trimmed)) {
+    return looksLikeTitleCaseHeading(trimmed);
   }
   return true;
 }

@@ -16,9 +16,12 @@ import { TearOutGallery } from './components/TearOutGallery';
 import { TopBar, type StudioView } from './components/TopBar';
 import {
   DEFAULT_BOOK_CONFIG,
+  PAPER_SPECS,
   computeKdpMetrics,
+  getExpectedManuscriptPageCount,
   getMaxPages,
   getMinPages,
+  getTrimPreset,
   reflowCoverDesignerForConfigChange,
   resolveCompatibleBookConfig,
   runComplianceChecks,
@@ -397,7 +400,18 @@ export default function App() {
   const completeManuscriptSeq = useMemo(() => {
     const minP = getMinPages(config.binding, config.paperType);
     return buildCompleteManuscriptSequence(pages, config, minP);
-  }, [pages, config]);
+  }, [
+    pages,
+    config.binding,
+    config.paperType,
+    config.targetPageCount,
+    config.lockCoverSize,
+    config.autoPageCountFromContent,
+    config.formatType,
+    config.singleSidedTearOut,
+    config.readingDirection,
+    config.defaultBackDesign,
+  ]);
 
   const metrics = useMemo(
     () => computeKdpMetrics(config, Math.max(sequence.length, completeManuscriptSeq.length)),
@@ -435,6 +449,34 @@ export default function App() {
     // Format is locked when a book is created so each draft stays focused on one format.
     const { formatType: _lockedFormat, ...safePatch } = patch;
     void _lockedFormat;
+    const prevConfig = activeDraft?.config;
+    const switchingBinding =
+      Boolean(prevConfig) &&
+      safePatch.binding !== undefined &&
+      safePatch.binding !== prevConfig!.binding;
+
+    if (switchingBinding && prevConfig) {
+      const nextResolved = resolveCompatibleBookConfig(prevConfig, safePatch);
+      const nextSeqLen = Math.max(1, sequence.length + 1);
+      const nextEvenPages = getExpectedManuscriptPageCount(nextResolved, nextSeqLen);
+      const nextTrim = getTrimPreset(nextResolved.trimId);
+      const notes: string[] = [];
+      if (nextResolved.trimId !== prevConfig.trimId) {
+        notes.push(`trim → ${nextTrim.label}`);
+      }
+      if (nextResolved.paperType !== prevConfig.paperType) {
+        notes.push(`paper → ${PAPER_SPECS[nextResolved.paperType].label}`);
+      }
+      notes.push(`${nextEvenPages} pp even`);
+      if (prevConfig.coverDesigner) {
+        notes.push('cover wrap reflowed');
+      }
+      setNotice({
+        kind: 'success',
+        text: `Switched to ${nextResolved.binding === 'hardcover' ? 'Hardcover' : 'Paperback'} (${notes.join(' · ')}).`,
+      });
+    }
+
     updateActiveDraft(
       (d) => {
         const resolved = resolveCompatibleBookConfig(d.config, safePatch);
@@ -442,11 +484,23 @@ export default function App() {
           resolved.binding !== d.config.binding ||
           resolved.trimId !== d.config.trimId ||
           resolved.customTrimWidth !== d.config.customTrimWidth ||
-          resolved.customTrimHeight !== d.config.customTrimHeight;
-        const reflowedDesigner =
-          geometryChanged && d.config.coverDesigner && !('coverDesigner' in safePatch)
-            ? reflowCoverDesignerForConfigChange(d.config, resolved, d.pages.length)
-            : resolved.coverDesigner;
+          resolved.customTrimHeight !== d.config.customTrimHeight ||
+          resolved.paperType !== d.config.paperType ||
+          resolved.targetPageCount !== d.config.targetPageCount ||
+          resolved.autoPageCountFromContent !== d.config.autoPageCountFromContent ||
+          resolved.hasBleed !== d.config.hasBleed ||
+          resolved.lockCoverSize !== d.config.lockCoverSize;
+        let reflowedDesigner = resolved.coverDesigner;
+        if (geometryChanged && d.config.coverDesigner && !('coverDesigner' in safePatch)) {
+          const baseSeq = buildRenderedSequence(
+            d.pages,
+            resolved.singleSidedTearOut,
+            resolved.readingDirection,
+            resolved.defaultBackDesign
+          );
+          const expectedPages = getExpectedManuscriptPageCount(resolved, Math.max(1, baseSeq.length + 1));
+          reflowedDesigner = reflowCoverDesignerForConfigChange(d.config, resolved, expectedPages);
+        }
         const nextConfig: BookConfig = reflowedDesigner
           ? { ...resolved, coverDesigner: reflowedDesigner }
           : resolved;
@@ -463,7 +517,7 @@ export default function App() {
           pages: nextPages,
         };
       },
-      { coalesce: true }
+      { coalesce: !switchingBinding }
     );
   };
 

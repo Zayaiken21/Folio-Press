@@ -221,7 +221,10 @@ export function CoverAndSpecsView({
   }, []);
 
   const design = config.coverDesigner ?? {};
-  const geom = useMemo(() => computeCoverGeometry(config, metrics), [config, metrics]);
+  const geom = useMemo(
+    () => computeCoverGeometry(config, metrics),
+    [config.binding, config.readingDirection, metrics]
+  );
   const {
     wrapW,
     wrapH,
@@ -643,34 +646,62 @@ export function CoverAndSpecsView({
   const activeHasImage =
     selectedLayer === 'frontImage' ? hasFrontImg : selectedLayer === 'backImage' ? hasBackImg : false;
 
-  const pbConfig = resolveCompatibleBookConfig(config, {
-    binding: 'paperback',
-    trimId: getFallbackTrimForBinding(config.trimId, 'paperback'),
-  });
-  const pbTrimId = pbConfig.trimId;
-  const pbPaper = pbConfig.paperType;
-  const pbMin = getMinPages('paperback', pbPaper);
-  const pbMax = getMaxPages('paperback', pbPaper, pbTrimId, pbConfig.customTrimWidth, pbConfig.customTrimHeight);
-  const pbMetrics = computeKdpMetrics(pbConfig, renderedPageCount);
+  const { pbTrimId, pbMin, pbMax, pbMetrics, hcTrimId, hcMin, hcMax, hcMetrics } = useMemo(() => {
+    const pbConfig = resolveCompatibleBookConfig(config, {
+      binding: 'paperback',
+      trimId: getFallbackTrimForBinding(config.trimId, 'paperback'),
+    });
+    const pbMinVal = getMinPages('paperback', pbConfig.paperType);
+    const pbMaxVal = getMaxPages(
+      'paperback',
+      pbConfig.paperType,
+      pbConfig.trimId,
+      pbConfig.customTrimWidth,
+      pbConfig.customTrimHeight
+    );
+    const pbM = computeKdpMetrics(pbConfig, renderedPageCount);
 
-  const hcConfig = resolveCompatibleBookConfig(config, {
-    binding: 'hardcover',
-    trimId: getFallbackTrimForBinding(config.trimId, 'hardcover'),
-  });
-  const hcTrimId = hcConfig.trimId;
-  const hcPaper = hcConfig.paperType;
-  const hcMin = getMinPages('hardcover', hcPaper);
-  const hcMax = getMaxPages('hardcover', hcPaper, hcTrimId);
-  const hcMetrics = computeKdpMetrics(hcConfig, renderedPageCount);
+    const hcConfig = resolveCompatibleBookConfig(config, {
+      binding: 'hardcover',
+      trimId: getFallbackTrimForBinding(config.trimId, 'hardcover'),
+    });
+    const hcMinVal = getMinPages('hardcover', hcConfig.paperType);
+    const hcMaxVal = getMaxPages('hardcover', hcConfig.paperType, hcConfig.trimId);
+    const hcM = computeKdpMetrics(hcConfig, renderedPageCount);
+
+    return {
+      pbTrimId: pbConfig.trimId,
+      pbMin: pbMinVal,
+      pbMax: pbMaxVal,
+      pbMetrics: pbM,
+      hcTrimId: hcConfig.trimId,
+      hcMin: hcMinVal,
+      hcMax: hcMaxVal,
+      hcMetrics: hcM,
+    };
+  }, [
+    config.trimId,
+    config.paperType,
+    config.customTrimWidth,
+    config.customTrimHeight,
+    config.hasBleed,
+    config.customOutsideMargin,
+    config.customTopMargin,
+    config.customBottomMargin,
+    config.targetPageCount,
+    config.autoPageCountFromContent,
+    config.formatType,
+    config.tearOutClearance,
+    config.lockCoverSize,
+    renderedPageCount,
+  ]);
 
   const handleSwitchBinding = (mode: 'paperback' | 'hardcover') => {
     if (mode === config.binding) return;
-    onUpdateConfig(
-      resolveCompatibleBookConfig(config, {
-        binding: mode,
-        trimId: getFallbackTrimForBinding(config.trimId, mode),
-      })
-    );
+    onUpdateConfig({
+      binding: mode,
+      trimId: getFallbackTrimForBinding(config.trimId, mode),
+    });
   };
 
   const frontTitleFontPx = ptToPx(Math.min(34, Math.max(16, panelW * 3.2)) * frontTitleLayout.scale);

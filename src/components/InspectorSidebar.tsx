@@ -32,7 +32,6 @@ import {
   getAvailablePapers,
   getAvailableTrims,
   getTrimPreset,
-  resolveCompatibleBookConfig,
   type BackDesignId,
   type BindingType,
   type BookConfig,
@@ -222,15 +221,16 @@ export function InspectorSidebar({
   ];
 
   const handleBindingSwitch = (binding: BindingType) => {
-    onUpdateConfig(resolveCompatibleBookConfig(config, { binding }));
+    if (binding === config.binding) return;
+    onUpdateConfig({ binding });
   };
 
   const handleTrimChange = (nextTrimId: string) => {
-    onUpdateConfig(resolveCompatibleBookConfig(config, { trimId: nextTrimId }));
+    onUpdateConfig({ trimId: nextTrimId });
   };
 
   const handlePaperChange = (nextPaper: PaperType) => {
-    onUpdateConfig(resolveCompatibleBookConfig(config, { paperType: nextPaper }));
+    onUpdateConfig({ paperType: nextPaper });
   };
 
   const activeDpi = activePage

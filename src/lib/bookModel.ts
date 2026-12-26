@@ -16,7 +16,7 @@ import {
   type PageTypography,
 } from './kdpSpecs';
 
-import type { TextStyleRange } from './inlineText';
+import { isUntouchedStoryPlaceholder, type TextStyleRange } from './inlineText';
 
 export type PageKind = 'title' | 'index' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
 
@@ -2186,11 +2186,19 @@ export function countMaxConsecutiveBlankPages(sequence: RenderedSpreadPage[]): {
 } {
   const isTrulyBlank = (p: RenderedSpreadPage): boolean => {
     const item = p.item;
-    if (item.kind !== 'backing') return false;
-    const hasText = Boolean(item.bodyText?.trim());
-    const hasImg = Boolean(item.backImageUrl);
-    const hasPattern = Boolean(item.backDesign && item.backDesign !== 'blank' && item.backDesign !== 'custom_image');
-    return !hasText && !hasImg && !hasPattern;
+    if (item.kind === 'backing') {
+      const hasText = Boolean(item.bodyText?.trim());
+      const hasImg = Boolean(item.backImageUrl);
+      const hasPattern = Boolean(item.backDesign && item.backDesign !== 'blank' && item.backDesign !== 'custom_image');
+      return !hasText && !hasImg && !hasPattern;
+    }
+    if (item.kind === 'story_text') {
+      const hasTitle = Boolean(item.title?.trim());
+      const hasBody = !isUntouchedStoryPlaceholder(item.bodyText);
+      const hasImg = Boolean(item.storyImageUrl || item.imageUrl || (item.extraImages && item.extraImages.length > 0));
+      return !hasTitle && !hasBody && !hasImg;
+    }
+    return false;
   };
 
   let maxMidConsecutive = 0;

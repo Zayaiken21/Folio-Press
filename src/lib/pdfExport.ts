@@ -1573,8 +1573,18 @@ export async function exportKdpPdf(
       ctx.textBaseline = 'top';
       ctx.textAlign = typo.textAlign;
 
+      const headingRaw = (page.item.title || '').trim();
+      const rawBody = page.item.bodyText || '';
+      const isStarterPlaceholder = isUntouchedStoryPlaceholder(rawBody);
+      const normBody = isStarterPlaceholder ? '' : normalizeProseLineBreaks(rawBody);
+      const hasStoryImg = Boolean(page.item.storyImageUrl);
+      const hasOverlays = Boolean(page.item.extraImages && page.item.extraImages.length > 0);
+      const isEmptyStoryPage = !headingRaw && !normBody.trim() && !hasStoryImg && !hasOverlays;
+
       const activeChapter = resolveActiveChapterForPage(page, sequence);
-      const runningChapterHeader = getRunningChapterHeaderText(page, config, sequence, true);
+      const runningChapterHeader = isEmptyStoryPage
+        ? null
+        : getRunningChapterHeaderText(page, config, sequence, true);
       const hideDuplicateHeading = isDuplicateChapterHeading(page, activeChapter);
 
       if (runningChapterHeader) {
@@ -1603,7 +1613,6 @@ export async function exportKdpPdf(
         ctx.restore();
       }
 
-      const headingRaw = (page.item.title || '').trim();
       if (headingRaw && !hideDuplicateHeading) {
         const parsedHeading = parseChapterEyebrow(headingRaw);
         const isChapterOpener = Boolean(parsedHeading.eyebrow) && !runningChapterHeader;
@@ -1660,10 +1669,6 @@ export async function exportKdpPdf(
         cursorY += (isChapterOpener ? 0.24 : 0.18) * scale;
       }
 
-      const rawBody = page.item.bodyText || '';
-      const isStarterPlaceholder = isUntouchedStoryPlaceholder(rawBody);
-      const normBody = isStarterPlaceholder ? '' : normalizeProseLineBreaks(rawBody);
-      const hasStoryImg = Boolean(page.item.storyImageUrl);
       const isShortWithImage = hasStoryImg && normBody.trim().length > 0 && normBody.trim().length < 180;
       const maxImgRatio = isShortWithImage ? 0.66 : 0.48;
 
