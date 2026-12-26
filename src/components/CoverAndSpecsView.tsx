@@ -1112,11 +1112,11 @@ export function CoverAndSpecsView({
                 className="absolute z-30 pointer-events-none"
               >
                 <span
-                  className={`hidden sm:block absolute -top-3.5 font-mono text-[7px] font-semibold text-amber-800 bg-white/95 px-1 rounded-xs whitespace-nowrap ${
+                  className={`hidden sm:block absolute -top-3.5 font-mono text-[6.5px] font-semibold text-amber-800/95 bg-white/95 border border-amber-200/80 px-1 rounded-[2px] whitespace-nowrap shadow-2xs ${
                     config.readingDirection === 'ltr' ? 'right-0' : 'left-0'
                   }`}
                 >
-                  2.0×1.2&quot; · 0.25&quot; from {config.binding === 'hardcover' ? 'hinge' : 'spine'} &amp; bottom
+                  KDP Barcode 2.0×1.2&quot;
                 </span>
                 <KdpBarcodePreview variant="isbn" className="w-full h-full" />
               </div>

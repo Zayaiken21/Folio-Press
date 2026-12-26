@@ -1,0 +1,380 @@
+/**
+ * Pure, XSS-free inline rich-text styling helpers based on character ranges.
+ * Plain `bodyText` remains the single source of truth; styling is stored as
+ * disjoint, normalized `{ start, end, style }` spans overlaid onto `bodyText`.
+ */
+
+export interface InlineTextStyle {
+  isBold?: boolean;
+  isItalic?: boolean;
+  /** Font size override in points (7.5–48pt). */
+  sizePt?: number;
+  /** Text hex color override (e.g. "#0f172a"). */
+  color?: string;
+  /** Tracking override in em units (-0.04 to 0.15). */
+  letterSpacingEm?: number;
+}
+
+export interface TextStyleRange {
+  start: number;
+  end: number;
+  style: InlineTextStyle;
+}
+
+export interface StyledTextSegment {
+  text: string;
+  start: number;
+  end: number;
+  style: InlineTextStyle;
+}
+
+function cleanStyle(style: InlineTextStyle): InlineTextStyle {
+  const out: InlineTextStyle = {};
+  if (style.isBold !== undefined) out.isBold = style.isBold;
+  if (style.isItalic !== undefined) out.isItalic = style.isItalic;
+  if (style.sizePt !== undefined && Number.isFinite(style.sizePt)) {
+    out.sizePt = Math.round(Math.min(48, Math.max(7.5, style.sizePt)) * 2) / 2;
+  }
+  if (style.color !== undefined && style.color.trim()) {
+    out.color = style.color.trim();
+  }
+  if (style.letterSpacingEm !== undefined && Number.isFinite(style.letterSpacingEm)) {
+    out.letterSpacingEm = Math.round(Math.min(0.15, Math.max(-0.04, style.letterSpacingEm)) * 1000) / 1000;
+  }
+  return out;
+}
+
+export function isStyleEmpty(style: InlineTextStyle): boolean {
+  return (
+    style.isBold === undefined &&
+    style.isItalic === undefined &&
+    style.sizePt === undefined &&
+    style.color === undefined &&
+    style.letterSpacingEm === undefined
+  );
+}
+
+export function stylesEqual(a: InlineTextStyle, b: InlineTextStyle): boolean {
+  return (
+    a.isBold === b.isBold &&
+    a.isItalic === b.isItalic &&
+    a.sizePt === b.sizePt &&
+    (a.color ?? '').toLowerCase() === (b.color ?? '').toLowerCase() &&
+    a.letterSpacingEm === b.letterSpacingEm
+  );
+}
+
+/**
+ * Normalizes potentially overlapping or unsorted style ranges into sorted,
+ * strictly disjoint spans with adjacent identical styles merged.
+ */
+export function normalizeStyleRanges(
+  ranges: TextStyleRange[] | undefined,
+  textLength: number
+): TextStyleRange[] {
+  if (!ranges || ranges.length === 0 || textLength <= 0) return [];
+
+  const valid = ranges
+    .map((r) => ({
+      start: Math.max(0, Math.min(textLength, Math.floor(r.start))),
+      end: Math.max(0, Math.min(textLength, Math.floor(r.end))),
+      style: cleanStyle(r.style),
+    }))
+    .filter((r) => r.end > r.start && !isStyleEmpty(r.style));
+
+  if (valid.length === 0) return [];
+
+  const pointsSet = new Set<number>();
+  for (const r of valid) {
+    pointsSet.add(r.start);
+    pointsSet.add(r.end);
+  }
+  const points = Array.from(pointsSet).sort((a, b) => a - b);
+
+  const out: TextStyleRange[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const s = points[i];
+    const e = points[i + 1];
+    if (e <= s) continue;
+
+    // Later ranges override earlier ones on shared keys
+    const merged: InlineTextStyle = {};
+    for (const r of valid) {
+      if (r.start <= s && r.end >= e) {
+        if (r.style.isBold !== undefined) merged.isBold = r.style.isBold;
+        if (r.style.isItalic !== undefined) merged.isItalic = r.style.isItalic;
+        if (r.style.sizePt !== undefined) merged.sizePt = r.style.sizePt;
+        if (r.style.color !== undefined) merged.color = r.style.color;
+        if (r.style.letterSpacingEm !== undefined) merged.letterSpacingEm = r.style.letterSpacingEm;
+      }
+    }
+
+    if (isStyleEmpty(merged)) continue;
+
+    const prev = out[out.length - 1];
+    if (prev && prev.end === s && stylesEqual(prev.style, merged)) {
+      prev.end = e;
+    } else {
+      out.push({ start: s, end: e, style: merged });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Applies a partial inline style patch to `[start, end]`, splitting/merging ranges cleanly.
+ * Pass explicit `null` in `patch` to clear a specific style property inside `[start, end]`.
+ */
+export function applyInlineStyleToRange(
+  ranges: TextStyleRange[] | undefined,
+  textLength: number,
+  start: number,
+  end: number,
+  patch: {
+    isBold?: boolean | null;
+    isItalic?: boolean | null;
+    sizePt?: number | null;
+    color?: string | null;
+    letterSpacingEm?: number | null;
+  }
+): TextStyleRange[] {
+  const s = Math.max(0, Math.min(textLength, Math.floor(Math.min(start, end))));
+  const e = Math.max(0, Math.min(textLength, Math.floor(Math.max(start, end))));
+  const base = normalizeStyleRanges(ranges, textLength);
+  if (e <= s) return base;
+
+  const pointsSet = new Set<number>([s, e]);
+  for (const r of base) {
+    pointsSet.add(r.start);
+    pointsSet.add(r.end);
+  }
+  const points = Array.from(pointsSet).sort((a, b) => a - b);
+
+  const out: TextStyleRange[] = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (b <= a) continue;
+
+    const existing = base.find((r) => r.start <= a && r.end >= b);
+    const nextStyle: InlineTextStyle = existing ? { ...existing.style } : {};
+
+    if (a >= s && b <= e) {
+      if (patch.isBold === null) delete nextStyle.isBold;
+      else if (patch.isBold !== undefined) nextStyle.isBold = patch.isBold;
+
+      if (patch.isItalic === null) delete nextStyle.isItalic;
+      else if (patch.isItalic !== undefined) nextStyle.isItalic = patch.isItalic;
+
+      if (patch.sizePt === null) delete nextStyle.sizePt;
+      else if (patch.sizePt !== undefined) nextStyle.sizePt = patch.sizePt;
+
+      if (patch.color === null) delete nextStyle.color;
+      else if (patch.color !== undefined) nextStyle.color = patch.color;
+
+      if (patch.letterSpacingEm === null) delete nextStyle.letterSpacingEm;
+      else if (patch.letterSpacingEm !== undefined) nextStyle.letterSpacingEm = patch.letterSpacingEm;
+    }
+
+    const cleaned = cleanStyle(nextStyle);
+    if (isStyleEmpty(cleaned)) continue;
+
+    const prev = out[out.length - 1];
+    if (prev && prev.end === a && stylesEqual(prev.style, cleaned)) {
+      prev.end = b;
+    } else {
+      out.push({ start: a, end: b, style: cleaned });
+    }
+  }
+
+  return out;
+}
+
+/** Removes all custom inline styling inside `[start, end]`. */
+export function clearInlineStylesInRange(
+  ranges: TextStyleRange[] | undefined,
+  textLength: number,
+  start: number,
+  end: number
+): TextStyleRange[] {
+  return applyInlineStyleToRange(ranges, textLength, start, end, {
+    isBold: null,
+    isItalic: null,
+    sizePt: null,
+    color: null,
+    letterSpacingEm: null,
+  });
+}
+
+/**
+ * Splits `text` into contiguous non-overlapping segments covering `[0, text.length]`.
+ * Unstyled regions have `style: {}`.
+ */
+export function buildStyledSegments(
+  text: string,
+  ranges: TextStyleRange[] | undefined
+): StyledTextSegment[] {
+  if (!text) return [];
+  const norm = normalizeStyleRanges(ranges, text.length);
+  if (norm.length === 0) {
+    return [{ text, start: 0, end: text.length, style: {} }];
+  }
+
+  const out: StyledTextSegment[] = [];
+  let cursor = 0;
+  for (const r of norm) {
+    if (r.start > cursor) {
+      out.push({
+        text: text.slice(cursor, r.start),
+        start: cursor,
+        end: r.start,
+        style: {},
+      });
+    }
+    out.push({
+      text: text.slice(r.start, r.end),
+      start: r.start,
+      end: r.end,
+      style: r.style,
+    });
+    cursor = r.end;
+  }
+
+  if (cursor < text.length) {
+    out.push({
+      text: text.slice(cursor),
+      start: cursor,
+      end: text.length,
+      style: {},
+    });
+  }
+
+  return out;
+}
+
+/** Slices and shifts style ranges for a substring `[from, to)` of the original text. */
+export function sliceStyleRanges(
+  ranges: TextStyleRange[] | undefined,
+  from: number,
+  to: number
+): TextStyleRange[] {
+  if (!ranges || ranges.length === 0 || to <= from) return [];
+  const out: TextStyleRange[] = [];
+  for (const r of ranges) {
+    const s = Math.max(from, r.start);
+    const e = Math.min(to, r.end);
+    if (e > s) {
+      out.push({ start: s - from, end: e - from, style: { ...r.style } });
+    }
+  }
+  return normalizeStyleRanges(out, to - from);
+}
+
+/**
+ * Adjusts style ranges cleanly when plain text is edited via a standard input/textarea
+ * using common-prefix / common-suffix diffing.
+ */
+export function shiftRangesForTextEdit(
+  oldText: string,
+  newText: string,
+  ranges: TextStyleRange[] | undefined
+): TextStyleRange[] {
+  if (!ranges || ranges.length === 0) return [];
+  if (oldText === newText) return normalizeStyleRanges(ranges, newText.length);
+
+  let prefix = 0;
+  const minLen = Math.min(oldText.length, newText.length);
+  while (prefix < minLen && oldText[prefix] === newText[prefix]) prefix++;
+
+  let suffix = 0;
+  while (
+    suffix < oldText.length - prefix &&
+    suffix < newText.length - prefix &&
+    oldText[oldText.length - 1 - suffix] === newText[newText.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const oldEnd = oldText.length - suffix;
+  const newEnd = newText.length - suffix;
+  const delta = newEnd - oldEnd;
+
+  const adjusted: TextStyleRange[] = [];
+  for (const r of ranges) {
+    if (r.end <= prefix) {
+      adjusted.push({ ...r });
+    } else if (r.start >= oldEnd) {
+      adjusted.push({ start: r.start + delta, end: r.end + delta, style: { ...r.style } });
+    } else {
+      // Overlaps edited region: keep prefix/suffix portions and extend insertions if fully inside
+      const nextStart = r.start < prefix ? r.start : Math.min(newEnd, r.start);
+      const nextEnd = r.end > oldEnd ? r.end + delta : r.start < prefix && r.end > prefix ? newEnd : Math.min(newEnd, r.end);
+      if (nextEnd > nextStart) {
+        adjusted.push({ start: nextStart, end: nextEnd, style: { ...r.style } });
+      }
+    }
+  }
+
+  return normalizeStyleRanges(adjusted, newText.length);
+}
+
+/**
+ * Resolves the effective uniform inline style across `[start, end]`, falling back
+ * to `baseStyle` when a property has no inline override on the selection.
+ */
+export function getSelectionStyleState(
+  ranges: TextStyleRange[] | undefined,
+  textLength: number,
+  start: number,
+  end: number,
+  baseStyle: Required<InlineTextStyle>
+): {
+  isBold: boolean;
+  isItalic: boolean;
+  sizePt: number;
+  color: string;
+  letterSpacingEm: number;
+  hasMixedSize: boolean;
+  hasInlineOverrides: boolean;
+} {
+  const s = Math.max(0, Math.min(textLength, Math.floor(Math.min(start, end))));
+  const e = Math.max(0, Math.min(textLength, Math.floor(Math.max(start, end))));
+  const norm = normalizeStyleRanges(ranges, textLength);
+
+  if (e <= s) {
+    return {
+      ...baseStyle,
+      hasMixedSize: false,
+      hasInlineOverrides: norm.length > 0,
+    };
+  }
+
+  const slices = sliceStyleRanges(norm, s, e);
+  const segLen = e - s;
+  const covered: Array<{ style: InlineTextStyle }> = [];
+  let cursor = 0;
+  for (const sl of slices) {
+    if (sl.start > cursor) covered.push({ style: {} });
+    covered.push({ style: sl.style });
+    cursor = sl.end;
+  }
+  if (cursor < segLen) covered.push({ style: {} });
+
+  const allBold = covered.every((c) => (c.style.isBold ?? baseStyle.isBold) === true);
+  const allItalic = covered.every((c) => (c.style.isItalic ?? baseStyle.isItalic) === true);
+  const sizes = new Set(covered.map((c) => c.style.sizePt ?? baseStyle.sizePt));
+  const firstSize = covered[0]?.style.sizePt ?? baseStyle.sizePt;
+  const firstColor = covered[0]?.style.color ?? baseStyle.color;
+  const firstSpacing = covered[0]?.style.letterSpacingEm ?? baseStyle.letterSpacingEm;
+
+  return {
+    isBold: allBold,
+    isItalic: allItalic,
+    sizePt: firstSize,
+    color: firstColor,
+    letterSpacingEm: firstSpacing,
+    hasMixedSize: sizes.size > 1,
+    hasInlineOverrides: slices.length > 0,
+  };
+}

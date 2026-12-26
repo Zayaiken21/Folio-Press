@@ -23,6 +23,7 @@ import {
   resolveTitlePageArtUrl,
   type RenderedSpreadPage,
 } from './bookModel';
+import { buildStyledSegments, sliceStyleRanges, type InlineTextStyle } from './inlineText';
 
 async function waitForFonts(): Promise<void> {
   if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) {
@@ -962,35 +963,189 @@ export async function exportKdpPdf(
       };
 
       const bodyPx = ptToPx(typo.bodySizePt, scale);
-      const bodyLineH = bodyPx * typo.lineHeight;
-      const drawTextBlock = (text: string) => {
-        if (!text.trim()) return;
-        ctx.font = `${bodyItalic} ${bodyWeight} ${bodyPx}px ${cssFont}`;
-        ctx.fillStyle = typo.textColor;
-        ctx.textAlign = typo.textAlign;
-        const lines = wrapCanvasText(ctx, text, contentW);
-        for (const line of lines) {
-          if (line === '') {
-            cursorY += bodyLineH * 0.65;
-            continue;
-          }
-          if (cursorY + bodyPx > maxBottomPx) return;
-          ctx.fillText(line, alignX, cursorY);
-          cursorY += bodyLineH;
+      const bodyRanges = page.item.bodyStyleRanges;
+      const baseSpacingEm = typo.letterSpacingEm ?? 0;
+
+      interface StyledRun {
+        text: string;
+        fontPx: number;
+        fontStr: string;
+        color: string;
+        spacingPx: number;
+        width: number;
+      }
+
+      const measureRunWidth = (
+        text: string,
+        fontStr: string,
+        spacingPx: number
+      ): number => {
+        ctx.font = fontStr;
+        if (!spacingPx || text.length <= 1) return ctx.measureText(text).width;
+        let w = 0;
+        for (let i = 0; i < text.length; i++) {
+          w += ctx.measureText(text[i]).width + (i < text.length - 1 ? spacingPx : 0);
+        }
+        return w;
+      };
+
+      const drawRunAt = (run: StyledRun, x: number, baselineY: number) => {
+        ctx.font = run.fontStr;
+        ctx.fillStyle = run.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        if (!run.spacingPx || run.text.length <= 1) {
+          ctx.fillText(run.text, x, baselineY);
+          return;
+        }
+        let cx = x;
+        for (let i = 0; i < run.text.length; i++) {
+          const ch = run.text[i];
+          ctx.fillText(ch, cx, baselineY);
+          cx += ctx.measureText(ch).width + run.spacingPx;
         }
       };
 
+      const resolveRunStyle = (st: InlineTextStyle) => {
+        const weight = (st.isBold ?? typo.isBold) ? '700' : '400';
+        const italic = (st.isItalic ?? typo.isItalic) ? 'italic' : 'normal';
+        const fontPx = st.sizePt !== undefined ? ptToPx(st.sizePt, scale) : bodyPx;
+        const color = st.color ?? typo.textColor;
+        const spacingEm = st.letterSpacingEm ?? baseSpacingEm;
+        const fontStr = `${italic} ${weight} ${fontPx}px ${cssFont}`;
+        return { fontPx, fontStr, color, spacingPx: spacingEm * fontPx };
+      };
+
+      interface StyledLine {
+        runs: StyledRun[];
+        width: number;
+        maxFontPx: number;
+        isBlank: boolean;
+      }
+
+      const layoutStyledLines = (text: string, startOffset: number): StyledLine[] => {
+        if (!text.trim()) return [];
+        const localRanges = bodyRanges
+          ? sliceStyleRanges(bodyRanges, startOffset, startOffset + text.length)
+          : [];
+        const segs = buildStyledSegments(text, localRanges);
+
+        // Flatten segments into line-broken token streams preserving style
+        const paragraphs: Array<StyledRun[]> = [[]];
+        for (const seg of segs) {
+          const resolved = resolveRunStyle(seg.style);
+          const parts = seg.text.split('\n');
+          for (let pIdx = 0; pIdx < parts.length; pIdx++) {
+            if (pIdx > 0) paragraphs.push([]);
+            const chunk = parts[pIdx];
+            if (!chunk) continue;
+            // Split into alternating whitespace and non-whitespace tokens for clean word wrapping
+            const tokens = chunk.match(/(\s+|\S+)/g) ?? [];
+            for (const tok of tokens) {
+              paragraphs[paragraphs.length - 1].push({
+                text: tok,
+                fontPx: resolved.fontPx,
+                fontStr: resolved.fontStr,
+                color: resolved.color,
+                spacingPx: resolved.spacingPx,
+                width: measureRunWidth(tok, resolved.fontStr, resolved.spacingPx),
+              });
+            }
+          }
+        }
+
+        const outLines: StyledLine[] = [];
+        for (const paraTokens of paragraphs) {
+          if (paraTokens.length === 0) {
+            outLines.push({ runs: [], width: 0, maxFontPx: bodyPx, isBlank: true });
+            continue;
+          }
+
+          let curRuns: StyledRun[] = [];
+          let curWidth = 0;
+          let curMaxPx = bodyPx;
+
+          const pushLine = () => {
+            // Trim trailing whitespace on wrapped line
+            while (curRuns.length > 0 && /^\s+$/.test(curRuns[curRuns.length - 1].text)) {
+              curWidth -= curRuns.pop()!.width;
+            }
+            outLines.push({
+              runs: curRuns,
+              width: Math.max(0, curWidth),
+              maxFontPx: curMaxPx,
+              isBlank: curRuns.length === 0,
+            });
+            curRuns = [];
+            curWidth = 0;
+            curMaxPx = bodyPx;
+          };
+
+          for (const tok of paraTokens) {
+            const isWs = /^\s+$/.test(tok.text);
+            if (isWs && curRuns.length === 0) continue; // skip leading space after wrap
+
+            if (curRuns.length > 0 && !isWs && curWidth + tok.width > contentW) {
+              pushLine();
+            }
+
+            if (isWs && curWidth + tok.width > contentW) {
+              pushLine();
+              continue;
+            }
+
+            curRuns.push(tok);
+            curWidth += tok.width;
+            if (!isWs && tok.fontPx > curMaxPx) curMaxPx = tok.fontPx;
+          }
+
+          if (curRuns.length > 0) pushLine();
+        }
+
+        return outLines;
+      };
+
+      const drawStyledTextBlock = (text: string, startOffset = 0) => {
+        const lines = layoutStyledLines(text, startOffset);
+        if (lines.length === 0) return;
+        for (const line of lines) {
+          if (line.isBlank) {
+            cursorY += bodyPx * typo.lineHeight * 0.65;
+            continue;
+          }
+          const lineH = line.maxFontPx * typo.lineHeight;
+          if (cursorY + line.maxFontPx > maxBottomPx) return;
+          const startX =
+            typo.textAlign === 'center'
+              ? contentX + (contentW - line.width) / 2
+              : typo.textAlign === 'right'
+              ? contentX + contentW - line.width
+              : contentX;
+          const baselineY = cursorY + line.maxFontPx * 0.88;
+          let cx = startX;
+          for (const run of line.runs) {
+            drawRunAt(run, cx, baselineY);
+            cx += run.width;
+          }
+          cursorY += lineH;
+        }
+        // Restore top/align defaults for any subsequent canvas drawings
+        ctx.textBaseline = 'top';
+        ctx.textAlign = typo.textAlign;
+      };
+
       const imgPos = page.item.storyImagePosition ?? 'top';
-      const measureTextHeight = (text: string) => {
-        if (!text.trim()) return 0;
-        ctx.font = `${bodyItalic} ${bodyWeight} ${bodyPx}px ${cssFont}`;
-        const lines = wrapCanvasText(ctx, text, contentW);
-        return lines.reduce((sum, l) => sum + (l === '' ? bodyLineH * 0.65 : bodyLineH), 0);
+      const measureTextHeight = (text: string, startOffset = 0) => {
+        const lines = layoutStyledLines(text, startOffset);
+        return lines.reduce(
+          (sum, l) => sum + (l.isBlank ? bodyPx * typo.lineHeight * 0.65 : l.maxFontPx * typo.lineHeight),
+          0
+        );
       };
 
       if (hasStoryImg && isShortWithImage) {
         // Vertically balance short (e.g. 1-sentence) story text + image cleanly inside the safe area
-        const textH = measureTextHeight(rawBody);
+        const textH = measureTextHeight(rawBody, 0);
         const capPxH = page.item.storyImageCaption?.trim() ? 0.24 * scale : 0;
         const gapH = 0.16 * scale;
         const availForImg = Math.max(0.6 * scale, maxBottomPx - cursorY - textH - capPxH - gapH);
@@ -1012,28 +1167,32 @@ export async function exportKdpPdf(
         if (imgPos === 'top' || imgPos === 'middle') {
           await drawStoryImage(availForImg + capPxH + 0.12 * scale);
           cursorY += 0.04 * scale;
-          drawTextBlock(rawBody);
+          drawStyledTextBlock(rawBody, 0);
         } else {
-          drawTextBlock(rawBody);
+          drawStyledTextBlock(rawBody, 0);
           cursorY += gapH;
           await drawStoryImage(availForImg + capPxH + 0.12 * scale);
         }
       } else if (hasStoryImg && imgPos === 'top') {
         await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.8 * scale));
-        drawTextBlock(rawBody);
+        drawStyledTextBlock(rawBody, 0);
       } else if (hasStoryImg && imgPos === 'middle') {
         const paras = rawBody.split(/\n{2,}/);
         const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
-        drawTextBlock(paras.slice(0, splitIdx).join('\n\n'));
+        const topPart = paras.slice(0, splitIdx).join('\n\n');
+        const bottomPart = paras.slice(splitIdx).join('\n\n');
+        const foundBottom = bottomPart ? rawBody.indexOf(bottomPart, topPart.length) : rawBody.length;
+        const bottomOffset = foundBottom >= 0 ? foundBottom : rawBody.length - bottomPart.length;
+        drawStyledTextBlock(topPart, 0);
         cursorY += 0.1 * scale;
         await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY - 0.6 * scale));
-        drawTextBlock(paras.slice(splitIdx).join('\n\n'));
+        drawStyledTextBlock(bottomPart, bottomOffset);
       } else if (hasStoryImg && imgPos === 'bottom') {
-        drawTextBlock(rawBody);
+        drawStyledTextBlock(rawBody, 0);
         cursorY += 0.1 * scale;
         await drawStoryImage(Math.max(1.2 * scale, maxBottomPx - cursorY));
       } else {
-        drawTextBlock(rawBody);
+        drawStyledTextBlock(rawBody, 0);
       }
 
       pdf.addImage(

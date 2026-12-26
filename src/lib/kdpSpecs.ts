@@ -42,6 +42,7 @@ export interface PageTypography {
   isBold?: boolean;
   isItalic?: boolean;
   lineHeight?: number;
+  letterSpacingEm?: number;
 }
 
 export type TrimCategoryGroup =
@@ -1194,14 +1195,15 @@ export function computeCoverGeometry(
   const safePadX = config.binding === 'hardcover' ? 0.625 : 0.5;
   const safePadY = config.binding === 'hardcover' ? 0.625 : 0.5;
 
-  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone
+  // Exact official Amazon KDP 2.0" × 1.2" ISBN barcode keep-out zone:
+  // Always 0.25" from the spine (paperback) / left hinge (hardcover) and 0.25" above the bottom trim edge.
   const barcodeW = 2.0;
   const barcodeH = 1.2;
   const barcodeX =
     config.readingDirection === 'ltr'
       ? backX + panelW - 0.25 - barcodeW
       : backX + 0.25;
-  const barcodeY = contentY + contentH - 0.25 - barcodeH;
+  const barcodeY = contentY + contentH - overhang - 0.25 - barcodeH;
 
   return {
     wrapW,

@@ -18,6 +18,7 @@ import {
   type RenderedSpreadPage,
 } from '../lib/bookModel';
 
+import { buildStyledSegments, sliceStyleRanges } from '../lib/inlineText';
 import { KdpBarcodePreview } from './KdpBarcodePreview';
 
 export interface GuideVisibility {
@@ -449,12 +450,18 @@ export function PageSheet({
         const imgPos = page.item.storyImagePosition ?? 'top';
         const imgWidthPct = Math.min(100, Math.max(40, page.item.storyImageWidthPct ?? 85));
         const rawBody = page.item.bodyText || '';
+        const bodyRanges = page.item.bodyStyleRanges;
         const isShortWithImage = hasStoryImg && rawBody.trim().length > 0 && rawBody.trim().length < 180;
         const maxImgRatio = isShortWithImage ? 0.66 : 0.48;
         const paras = rawBody.split(/\n{2,}/);
         const splitIdx = Math.max(1, Math.ceil(paras.length / 2));
         const topText = paras.slice(0, splitIdx).join('\n\n');
         const bottomText = paras.slice(splitIdx).join('\n\n');
+        const bottomOffsetStart = (() => {
+          if (!bottomText) return rawBody.length;
+          const idx = rawBody.indexOf(bottomText, topText.length);
+          return idx >= 0 ? idx : rawBody.length - bottomText.length;
+        })();
 
         const textStyle = {
           fontSize: ptToPx(typo.bodySizePt),
@@ -463,6 +470,36 @@ export function PageSheet({
           textAlign: typo.textAlign as 'left' | 'center' | 'right',
           fontWeight: typo.isBold ? 700 : 400,
           fontStyle: typo.isItalic ? 'italic' : 'normal',
+          letterSpacing: typo.letterSpacingEm ? `${typo.letterSpacingEm}em` : undefined,
+        };
+
+        const renderRichText = (segmentText: string, startOffset: number) => {
+          if (!bodyRanges || bodyRanges.length === 0) return segmentText;
+          const localRanges = sliceStyleRanges(
+            bodyRanges,
+            startOffset,
+            startOffset + segmentText.length
+          );
+          if (localRanges.length === 0) return segmentText;
+          const segs = buildStyledSegments(segmentText, localRanges);
+          return segs.map((seg) => {
+            const st = seg.style;
+            return (
+              <span
+                key={`${startOffset}-${seg.start}-${seg.end}`}
+                style={{
+                  fontWeight: st.isBold !== undefined ? (st.isBold ? 700 : 400) : undefined,
+                  fontStyle: st.isItalic !== undefined ? (st.isItalic ? 'italic' : 'normal') : undefined,
+                  fontSize: st.sizePt !== undefined ? ptToPx(st.sizePt) : undefined,
+                  color: st.color ?? undefined,
+                  letterSpacing:
+                    st.letterSpacingEm !== undefined ? `${st.letterSpacingEm}em` : undefined,
+                }}
+              >
+                {seg.text}
+              </span>
+            );
+          });
         };
 
         const renderStoryImg = () =>
@@ -550,7 +587,7 @@ export function PageSheet({
                   style={textStyle}
                   className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
                 >
-                  {rawBody}
+                  {renderRichText(rawBody, 0)}
                 </p>
               </div>
             )}
@@ -562,7 +599,7 @@ export function PageSheet({
                 }`}
               >
                 <p style={textStyle} className="whitespace-pre-wrap shrink-0">
-                  {topText}
+                  {renderRichText(topText, 0)}
                 </p>
                 {renderStoryImg()}
                 {bottomText ? (
@@ -570,7 +607,7 @@ export function PageSheet({
                     style={textStyle}
                     className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
                   >
-                    {bottomText}
+                    {renderRichText(bottomText, bottomOffsetStart)}
                   </p>
                 ) : null}
               </div>
@@ -586,7 +623,7 @@ export function PageSheet({
                   style={textStyle}
                   className={`whitespace-pre-wrap overflow-hidden ${isShortWithImage ? 'shrink-0' : 'flex-1'}`}
                 >
-                  {rawBody}
+                  {renderRichText(rawBody, 0)}
                 </p>
                 {renderStoryImg()}
               </div>
@@ -594,7 +631,7 @@ export function PageSheet({
 
             {!hasStoryImg && (
               <p style={textStyle} className="whitespace-pre-wrap overflow-hidden flex-1">
-                {rawBody}
+                {renderRichText(rawBody, 0)}
               </p>
             )}
           </div>
@@ -1142,12 +1179,12 @@ export function PageSheet({
         <div
           style={gutterSideStyle}
           className={`absolute top-0 bottom-0 gutter-hatch pointer-events-none ${
-            isRecto ? 'border-r border-blue-700/45' : 'border-l border-blue-700/45'
+            isRecto ? 'border-r border-blue-700/35' : 'border-l border-blue-700/35'
           }`}
         >
-          {!compact && widthPx >= 240 && (
-            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 font-mono text-[7.5px] font-medium text-blue-700/65 whitespace-nowrap bg-white/55 px-1 rounded-xs tabular-nums">
-              Gutter {metrics.effectiveInsideMargin.toFixed(3)}&quot;
+          {!compact && guides.dimensions && widthPx >= 240 && (
+            <span className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-90 font-mono text-[6.5px] font-medium text-blue-700/75 whitespace-nowrap bg-white/80 px-1 rounded-[2px] tabular-nums">
+              Gutter {metrics.effectiveInsideMargin.toFixed(2)}&quot;
             </span>
           )}
         </div>
@@ -1162,17 +1199,17 @@ export function PageSheet({
             left: safeLeftPx,
             right: safeRightPx,
           }}
-          className="absolute border border-dashed border-sky-500/55 pointer-events-none"
+          className="absolute border border-dashed border-sky-500/45 pointer-events-none"
+        />
+      )}
+
+      {/* Optional Non-Invasive Dimensions Readout — tiny corner micro-tag (OFF by default) */}
+      {!compact && !showCutoutFrame && guides.dimensions && (
+        <span
+          className="absolute top-[2px] right-1.5 bg-white/85 px-1 py-[1px] font-mono text-[6.5px] font-medium text-sky-700/80 whitespace-nowrap border border-sky-200/60 rounded-[2px] tabular-nums pointer-events-none z-20 leading-none"
         >
-          {!compact && !showCutoutFrame && guides.dimensions && (
-            <span
-              style={{ fontSize: Math.max(6.5, Math.min(8.5, 0.095 * scale)) }}
-              className="absolute top-1 left-1/2 -translate-x-1/2 bg-white/65 backdrop-blur-[1px] px-1.5 py-0.5 font-mono font-medium text-sky-700/75 whitespace-nowrap border border-sky-200/50 rounded-xs tabular-nums"
-            >
-              Safe {metrics.safeWidth.toFixed(2)}&quot; × {metrics.safeHeight.toFixed(2)}&quot;
-            </span>
-          )}
-        </div>
+          Safe {metrics.safeWidth.toFixed(2)}×{metrics.safeHeight.toFixed(2)}&quot;
+        </span>
       )}
 
       {/* Website-Only Preview of Amazon KDP Manufacturing Barcode — always shown until PDF export (never drawn in PDF) */}

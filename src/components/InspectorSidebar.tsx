@@ -63,6 +63,7 @@ import {
   type ImageFitMode,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
+import { shiftRangesForTextEdit } from '../lib/inlineText';
 import { InfoTip } from './InfoTip';
 
 interface InspectorSidebarProps {
@@ -1617,9 +1618,18 @@ export function InspectorSidebar({
                     <textarea
                       rows={6}
                       value={activePage.bodyText || ''}
-                      onChange={(e) =>
-                        onUpdatePage(activePage.id, { bodyText: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const nextText = e.target.value;
+                        const nextRanges = shiftRangesForTextEdit(
+                          activePage.bodyText || '',
+                          nextText,
+                          activePage.bodyStyleRanges
+                        );
+                        onUpdatePage(activePage.id, {
+                          bodyText: nextText,
+                          bodyStyleRanges: nextRanges,
+                        });
+                      }}
                       className="w-full p-2.5 text-xs border border-slate-300 rounded-md leading-relaxed"
                     />
                   </div>

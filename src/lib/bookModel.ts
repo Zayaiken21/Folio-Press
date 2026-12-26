@@ -15,6 +15,8 @@ import {
   type PageTypography,
 } from './kdpSpecs';
 
+import type { TextStyleRange } from './inlineText';
+
 export type PageKind = 'title' | 'index' | 'artwork' | 'story_text' | 'svg_activity' | 'backing' | 'practice';
 
 export type ActivityTemplateId =
@@ -44,6 +46,8 @@ export interface BookPageItem {
   title: string;
   caption: string;
   bodyText?: string;
+  /** Optional inline character-range formatting (bold, italic, size, color, spacing) overlaid on bodyText. */
+  bodyStyleRanges?: TextStyleRange[];
   category: string;
   imageUrl?: string;
   imageNaturalWidth?: number;
@@ -460,6 +464,7 @@ export function resolvePageTypography(
     isBold: t?.isBold ?? false,
     isItalic: t?.isItalic ?? false,
     lineHeight: t?.lineHeight ?? 1.45,
+    letterSpacingEm: t?.letterSpacingEm ?? 0,
   };
 }
 

@@ -10,7 +10,10 @@ import {
   Eye,
   ImagePlus,
   Italic,
+  Minus,
   PenLine,
+  Plus,
+  RemoveFormatting,
   Scissors,
   SlidersHorizontal,
   Trash2,
@@ -25,7 +28,18 @@ import {
   type BookPageItem,
   type RenderedSpreadPage,
 } from '../lib/bookModel';
+import {
+  applyInlineStyleToRange,
+  clearInlineStylesInRange,
+  getSelectionStyleState,
+  type TextStyleRange,
+} from '../lib/inlineText';
 import { PageSheet } from './PageSheet';
+import {
+  RichStoryEditor,
+  type RichStoryEditorHandle,
+  type SelectionRange,
+} from './RichStoryEditor';
 
 interface StoryEditorModalProps {
   open: boolean;
@@ -57,7 +71,8 @@ export function StoryEditorModal({
   const [mobileTab, setMobileTab] = useState<'write' | 'preview'>('write');
   const [showFormatPanel, setShowFormatPanel] = useState(true);
   const [showImageDrawer, setShowImageDrawer] = useState(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [selection, setSelection] = useState<SelectionRange>({ start: 0, end: 0 });
+  const editorRef = useRef<RichStoryEditorHandle>(null);
 
   const typo = useMemo(
     () => (page ? resolvePageTypography(page, config) : null),
@@ -93,10 +108,28 @@ export function StoryEditorModal({
   if (!open || !page || !typo) return null;
 
   const text = page.bodyText || '';
+  const bodyRanges = page.bodyStyleRanges;
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   const chars = text.length;
   const hasMultipleParagraphs = text.trim().split(/\n{2,}/).filter((p) => p.trim()).length >= 2;
   const editorFontCss = getCssFontFamily(typo.fontFamily);
+  const editorBaseSizePx = Math.round(typo.bodySizePt * (96 / 72) * 0.92 * 10) / 10;
+
+  const selStart = Math.max(0, Math.min(text.length, selection.start));
+  const selEnd = Math.max(selStart, Math.min(text.length, selection.end));
+  const hasSelection = selEnd > selStart;
+  const selectedText = hasSelection ? text.slice(selStart, selEnd) : '';
+  const selectedWordCount = selectedText.trim()
+    ? selectedText.trim().split(/\s+/).length
+    : 0;
+
+  const activeStyle = getSelectionStyleState(bodyRanges, text.length, selStart, selEnd, {
+    isBold: typo.isBold,
+    isItalic: typo.isItalic,
+    sizePt: typo.bodySizePt,
+    color: typo.textColor,
+    letterSpacingEm: typo.letterSpacingEm,
+  });
 
   const previewPage: RenderedSpreadPage = {
     item: page,
@@ -111,6 +144,87 @@ export function StoryEditorModal({
         ...patch,
       },
     });
+  };
+
+  const applyRangePatch = (
+    patch: {
+      isBold?: boolean | null;
+      isItalic?: boolean | null;
+      sizePt?: number | null;
+      color?: string | null;
+      letterSpacingEm?: number | null;
+    },
+    restoreFocus = true
+  ) => {
+    const liveSel = editorRef.current?.getSelection() ?? selection;
+    const s = Math.max(0, Math.min(text.length, Math.min(liveSel.start, liveSel.end)));
+    const e = Math.max(s, Math.min(text.length, Math.max(liveSel.start, liveSel.end)));
+    if (e > s) {
+      const nextRanges = applyInlineStyleToRange(bodyRanges, text.length, s, e, patch);
+      onUpdatePage(page.id, { bodyStyleRanges: nextRanges });
+      if (restoreFocus) {
+        window.requestAnimationFrame(() => {
+          editorRef.current?.setSelection({ start: s, end: e });
+        });
+      }
+      return;
+    }
+
+    // Whole page mode: update base page typography cleanly
+    const nextTypo: Partial<typeof typo> = {};
+    if (patch.isBold !== undefined && patch.isBold !== null) nextTypo.isBold = patch.isBold;
+    if (patch.isItalic !== undefined && patch.isItalic !== null) nextTypo.isItalic = patch.isItalic;
+    if (patch.sizePt !== undefined && patch.sizePt !== null) nextTypo.bodySizePt = patch.sizePt;
+    if (patch.color !== undefined && patch.color !== null) nextTypo.textColor = patch.color;
+    if (patch.letterSpacingEm !== undefined && patch.letterSpacingEm !== null) {
+      nextTypo.letterSpacingEm = patch.letterSpacingEm;
+    }
+    patchTypo(nextTypo);
+  };
+
+  const handleToggleBold = () => {
+    applyRangePatch({ isBold: !activeStyle.isBold });
+  };
+
+  const handleToggleItalic = () => {
+    applyRangePatch({ isItalic: !activeStyle.isItalic });
+  };
+
+  const handleSetSize = (nextPt: number, restoreFocus = true) => {
+    const clamped = Math.round(Math.min(48, Math.max(7.5, nextPt)) * 2) / 2;
+    applyRangePatch({ sizePt: clamped }, restoreFocus);
+  };
+
+  const handleStepSize = (delta: number) => {
+    handleSetSize((activeStyle.sizePt || typo.bodySizePt) + delta, true);
+  };
+
+  const handleSetColor = (hex: string) => {
+    applyRangePatch({ color: hex });
+  };
+
+  const handleSetSpacing = (em: number, restoreFocus = false) => {
+    const clamped = Math.round(Math.min(0.15, Math.max(-0.04, em)) * 1000) / 1000;
+    applyRangePatch({ letterSpacingEm: clamped }, restoreFocus);
+  };
+
+  const handleClearStyles = () => {
+    const liveSel = editorRef.current?.getSelection() ?? selection;
+    const s = Math.max(0, Math.min(text.length, Math.min(liveSel.start, liveSel.end)));
+    const e = Math.max(s, Math.min(text.length, Math.max(liveSel.start, liveSel.end)));
+    if (e > s) {
+      const nextRanges = clearInlineStylesInRange(bodyRanges, text.length, s, e);
+      onUpdatePage(page.id, { bodyStyleRanges: nextRanges });
+      window.requestAnimationFrame(() => {
+        editorRef.current?.setSelection({ start: s, end: e });
+      });
+    } else {
+      onUpdatePage(page.id, { bodyStyleRanges: [] });
+    }
+  };
+
+  const handleRichTextChange = (nextText: string, nextRanges: TextStyleRange[]) => {
+    onUpdatePage(page.id, { bodyText: nextText, bodyStyleRanges: nextRanges });
   };
 
   // Approximate visual preview sizing inside right pane or mobile Preview tab
@@ -236,6 +350,112 @@ export function StoryEditorModal({
                 </div>
               </div>
 
+              {/* Always-Visible Selection & Word Styling Strip (works seamlessly on mobile & desktop) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => editorRef.current?.selectAll()}
+                    className="h-7 px-2 text-[11px] font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-300/80 rounded-md whitespace-nowrap transition-colors"
+                    title="Select all text in this page (Ctrl+A)"
+                  >
+                    Select All
+                  </button>
+
+                  <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden">
+                    <button
+                      type="button"
+                      aria-label="Bold selection or page"
+                      title="Bold (Ctrl+B)"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleToggleBold}
+                      className={`h-7 w-7 flex items-center justify-center transition-colors ${
+                        activeStyle.isBold ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Bold className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Italic selection or page"
+                      title="Italic (Ctrl+I)"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleToggleItalic}
+                      className={`h-7 w-7 flex items-center justify-center border-l border-slate-200 transition-colors ${
+                        activeStyle.isItalic ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Italic className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Quick inline Size stepper (- / pt / +) */}
+                  <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden">
+                    <button
+                      type="button"
+                      aria-label="Decrease font size"
+                      title="Smaller"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleStepSize(-0.5)}
+                      className="h-7 w-6 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <input
+                      type="number"
+                      aria-label={hasSelection ? 'Selected text size (pt)' : 'Body font size (pt)'}
+                      min={7.5}
+                      max={48}
+                      step={0.5}
+                      value={activeStyle.hasMixedSize ? '' : activeStyle.sizePt}
+                      placeholder="—"
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v) && v >= 7.5) handleSetSize(v, false);
+                      }}
+                      className="w-11 h-7 px-1 font-mono text-[11px] bg-white border-x border-slate-200 text-slate-900 text-center focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Increase font size"
+                      title="Larger"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handleStepSize(0.5)}
+                      className="h-7 w-6 flex items-center justify-center text-slate-600 hover:bg-slate-50"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+
+                  {(activeStyle.hasInlineOverrides) && (
+                    <button
+                      type="button"
+                      aria-label={hasSelection ? 'Clear style on selection' : 'Clear all inline word styles'}
+                      title={hasSelection ? 'Clear style on selected words' : 'Reset all custom word styles on this page'}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleClearStyles}
+                      className="h-7 px-2 inline-flex items-center gap-1 text-[10.5px] font-medium text-slate-600 hover:text-red-700 hover:bg-red-50 bg-white border border-slate-300 rounded-md whitespace-nowrap"
+                    >
+                      <RemoveFormatting className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">{hasSelection ? 'Reset words' : 'Reset all'}</span>
+                    </button>
+                  )}
+                </div>
+
+                <span
+                  className={`text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${
+                    hasSelection
+                      ? 'bg-blue-100 text-blue-800 border border-blue-200/80'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {hasSelection
+                    ? `Editing ${selectedWordCount} ${selectedWordCount === 1 ? 'word' : 'words'}`
+                    : 'Whole page'}
+                </span>
+              </div>
+
               {/* Collapsible Style Toolbar */}
               {showFormatPanel && (
                 <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -266,42 +486,6 @@ export function StoryEditorModal({
                     />
                   </label>
 
-                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-600">
-                    <span>Body</span>
-                    <input
-                      type="number"
-                      min={8}
-                      max={24}
-                      step={0.5}
-                      value={typo.bodySizePt}
-                      onChange={(e) =>
-                        patchTypo({ bodySizePt: Math.min(24, Math.max(8, Number(e.target.value) || 11.5)) })
-                      }
-                      className="w-13 h-8 px-1.5 font-mono text-xs bg-white border border-slate-300 rounded-md text-slate-900 text-center"
-                    />
-                  </label>
-
-                  <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden">
-                    <button
-                      type="button"
-                      aria-label="Bold body text"
-                      onClick={() => patchTypo({ isBold: !typo.isBold })}
-                      className={`p-1.5 ${typo.isBold ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'}`}
-                    >
-                      <Bold className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Italic body text"
-                      onClick={() => patchTypo({ isItalic: !typo.isItalic })}
-                      className={`p-1.5 border-l border-slate-200 ${
-                        typo.isItalic ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Italic className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
                   <div className="inline-flex items-center rounded-md border border-slate-300 bg-white overflow-hidden">
                     {([
                       ['left', AlignLeft, 'Align left'],
@@ -312,6 +496,7 @@ export function StoryEditorModal({
                         key={mode}
                         type="button"
                         aria-label={label}
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => patchTypo({ textAlign: mode })}
                         className={`p-1.5 ${mode !== 'left' ? 'border-l border-slate-200' : ''} ${
                           typo.textAlign === mode ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-50'
@@ -329,10 +514,11 @@ export function StoryEditorModal({
                         type="button"
                         title={swatch.label}
                         aria-label={`Ink color ${swatch.label}`}
-                        onClick={() => patchTypo({ textColor: swatch.hex })}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => handleSetColor(swatch.hex)}
                         style={{ backgroundColor: swatch.hex }}
                         className={`w-4.5 h-4.5 rounded-full border transition-transform ${
-                          typo.textColor.toLowerCase() === swatch.hex.toLowerCase()
+                          activeStyle.color.toLowerCase() === swatch.hex.toLowerCase()
                             ? 'ring-2 ring-blue-600 ring-offset-1 scale-110 border-white'
                             : 'border-slate-300 hover:scale-105'
                         }`}
@@ -340,21 +526,40 @@ export function StoryEditorModal({
                     ))}
                   </div>
 
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 sm:ml-auto">
-                    <span className="font-medium whitespace-nowrap">Line</span>
-                    <input
-                      type="range"
-                      min={1.15}
-                      max={2.0}
-                      step={0.05}
-                      value={typo.lineHeight}
-                      onChange={(e) => patchTypo({ lineHeight: Number(e.target.value) })}
-                      className="w-20 accent-blue-700"
-                    />
-                    <span className="font-mono w-7 text-right text-slate-900 tabular-nums">
-                      {typo.lineHeight.toFixed(2)}
-                    </span>
-                  </label>
+                  <div className="flex flex-wrap items-center gap-3 sm:ml-auto">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                      <span className="font-medium whitespace-nowrap">Spacing</span>
+                      <input
+                        type="range"
+                        min={-0.04}
+                        max={0.15}
+                        step={0.01}
+                        value={activeStyle.letterSpacingEm}
+                        onChange={(e) => handleSetSpacing(Number(e.target.value))}
+                        className="w-16 accent-blue-700"
+                      />
+                      <span className="font-mono w-9 text-right text-slate-900 tabular-nums">
+                        {activeStyle.letterSpacingEm > 0 ? '+' : ''}
+                        {activeStyle.letterSpacingEm.toFixed(2)}
+                      </span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600">
+                      <span className="font-medium whitespace-nowrap">Line</span>
+                      <input
+                        type="range"
+                        min={1.15}
+                        max={2.0}
+                        step={0.05}
+                        value={typo.lineHeight}
+                        onChange={(e) => patchTypo({ lineHeight: Number(e.target.value) })}
+                        className="w-16 accent-blue-700"
+                      />
+                      <span className="font-mono w-7 text-right text-slate-900 tabular-nums">
+                        {typo.lineHeight.toFixed(2)}
+                      </span>
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -448,24 +653,28 @@ export function StoryEditorModal({
               )}
             </div>
 
-            {/* Spacious Dedicated Full-Height Textarea Sheet (zero clipping, generous bottom scroll padding!) */}
+            {/* Spacious Dedicated Full-Height Rich-Text Sheet (select all or individual words!) */}
             <div className="flex-1 min-h-0 flex flex-col p-2.5 sm:p-4 lg:p-5 overflow-hidden">
               <div className="flex-1 min-h-0 bg-white border border-slate-300/90 rounded-lg shadow-xs focus-within:ring-2 focus-within:ring-blue-700 focus-within:border-blue-700 flex flex-col overflow-hidden">
-                <textarea
-                  ref={textareaRef}
-                  aria-label="Story text"
+                <RichStoryEditor
+                  ref={editorRef}
                   value={text}
-                  onChange={(e) => onUpdatePage(page.id, { bodyText: e.target.value })}
-                  placeholder="Write your story paragraphs here... Leave a blank line between paragraphs for clean spacing and easy splitting onto the next page."
-                  style={{
-                    fontFamily: editorFontCss,
-                    color: typo.textColor,
-                    textAlign: typo.textAlign,
-                    fontWeight: typo.isBold ? 700 : 400,
-                    fontStyle: typo.isItalic ? 'italic' : 'normal',
-                    lineHeight: typo.lineHeight,
+                  ranges={bodyRanges}
+                  fontFamily={editorFontCss}
+                  baseSizePx={editorBaseSizePx}
+                  baseColor={typo.textColor}
+                  baseBold={typo.isBold}
+                  baseItalic={typo.isItalic}
+                  baseLetterSpacingEm={typo.letterSpacingEm}
+                  textAlign={typo.textAlign}
+                  lineHeight={typo.lineHeight}
+                  placeholder="Write your story paragraphs here... Highlight any word or tap Select All to adjust bold, italic, size, color, and spacing."
+                  onChange={handleRichTextChange}
+                  onSelectionChange={setSelection}
+                  onShortcut={(action) => {
+                    if (action === 'bold') handleToggleBold();
+                    else handleToggleItalic();
                   }}
-                  className="flex-1 min-h-0 w-full h-full px-4 sm:px-7 pt-4 sm:pt-6 pb-28 text-[15px] sm:text-base bg-white border-0 outline-none resize-none overflow-y-auto scroll-pt-6 scroll-pb-28 placeholder:font-sans placeholder:font-normal placeholder:not-italic placeholder:text-slate-400 selection:bg-blue-100"
                 />
               </div>
             </div>

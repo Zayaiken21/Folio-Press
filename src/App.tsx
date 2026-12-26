@@ -57,6 +57,7 @@ import {
   setSavedActiveDraftId,
 } from './lib/deviceStorage';
 import { exportKdpCoverWrapPdf, exportKdpPdf } from './lib/pdfExport';
+import { sliceStyleRanges } from './lib/inlineText';
 import type { PromptPackResult } from './lib/promptGenerator';
 
 const MOBILE_TABS: Array<{ id: StudioView; label: string }> = [
@@ -877,12 +878,26 @@ export default function App() {
     const mid = Math.ceil(paragraphs.length / 2);
     const firstHalf = paragraphs.slice(0, mid).join('\n\n');
     const secondHalf = paragraphs.slice(mid).join('\n\n');
+    const originalBody = target.bodyText || '';
+    const firstStart = Math.max(0, originalBody.indexOf(paragraphs[0]));
+    const secondStart = Math.max(firstHalf.length, originalBody.indexOf(paragraphs[mid], firstStart + firstHalf.length));
+    const firstRanges = sliceStyleRanges(
+      target.bodyStyleRanges,
+      firstStart,
+      firstStart + firstHalf.length
+    );
+    const secondRanges = sliceStyleRanges(
+      target.bodyStyleRanges,
+      secondStart,
+      secondStart + secondHalf.length
+    );
     const continuation = makeDefaultPage({
       kind: 'story_text',
       role: 'interior',
       activityType: 'story',
       title: `${target.title || 'Story'} (cont.)`,
       bodyText: secondHalf,
+      bodyStyleRanges: secondRanges,
       category: 'Text Page',
       isTearOut: false,
       showHeaderText: false,
@@ -892,7 +907,7 @@ export default function App() {
       const idx = d.pages.findIndex((p) => p.id === pageId);
       if (idx < 0) return d;
       const copy = [...d.pages];
-      copy[idx] = { ...copy[idx], bodyText: firstHalf };
+      copy[idx] = { ...copy[idx], bodyText: firstHalf, bodyStyleRanges: firstRanges };
       copy.splice(idx + 1, 0, continuation);
       return { ...d, pages: copy };
     });

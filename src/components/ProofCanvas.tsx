@@ -74,7 +74,7 @@ export function ProofCanvas({
     safeMargin: true,
     gutter: true,
     tearOut: true,
-    dimensions: true,
+    dimensions: false,
   });
 
   useEffect(() => {
