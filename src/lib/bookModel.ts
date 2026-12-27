@@ -415,9 +415,10 @@ export interface ComputedIndexEntry {
   isCustom?: boolean;
 }
 
-export function formatPageRangeLabel(startPage: number, _endPage?: number): string {
+export function formatPageRangeLabel(startPage: number, endPage?: number): string {
   const s = Math.max(1, Math.round(startPage));
-  return `pg ${s}`;
+  const e = endPage !== undefined ? Math.max(s, Math.round(endPage)) : s;
+  return e > s ? `pg ${s}–${e}` : `pg ${s}`;
 }
 
 export function getBookFormatGuidance(formatType: BookConfig['formatType']): string {
@@ -501,13 +502,15 @@ export function computeIndexEntries(sequence: RenderedSpreadPage[]): ComputedInd
     dedupedStarts.push(s);
   }
 
-  const lastContentPageNum = contentPages[contentPages.length - 1].pageNumber;
-
   return dedupedStarts.map((startEntry, idx) => {
     const startPage = startEntry.pageNumber;
     const nextStart = dedupedStarts[idx + 1];
-    const rawEnd = nextStart ? nextStart.pageNumber - 1 : lastContentPageNum;
-    const endPage = Math.max(startPage, rawEnd);
+    let endPage = startPage;
+    for (const cp of contentPages) {
+      if (cp.pageNumber < startPage) continue;
+      if (nextStart && cp.pageNumber >= nextStart.pageNumber) break;
+      endPage = Math.max(endPage, cp.pageNumber);
+    }
     const rangeLabel = formatPageRangeLabel(startPage, endPage);
     return {
       pageId: startEntry.item.id,

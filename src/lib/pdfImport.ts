@@ -7,7 +7,9 @@ import {
 } from './bookModel';
 import {
   isStyleEmpty,
+  isUntouchedStoryPlaceholder,
   normalizeStyleRanges,
+  sliceStyleRanges,
   stylesEqual,
   type InlineTextStyle,
   type TextStyleRange,
@@ -71,16 +73,20 @@ export interface PdfImportParseResult {
 export type PdfImportLayoutMode = 'standard' | 'words_and_illustration';
 
 export interface DuplicateAnalysisResult {
-  /** Pages that contain fresh, non-duplicate content ready to import. */
+  /** Pages that contain fresh or blended continuation content ready to import. */
   uniquePages: BookPageItem[];
-  /** Pages skipped because matching content already exists in the book. */
+  /** Pages skipped completely because matching content already exists in the book. */
   duplicateCount: number;
+  /** Partially matched pages trimmed so only missing continuation text is inserted. */
+  partialBlendCount: number;
   /** Titles/snippets of the matched duplicate pages for user clarity. */
   duplicatePreviews: string[];
-  /** Best existing page ID right after which "Resume where I left off" should insert new pages. */
+  /** Best existing page ID right after which "Resume & Blend" should insert new pages. */
   resumeAfterPageId: string | null;
-  /** Existing 1-based page number of the last matched duplicate (if any). */
+  /** Existing 0-based index among real content pages of the last matched duplicate (if any). */
   resumeAfterPageIndex: number;
+  /** Short readable label for the matched anchor page (e.g. "p. 6 · Discovering the Real Problem"). */
+  resumeAfterPageLabel: string | null;
 }
 
 const ABBREVIATIONS = new Set([
@@ -316,47 +322,161 @@ function buildWordShingles(normText: string, k = 3): Set<string> {
   return shingles;
 }
 
+interface ExistingPageMatchMeta {
+  id: string;
+  idx: number;
+  bookPageNum: number;
+  titleLabel: string;
+  norm: string;
+  titleNorm: string;
+  shingles5: Set<string>;
+  shingles3: Set<string>;
+  sentences: Set<string>;
+}
+
 /**
- * Computes how strongly an imported page matches existing book text (0..1).
- * Uses both 3-word shingle containment and normalized sentence overlap so
- * re-wrapped pages from PDF exports match manually typed pages cleanly.
+ * Computes how strongly an imported text chunk matches existing book text (0..1),
+ * returning both the overlap score and the best-matching existing page index.
+ * Uses 5-word shingles for cross-page re-wraps (avoiding false positives from common
+ * 3-word phrases) plus exact per-page sentence and substring matching.
  */
-function computeOverlapScore(
+function computeOverlapMatch(
   candNorm: string,
-  candShingles: Set<string>,
-  existingCombinedShingles: Set<string>,
-  existingPagesMeta: Array<{ norm: string; shingles: Set<string>; titleNorm: string }>,
+  existingPagesMeta: ExistingPageMatchMeta[],
+  existingCombinedNorm: string,
+  existingCombinedShingles5: Set<string>,
   candTitleNorm: string
-): number {
-  if (!candNorm && !candTitleNorm) return 0;
+): { score: number; bestIdx: number } {
+  if (!candNorm && !candTitleNorm) return { score: 0, bestIdx: -1 };
 
-  // Empty-body chapter opener matches by exact chapter title
+  // Empty-body chapter opener matches strictly by exact chapter title
   if (!candNorm && candTitleNorm) {
-    return existingPagesMeta.some((e) => e.titleNorm && e.titleNorm === candTitleNorm) ? 0.95 : 0;
+    const match = existingPagesMeta.find((e) => e.titleNorm && e.titleNorm === candTitleNorm);
+    return match ? { score: 0.95, bestIdx: match.idx } : { score: 0, bestIdx: -1 };
   }
 
-  let best = 0;
+  let bestScore = 0;
+  let bestIdx = -1;
 
-  // Direct containment check against full combined manuscript shingles
-  if (candShingles.size > 0) {
-    let hits = 0;
-    for (const sh of candShingles) {
-      if (existingCombinedShingles.has(sh)) hits++;
-    }
-    const containment = hits / candShingles.size;
-    best = Math.max(best, containment);
-  }
-
-  // Exact or near-exact single-page match
+  // 1) Strong exact / containment check against each individual existing page first
   for (const e of existingPagesMeta) {
     if (!e.norm) continue;
-    if (e.norm === candNorm) return 1.0;
-    if (candNorm.length >= 40 && (e.norm.includes(candNorm) || candNorm.includes(e.norm))) {
-      best = Math.max(best, 0.92);
+    if (e.norm === candNorm) return { score: 1.0, bestIdx: e.idx };
+    if (candNorm.length >= 28 && e.norm.includes(candNorm)) {
+      if (0.97 > bestScore) {
+        bestScore = 0.97;
+        bestIdx = e.idx;
+      }
+      continue;
+    }
+    if (e.norm.length >= 40 && candNorm.includes(e.norm)) {
+      const ratio = e.norm.length / Math.max(1, candNorm.length);
+      if (ratio >= 0.75 && ratio > bestScore) {
+        bestScore = Math.max(0.82, ratio);
+        bestIdx = e.idx;
+      }
     }
   }
 
-  return best;
+  const candWords = candNorm.split(' ').filter(Boolean);
+
+  // 2) Cross-page re-wrapped prose check using 5-word shingles (prevents false hits!)
+  if (candWords.length >= 6) {
+    const sh5 = buildWordShingles(candNorm, 5);
+    if (sh5.size > 0) {
+      let combinedHits = 0;
+      for (const sh of sh5) {
+        if (existingCombinedShingles5.has(sh)) combinedHits++;
+      }
+      const combinedScore = combinedHits / sh5.size;
+      if (combinedScore > bestScore) {
+        bestScore = combinedScore;
+      }
+
+      // Pinpoint which existing page holds the furthest/strongest overlap for this candidate
+      let maxPageHits = 0;
+      let maxPageIdx = bestIdx;
+      for (const e of existingPagesMeta) {
+        if (e.shingles5.size === 0) continue;
+        let hits = 0;
+        for (const sh of sh5) {
+          if (e.shingles5.has(sh)) hits++;
+        }
+        if (hits > maxPageHits || (hits === maxPageHits && hits > 0 && e.idx > maxPageIdx)) {
+          maxPageHits = hits;
+          maxPageIdx = e.idx;
+        }
+      }
+      if (maxPageHits > 0 && maxPageIdx >= 0) {
+        bestIdx = maxPageIdx;
+      }
+    }
+  } else if (candNorm.length >= 20 && existingCombinedNorm.includes(candNorm)) {
+    bestScore = Math.max(bestScore, 0.92);
+    for (let i = existingPagesMeta.length - 1; i >= 0; i--) {
+      if (existingPagesMeta[i].norm.includes(candNorm)) {
+        bestIdx = existingPagesMeta[i].idx;
+        break;
+      }
+    }
+  } else if (candWords.length >= 3) {
+    // Very short single lines: only match strongly against a single existing page (not combined bag)
+    const sh3 = buildWordShingles(candNorm, 3);
+    for (const e of existingPagesMeta) {
+      if (e.shingles3.size === 0) continue;
+      let hits = 0;
+      for (const sh of sh3) {
+        if (e.shingles3.has(sh)) hits++;
+      }
+      const score = hits / sh3.size;
+      if (score >= 0.85 && score > bestScore) {
+        bestScore = score;
+        bestIdx = e.idx;
+      }
+    }
+  }
+
+  return { score: bestScore, bestIdx };
+}
+
+function splitBodyIntoSpanChunks(rawBody: string): Array<{
+  start: number;
+  end: number;
+  text: string;
+  isBlank: boolean;
+}> {
+  const chunks: Array<{ start: number; end: number; text: string; isBlank: boolean }> = [];
+  if (!rawBody) return chunks;
+  let cursor = 0;
+  while (cursor < rawBody.length) {
+    const nl = rawBody.indexOf('\n', cursor);
+    const end = nl === -1 ? rawBody.length : nl;
+    const text = rawBody.slice(cursor, end);
+    chunks.push({ start: cursor, end, text, isBlank: text.trim().length === 0 });
+    cursor = nl === -1 ? rawBody.length : nl + 1;
+  }
+  return chunks;
+}
+
+function isSentenceAlreadyPresent(
+  sentNorm: string,
+  existingCombinedNorm: string,
+  existingCombinedShingles5: Set<string>,
+  existingSentences: Set<string>
+): boolean {
+  if (!sentNorm) return true;
+  if (existingSentences.has(sentNorm)) return true;
+  if (sentNorm.length >= 24 && existingCombinedNorm.includes(sentNorm)) return true;
+  const words = sentNorm.split(' ').filter(Boolean);
+  if (words.length >= 6) {
+    const sh5 = buildWordShingles(sentNorm, 5);
+    let hits = 0;
+    for (const sh of sh5) {
+      if (existingCombinedShingles5.has(sh)) hits++;
+    }
+    return hits / Math.max(1, sh5.size) >= 0.72;
+  }
+  return false;
 }
 
 /**
@@ -1672,99 +1792,262 @@ export function analyzeDuplicatePages(
   candidatePages: BookPageItem[],
   existingPages: BookPageItem[]
 ): DuplicateAnalysisResult {
-  const realExisting = existingPages.filter(
-    (p) => p.kind !== 'title' && p.kind !== 'index' && p.kind !== 'backing'
-  );
+  const realExisting: Array<{ page: BookPageItem; bookPageNum: number }> = [];
+  existingPages.forEach((p, idx) => {
+    if (p.kind === 'title' || p.kind === 'index' || p.kind === 'backing') return;
+    const hasTitle = Boolean((p.title || '').trim());
+    const hasRealBody = !isUntouchedStoryPlaceholder(p.bodyText);
+    const hasMedia = Boolean(p.imageUrl || p.storyImageUrl || (p.extraImages && p.extraImages.length > 0));
+    if (!hasTitle && !hasRealBody && !hasMedia) return;
+    // Ignore untouched default starter boilerplate when computing duplicate anchors
+    if (p.kind === 'story_text' && !hasRealBody && !hasMedia) return;
+    realExisting.push({ page: p, bookPageNum: idx + 1 });
+  });
 
   if (realExisting.length === 0) {
     return {
       uniquePages: candidatePages,
       duplicateCount: 0,
+      partialBlendCount: 0,
       duplicatePreviews: [],
       resumeAfterPageId: null,
       resumeAfterPageIndex: -1,
+      resumeAfterPageLabel: null,
     };
   }
 
-  const existingMeta = realExisting.map((p, idx) => {
-    const body = normalizeForComparison(p.bodyText || '');
+  const existingMeta: ExistingPageMatchMeta[] = realExisting.map(({ page: p, bookPageNum }, idx) => {
+    const rawBody = isUntouchedStoryPlaceholder(p.bodyText) ? '' : (p.bodyText || '');
     const title = normalizeForComparison(p.title || '');
+    const body = normalizeForComparison(rawBody);
+    const combinedText = `${title} ${body}`.trim();
+    const sentSet = new Set<string>();
+    for (const s of splitIntoSentences(rawBody)) {
+      const sn = normalizeForComparison(s);
+      if (sn.length >= 16) sentSet.add(sn);
+    }
     return {
       id: p.id,
       idx,
+      bookPageNum,
+      titleLabel: (p.title || '').trim() || rawBody.trim().slice(0, 32) || `Page ${bookPageNum}`,
       norm: body,
       titleNorm: title,
-      shingles: buildWordShingles(body, 3),
+      shingles5: buildWordShingles(combinedText, 5),
+      shingles3: buildWordShingles(body, 3),
+      sentences: sentSet,
     };
   });
 
-  const combinedShingles = new Set<string>();
+  const existingCombinedNorm = existingMeta
+    .map((e) => `${e.titleNorm} ${e.norm}`.trim())
+    .filter(Boolean)
+    .join(' ');
+  const existingCombinedShingles5 = new Set<string>();
+  const existingCombinedSentences = new Set<string>();
   for (const e of existingMeta) {
-    for (const sh of e.shingles) combinedShingles.add(sh);
+    for (const sh of e.shingles5) existingCombinedShingles5.add(sh);
+    for (const s of e.sentences) existingCombinedSentences.add(s);
   }
 
   const uniquePages: BookPageItem[] = [];
   const duplicatePreviews: string[] = [];
   let duplicateCount = 0;
-  let lastMatchedExistingIdx = -1;
-  let lastMatchedExistingId: string | null = null;
+  let partialBlendCount = 0;
+  let lastMatchedMetaIdx = -1;
+  let prevWasSkipped = false;
+
+  const recordAnchor = (idx: number) => {
+    if (idx >= 0 && idx > lastMatchedMetaIdx) {
+      lastMatchedMetaIdx = idx;
+    }
+  };
 
   for (let i = 0; i < candidatePages.length; i++) {
     const page = candidatePages[i];
 
     // Keep blank paired illustration pages attached to their preceding text page's decision
     if (page.kind === 'artwork' && !page.imageUrl && !(page.bodyText || '').trim()) {
-      const prevWasUnique = uniquePages.length > 0 && uniquePages[uniquePages.length - 1] === candidatePages[i - 1];
-      if (prevWasUnique) uniquePages.push(page);
+      if (!prevWasSkipped) uniquePages.push(page);
       continue;
     }
 
-    const candNorm = normalizeForComparison(page.bodyText || '');
+    const rawBody = page.bodyText || '';
+    const candNorm = normalizeForComparison(rawBody);
     const candTitleNorm = normalizeForComparison(page.title || '');
-    const candShingles = buildWordShingles(candNorm, 3);
-
-    const overlap = computeOverlapScore(
+    const { score, bestIdx } = computeOverlapMatch(
       candNorm,
-      candShingles,
-      combinedShingles,
       existingMeta,
+      existingCombinedNorm,
+      existingCombinedShingles5,
       candTitleNorm
     );
 
-    // >= 55% shingle containment OR exact title-only match => treat as already written!
-    const isDuplicate = overlap >= 0.55;
-    if (isDuplicate) {
+    // >= 78% overlap => treat whole page as already present in the book and skip it
+    if (score >= 0.78) {
       duplicateCount++;
-      const label = (page.title || page.bodyText || '').trim().slice(0, 48);
+      prevWasSkipped = true;
+      const label = (page.title || rawBody).trim().slice(0, 48);
       if (label && duplicatePreviews.length < 4) duplicatePreviews.push(label);
+      if (bestIdx >= 0) recordAnchor(bestIdx);
+      continue;
+    }
 
-      // Track the furthest matching page in the existing manuscript so "Resume" lands right after it
-      for (const e of existingMeta) {
-        if (
-          (candNorm && e.norm && (e.norm === candNorm || e.norm.includes(candNorm.slice(0, 36)))) ||
-          (candTitleNorm && e.titleNorm === candTitleNorm)
-        ) {
-          if (e.idx > lastMatchedExistingIdx) {
-            lastMatchedExistingIdx = e.idx;
-            lastMatchedExistingId = e.id;
+    // 20%–77% overlap => attempt non-destructive partial-page blending so we keep ONLY missing text
+    if (score >= 0.2 && page.kind === 'story_text' && rawBody.trim().length > 0) {
+      const lineChunks = splitBodyIntoSpanChunks(rawBody);
+      const keptSegments: Array<{ start: number; end: number; text: string; isBlank: boolean }> = [];
+      let totalWords = 0;
+      let matchedWords = 0;
+      let matchedAnyChunk = false;
+
+      for (const ch of lineChunks) {
+        if (ch.isBlank) {
+          if (keptSegments.length > 0 && !keptSegments[keptSegments.length - 1].isBlank) {
+            keptSegments.push(ch);
+          }
+          continue;
+        }
+        const chunkNorm = normalizeForComparison(ch.text);
+        const wCount = chunkNorm ? chunkNorm.split(' ').filter(Boolean).length : 0;
+        totalWords += wCount;
+
+        // Check sentence-by-sentence inside long paragraphs so a mid-paragraph stop resumes cleanly
+        const chunkMatch = computeOverlapMatch(
+          chunkNorm,
+          existingMeta,
+          existingCombinedNorm,
+          existingCombinedShingles5,
+          ''
+        );
+        if (chunkMatch.score >= 0.72) {
+          matchedWords += wCount;
+          matchedAnyChunk = true;
+          if (chunkMatch.bestIdx >= 0) recordAnchor(chunkMatch.bestIdx);
+          continue;
+        }
+
+        // Check sentence-level trim inside a partially matched paragraph
+        const sentences = splitIntoSentences(ch.text);
+        if (sentences.length >= 2) {
+          let searchFrom = 0;
+          let removedAnyInPara = false;
+          const keptInPara: Array<{ start: number; end: number; text: string }> = [];
+          for (const sent of sentences) {
+            const idxInChunk = ch.text.indexOf(sent, searchFrom);
+            const sStart = ch.start + (idxInChunk >= 0 ? idxInChunk : searchFrom);
+            const sEnd = sStart + sent.length;
+            searchFrom = Math.max(searchFrom, (idxInChunk >= 0 ? idxInChunk : searchFrom) + sent.length);
+            const sn = normalizeForComparison(sent);
+            const sw = sn ? sn.split(' ').filter(Boolean).length : 0;
+            if (isSentenceAlreadyPresent(sn, existingCombinedNorm, existingCombinedShingles5, existingCombinedSentences)) {
+              matchedWords += sw;
+              matchedAnyChunk = true;
+              removedAnyInPara = true;
+            } else {
+              keptInPara.push({ start: sStart, end: sEnd, text: sent });
+            }
+          }
+          if (removedAnyInPara) {
+            if (keptInPara.length > 0) {
+              // Emit each remaining sentence slice in order preserving exact style ranges
+              for (const kp of keptInPara) {
+                keptSegments.push({ start: kp.start, end: kp.end, text: kp.text, isBlank: false });
+              }
+            }
+            continue;
           }
         }
+
+        keptSegments.push(ch);
       }
-      if (!lastMatchedExistingId && realExisting.length > 0) {
-        lastMatchedExistingId = realExisting[realExisting.length - 1].id;
-        lastMatchedExistingIdx = realExisting.length - 1;
+
+      while (keptSegments.length > 0 && keptSegments[keptSegments.length - 1].isBlank) {
+        keptSegments.pop();
       }
-    } else {
-      uniquePages.push(page);
+
+      const matchRatio = totalWords > 0 ? matchedWords / totalWords : 0;
+      if (matchedAnyChunk && keptSegments.length === 0) {
+        duplicateCount++;
+        prevWasSkipped = true;
+        const label = (page.title || rawBody).trim().slice(0, 48);
+        if (label && duplicatePreviews.length < 4) duplicatePreviews.push(label);
+        if (bestIdx >= 0) recordAnchor(bestIdx);
+        continue;
+      }
+
+      if (matchedAnyChunk && matchRatio >= 0.2) {
+        // Rebuild clean body text & remap inline style ranges 1:1
+        let rebuilt = '';
+        const remappedRanges: TextStyleRange[] = [];
+        for (let k = 0; k < keptSegments.length; k++) {
+          const seg = keptSegments[k];
+          if (seg.isBlank) {
+            if (rebuilt.length > 0 && !rebuilt.endsWith('\n\n')) rebuilt += '\n';
+            continue;
+          }
+          if (rebuilt.length > 0 && !rebuilt.endsWith('\n')) {
+            // Preserve space between kept sentences of same paragraph or newline between distinct lines
+            const prevSeg = keptSegments[k - 1];
+            rebuilt += prevSeg && !prevSeg.isBlank && seg.start - prevSeg.end <= 2 ? ' ' : '\n';
+          }
+          const destStart = rebuilt.length;
+          rebuilt += seg.text;
+          if (page.bodyStyleRanges && page.bodyStyleRanges.length > 0) {
+            const sliced = sliceStyleRanges(page.bodyStyleRanges, seg.start, seg.end);
+            for (const r of sliced) {
+              remappedRanges.push({
+                start: destStart + r.start,
+                end: destStart + r.end,
+                style: r.style,
+              });
+            }
+          }
+        }
+        const trimmedRebuilt = rebuilt.trim();
+        const leadingTrim = rebuilt.indexOf(trimmedRebuilt);
+        const finalRanges =
+          trimmedRebuilt && remappedRanges.length > 0
+            ? sliceStyleRanges(remappedRanges, Math.max(0, leadingTrim), Math.max(0, leadingTrim) + trimmedRebuilt.length)
+            : [];
+        const titleAlreadyExists = Boolean(
+          candTitleNorm && existingMeta.some((e) => e.titleNorm === candTitleNorm)
+        );
+        if (bestIdx >= 0) recordAnchor(bestIdx);
+        if (trimmedRebuilt) {
+          partialBlendCount++;
+          duplicateCount++;
+          prevWasSkipped = false;
+          const label = (page.title || rawBody).trim().slice(0, 48);
+          if (label && duplicatePreviews.length < 4) duplicatePreviews.push(`${label} (blended)`);
+          uniquePages.push({
+            ...page,
+            title: titleAlreadyExists ? '' : page.title,
+            isChapterStart: titleAlreadyExists ? false : page.isChapterStart,
+            bodyText: trimmedRebuilt,
+            bodyStyleRanges: finalRanges.length > 0 ? normalizeStyleRanges(finalRanges, trimmedRebuilt.length) : undefined,
+          });
+          continue;
+        }
+      }
     }
+
+    prevWasSkipped = false;
+    uniquePages.push(page);
   }
+
+  const lastMatchedMeta = lastMatchedMetaIdx >= 0 ? existingMeta[lastMatchedMetaIdx] : null;
 
   return {
     uniquePages,
     duplicateCount,
+    partialBlendCount,
     duplicatePreviews,
-    resumeAfterPageId: lastMatchedExistingId,
-    resumeAfterPageIndex: lastMatchedExistingIdx,
+    resumeAfterPageId: lastMatchedMeta ? lastMatchedMeta.id : null,
+    resumeAfterPageIndex: lastMatchedMeta ? lastMatchedMeta.bookPageNum - 1 : -1,
+    resumeAfterPageLabel: lastMatchedMeta
+      ? `p. ${lastMatchedMeta.bookPageNum}${lastMatchedMeta.titleLabel ? ` · ${lastMatchedMeta.titleLabel.slice(0, 28)}` : ''}`
+      : null,
   };
 }
 

@@ -180,8 +180,8 @@ export function InspectorSidebar({
                 {entry.title}
               </button>
               <span className="inline-flex items-center gap-1.5 shrink-0">
-                <span className="font-mono text-[10px] text-blue-700/85 tabular-nums">
-                  pg {entry.startPage}
+                <span className="font-mono text-[10px] text-blue-700/85 tabular-nums whitespace-nowrap">
+                  {entry.rangeLabel}
                 </span>
                 {entry.isExplicit && (
                   <button
@@ -995,7 +995,7 @@ export function InspectorSidebar({
                     </label>
                     <InfoTip
                       title="Auto Chapter Index, Contents & Glossary"
-                      description="Placed automatically right after your Title Page (Page 2). Lists exact start page numbers like pg 3 whenever chapters move, using one dropdown to pick chapter starts."
+                      description="Placed automatically right after your Title Page (Page 2). Lists exact page ranges like pg 3–8 whenever chapters move, using one dropdown to pick chapter starts."
                     />
                   </div>
                   <select

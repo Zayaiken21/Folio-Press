@@ -1282,7 +1282,7 @@ export default function App() {
     importedPages: BookPageItem[],
     mode: PdfImportDestination,
     fileName: string,
-    meta?: { resumeAfterPageId?: string | null; skippedDuplicates?: number }
+    meta?: { resumeAfterPageId?: string | null; skippedDuplicates?: number; blendedCount?: number }
   ) => {
     if (!activeDraft || importedPages.length === 0) return;
     const firstImportedId = importedPages[0].id;
@@ -1316,17 +1316,19 @@ export default function App() {
     const jumpIdx = nextSeq.findIndex((s) => s.item.id === firstImportedId);
     if (jumpIdx >= 0) setSelectedPageIndex(jumpIdx);
     setActiveView('studio');
-    const skippedNote =
-      meta?.skippedDuplicates && meta.skippedDuplicates > 0
-        ? ` (skipped ${meta.skippedDuplicates} duplicate ${
-            meta.skippedDuplicates === 1 ? 'page' : 'pages'
-          })`
-        : '';
+    const detailParts: string[] = [];
+    if (meta?.skippedDuplicates && meta.skippedDuplicates > 0) {
+      detailParts.push(`skipped ${meta.skippedDuplicates} duplicate ${meta.skippedDuplicates === 1 ? 'page' : 'pages'}`);
+    }
+    if (meta?.blendedCount && meta.blendedCount > 0) {
+      detailParts.push(`blended ${meta.blendedCount} partial ${meta.blendedCount === 1 ? 'page' : 'pages'}`);
+    }
+    const detailNote = detailParts.length > 0 ? ` (${detailParts.join(' · ')})` : '';
     setNotice({
       kind: 'success',
-      text: `${mode === 'resume' ? 'Resumed with' : 'Imported'} ${importedPages.length} KDP-formatted ${
+      text: `${mode === 'resume' ? 'Resumed with' : mode === 'replace' ? 'Replaced body with' : 'Imported'} ${importedPages.length} KDP-formatted ${
         importedPages.length === 1 ? 'page' : 'pages'
-      } from "${fileName}"${skippedNote}.`,
+      } from "${fileName}"${detailNote}.`,
     });
   };
 

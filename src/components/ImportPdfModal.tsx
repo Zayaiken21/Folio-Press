@@ -36,7 +36,7 @@ interface ImportPdfModalProps {
     pages: BookPageItem[],
     mode: PdfImportDestination,
     fileName: string,
-    meta?: { resumeAfterPageId?: string | null; skippedDuplicates?: number }
+    meta?: { resumeAfterPageId?: string | null; skippedDuplicates?: number; blendedCount?: number }
   ) => void;
 }
 
@@ -99,9 +99,11 @@ export function ImportPdfModal({
       return {
         uniquePages: [],
         duplicateCount: 0,
+        partialBlendCount: 0,
         duplicatePreviews: [],
         resumeAfterPageId: null,
         resumeAfterPageIndex: -1,
+        resumeAfterPageLabel: null,
       };
     }
     return analyzeDuplicatePages(rawPreviewPages, existingPages);
@@ -181,10 +183,11 @@ export function ImportPdfModal({
 
   const handleConfirm = () => {
     if (!parsed || pagesToImport.length === 0) return;
+    const skippedFull = Math.max(0, dupAnalysis.duplicateCount - dupAnalysis.partialBlendCount);
     onImportPages(pagesToImport, destination, parsed.fileName, {
       resumeAfterPageId: destination === 'resume' ? dupAnalysis.resumeAfterPageId : null,
-      skippedDuplicates:
-        destination !== 'replace' && skipDuplicates ? dupAnalysis.duplicateCount : 0,
+      skippedDuplicates: destination !== 'replace' && skipDuplicates ? skippedFull : 0,
+      blendedCount: destination !== 'replace' && skipDuplicates ? dupAnalysis.partialBlendCount : 0,
     });
     setParsed(null);
     setChapterMode('single_chapter');
@@ -462,29 +465,36 @@ export function ImportPdfModal({
                 )}
               </div>
 
-              {/* Duplicate Banner */}
+              {/* Duplicate & Partial Blend Banner */}
               {dupAnalysis.duplicateCount > 0 && (
                 <div className="rounded-lg bg-amber-50/90 border border-amber-200 p-3 space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <CheckCircle2 className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
                       <p className="text-[11.5px] font-semibold text-amber-950">
-                        Matched {dupAnalysis.duplicateCount} {dupAnalysis.duplicateCount === 1 ? 'page' : 'pages'} already in your book
+                        {dupAnalysis.partialBlendCount > 0
+                          ? `Matched ${dupAnalysis.duplicateCount - dupAnalysis.partialBlendCount} duplicate · blended ${dupAnalysis.partialBlendCount} partial ${dupAnalysis.partialBlendCount === 1 ? 'page' : 'pages'}`
+                          : `Matched ${dupAnalysis.duplicateCount} ${dupAnalysis.duplicateCount === 1 ? 'page' : 'pages'} already in your book`}
                       </p>
                     </div>
                     <InfoTip
-                      title="Duplicate Detection"
-                      description="We compare the PDF's sentences against your existing book pages. Skipping duplicates lets you finish importing right where you left off without doubling pages."
+                      title="Smart Duplicate & Blend Detection"
+                      description="Matches sentences and 5-word phrases against each page of your book. Full duplicates are skipped, partial pages are trimmed to keep only missing continuation text, and all previous work stays intact."
                     />
                   </div>
+                  {dupAnalysis.resumeAfterPageLabel && (
+                    <p className="text-[10.5px] font-medium text-indigo-900">
+                      Resuming right after: <span className="font-mono font-semibold">{dupAnalysis.resumeAfterPageLabel}</span>
+                    </p>
+                  )}
                   {dupAnalysis.duplicatePreviews.length > 0 && (
                     <p className="text-[10.5px] text-amber-900/80 leading-snug">
-                      Already in book: {dupAnalysis.duplicatePreviews.map((s) => `“${s}…”`).join(' · ')}
+                      Matched: {dupAnalysis.duplicatePreviews.map((s) => `“${s}…”`).join(' · ')}
                     </p>
                   )}
                   {pagesToImport.length === 0 && skipDuplicates && destination !== 'replace' && (
                     <p className="text-[10.5px] font-semibold text-amber-900">
-                      Every real page in this PDF is already in your book! Uncheck &ldquo;Skip duplicate pages&rdquo; below or choose &ldquo;Replace body pages&rdquo; if you want a fresh import.
+                      Every real page in this PDF is already in your book! Uncheck &ldquo;Skip duplicate pages&rdquo; below if you want to import another copy, or keep your existing pages as-is.
                     </p>
                   )}
                 </div>
@@ -579,7 +589,7 @@ export function ImportPdfModal({
                           : 'text-slate-600'
                       }`}
                     >
-                      Resume Next Page
+                      Resume &amp; Blend
                     </button>
                   )}
                   <button
@@ -598,13 +608,18 @@ export function ImportPdfModal({
                     onClick={() => setDestination('replace')}
                     className={`py-1.5 px-1 text-[10.5px] font-semibold rounded transition-colors ${
                       destination === 'replace'
-                        ? 'bg-white text-slate-900 shadow-xs'
+                        ? 'bg-white text-red-700 shadow-xs'
                         : 'text-slate-600'
                     }`}
                   >
                     Replace body
                   </button>
                 </div>
+                {destination === 'replace' && (
+                  <p className="text-[10.5px] text-red-700 bg-red-50 border border-red-200 rounded-md px-2.5 py-1.5 leading-snug">
+                    Warning: Replacing removes your existing body pages (except Title &amp; Contents). Use <strong>Resume &amp; Blend</strong> or <strong>Add to end</strong> to keep all previous work.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -625,8 +640,10 @@ export function ImportPdfModal({
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-sky-700 via-blue-700 to-indigo-700 hover:from-sky-800 hover:to-indigo-800 disabled:opacity-40 rounded-md shadow-sm"
           >
             <FileText className="w-3.5 h-3.5" aria-hidden="true" />
-            {destination === 'resume' && dupAnalysis.duplicateCount > 0
-              ? `Resume (+${pagesToImport.length} New)`
+            {destination === 'replace'
+              ? `Replace Body (${pagesToImport.length} pp)`
+              : destination === 'resume' && dupAnalysis.duplicateCount > 0
+              ? `Resume & Blend (+${pagesToImport.length})`
               : `Import ${pagesToImport.length > 0 ? `${pagesToImport.length} Pages` : 'PDF'}`}
           </button>
         </div>
